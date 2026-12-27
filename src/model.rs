@@ -9,6 +9,7 @@ pub mod memory;
 pub mod spikes;
 pub use filter::FilterKind;
 use filter::Query;
+pub(crate) use hierarchy::is_parent;
 pub use hierarchy::{Identity, Mode};
 use std::{
     cmp::Ordering,

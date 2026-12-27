@@ -239,68 +239,69 @@ impl Form {
         }
         EndPaint(h, &ps);
     }
+}
 
-    unsafe fn button(&self, h: HWND, d: &DRAWITEMSTRUCT) {
-        let t = self.theme;
-        let r = d.rcItem;
-        let dc = d.hDC;
-        let focused = d.itemState & ODS_FOCUS != 0;
-        let off = d.itemState & ODS_DISABLED != 0;
-        let primary = d.CtlID as i32 == IDOK && !off;
-        let pressed = d.itemState & ODS_SELECTED != 0;
-        let bg = if primary {
-            if t.contrast {
-                t.selected
-            } else if pressed {
-                t.blue
-            } else {
-                t.accent
-            }
+pub(super) unsafe fn dialog_button(h: HWND, d: &DRAWITEMSTRUCT, t: Palette, danger: bool) {
+    let r = d.rcItem;
+    let dc = d.hDC;
+    let focused = d.itemState & ODS_FOCUS != 0;
+    let off = d.itemState & ODS_DISABLED != 0;
+    let primary = d.CtlID as i32 == IDOK && !off;
+    let pressed = d.itemState & ODS_SELECTED != 0;
+    let bg = if primary {
+        if t.contrast {
+            t.selected
         } else if pressed {
-            t.edge
+            t.blue
         } else {
-            t.panel
-        };
-        let fg = if off {
-            t.muted
-        } else if primary {
-            t.on_accent
-        } else {
-            t.text
-        };
-        let saved = SaveDC(dc);
-        SetDCBrushColor(dc, t.bg);
-        FillRect(dc, &r, GetStockObject(DC_BRUSH));
-        paint::rounded(
-            dc,
-            r,
-            (GetDpiForWindow(h) / 8) as i32,
-            bg,
-            if focused {
-                t.teal
-            } else if primary {
-                bg
-            } else {
-                t.edge
-            },
-        );
-        SetBkMode(dc, TRANSPARENT as i32);
-        let label = text(d.hwndItem).replace('&', "").replace("...", "…");
-        paint::draw(
-            dc,
-            &label,
-            r,
-            send(h, WM_GETFONT, 0, 0) as HFONT,
-            fg,
-            DT_CENTER,
-        );
-        if focused {
-            let mut focus = r;
-            InflateRect(&mut focus, -4, -4);
-            DrawFocusRect(dc, &focus);
+            t.accent
         }
-        RestoreDC(dc, saved);
+    } else if pressed {
+        t.edge
+    } else {
+        t.panel
+    };
+    let fg = if off {
+        t.muted
+    } else if danger {
+        t.danger
+    } else if primary {
+        t.on_accent
+    } else {
+        t.text
+    };
+    let saved = SaveDC(dc);
+    SetDCBrushColor(dc, t.bg);
+    FillRect(dc, &r, GetStockObject(DC_BRUSH));
+    paint::rounded(
+        dc,
+        r,
+        (GetDpiForWindow(h) / 8) as i32,
+        bg,
+        if focused {
+            t.teal
+        } else if primary {
+            bg
+        } else {
+            t.edge
+        },
+    );
+    SetBkMode(dc, TRANSPARENT as i32);
+    let label = text(d.hwndItem).replace('&', "").replace("...", "…");
+    paint::draw(
+        dc,
+        &label,
+        r,
+        send(h, WM_GETFONT, 0, 0) as HFONT,
+        fg,
+        DT_CENTER,
+    );
+    if focused {
+        let mut focus = r;
+        InflateRect(&mut focus, -4, -4);
+        DrawFocusRect(dc, &focus);
     }
+    RestoreDC(dc, saved);
 }
 
 // Preserve native editing, keyboard navigation and checkbox accessibility.
@@ -435,7 +436,7 @@ unsafe extern "system" fn dialog(h: HWND, m: u32, w: usize, l: isize) -> isize {
             return 0;
         }
         WM_PAINT => form.paint(h),
-        WM_DRAWITEM if l != 0 => form.button(h, &*(l as *const DRAWITEMSTRUCT)),
+        WM_DRAWITEM if l != 0 => dialog_button(h, &*(l as *const DRAWITEMSTRUCT), t, false),
         WM_CTLCOLORDLG | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT => {
             let dc = w as HDC;
             let id = GetDlgCtrlID(l as HWND);

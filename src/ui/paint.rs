@@ -1013,7 +1013,7 @@ impl App {
         let selected = !disabled && item.itemState & ODS_SELECTED != 0;
         let ink = if disabled {
             mix(t.panel, t.muted, 70)
-        } else if item.itemID as usize == END {
+        } else if matches!(item.itemID as usize, END | END_TREE) {
             t.danger
         } else {
             t.text

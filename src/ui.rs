@@ -41,6 +41,7 @@ mod refresh;
 mod spikes;
 mod theme;
 mod threads;
+mod tree;
 mod users;
 mod window_list;
 use theme::Palette;
@@ -68,6 +69,7 @@ const ALERTS: usize = 122;
 const FILE_DETAILS: usize = 123;
 const FILE_SECURITY: usize = 124;
 const COPY_HASH: usize = 125;
+const END_TREE: usize = 126;
 const RATES: [&str; 4] = ["Auto refresh", "Every 1 s", "Every 5 s", "Manual · F5"];
 const LIST: usize = 20;
 const TREE: usize = 21;
@@ -1960,6 +1962,16 @@ impl App {
                                 self.poll_windows(true);
                             }
                         }
+                        Reply::EndTree(result) => {
+                            self.busy = false;
+                            match result {
+                                Ok(msg) => self.note(&msg),
+                                Err(reason) => self.note(&format!("Canceled  ·  {reason}")),
+                            }
+                            if !self.manual_table() && !self.paused {
+                                let _ = self.workers.control.send(Control::Refresh);
+                            }
+                        }
                         Reply::Action(msg) => {
                             self.busy = false;
                             self.note(msg);
@@ -2387,6 +2399,10 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
     }
     if m == WM_COMMAND && w == columns::CHOOSE {
         menu::columns_menu(h, l);
+        return 0;
+    }
+    if m == WM_COMMAND && w == END_TREE {
+        tree::review(h);
         return 0;
     }
     if m == WM_COMMAND && w == RUN_TASK {

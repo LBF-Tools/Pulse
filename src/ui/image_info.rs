@@ -36,14 +36,14 @@ impl App {
     pub(super) fn command_edit(&self) -> Option<HWND> {
         Some(self.image_info()?.command.as_ref()?.edit)
     }
-    unsafe fn command_scrollbar(&self, edit: HWND) {
+    pub(super) unsafe fn edit_scrollbar(edit: HWND) {
         let mut r = RECT::default();
         send(edit, EM_GETRECT, 0, ptr(&mut r));
         let lines = send(edit, EM_GETLINECOUNT, 0, 0) as i32;
         let mut font = TEXTMETRICW::default();
         let dc = GetDC(edit);
         if !dc.is_null() {
-            let previous = SelectObject(dc, self.fonts[0]);
+            let previous = SelectObject(dc, send(edit, WM_GETFONT, 0, 0) as HGDIOBJ);
             let measured = GetTextMetricsW(dc, &mut font) != 0;
             SelectObject(dc, previous);
             ReleaseDC(edit, dc);
@@ -51,7 +51,7 @@ impl App {
                 ShowScrollBar(
                     edit,
                     SB_VERT,
-                    i32::from(lines * font.tmHeight > r.bottom - r.top),
+                    i32::from(lines.saturating_mul(font.tmHeight) > r.bottom - r.top),
                 );
             }
         }
@@ -69,7 +69,7 @@ impl App {
                 (self.height - p(228)).max(1),
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            self.command_scrollbar(edit);
+            Self::edit_scrollbar(edit);
             InvalidateRect(edit, null(), 1);
         }
     }
@@ -142,7 +142,7 @@ impl App {
             SetWindowTextW(view.edit, wide(text).as_ptr());
             send(view.edit, EM_SETSEL, 0, 0);
             send(view.edit, EM_SCROLLCARET, 0, 0);
-            self.command_scrollbar(view.edit);
+            Self::edit_scrollbar(view.edit);
         }
     }
 

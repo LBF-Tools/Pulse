@@ -280,6 +280,14 @@ impl App {
             }
             popup.add(MANAGE_WINDOWS, "Manage windows…\tCtrl+Shift+W", action);
             popup.add(END, "&End process…\tDel", action);
+            // Only offer the family action when the unfiltered snapshot has a child.
+            if let Some(snap) = self.view.snap.as_ref().filter(|s| {
+                s.rows
+                    .iter()
+                    .any(|child| crate::model::is_parent(row.key, child))
+            }) {
+                popup.add(END_TREE, "End pro&cess tree…", action && !snap.fallback);
+            }
         } else {
             let open = self.view.branch(index)?;
             popup.add(
@@ -342,7 +350,7 @@ pub(super) unsafe fn show(h: HWND, source: HWND, coords: isize) -> bool {
         {
             app.note("Parent changed. No action taken.");
             InvalidateRect(h, null(), 0);
-        } else if matches!(cmd, END | SUSPEND) {
+        } else if matches!(cmd, END | END_TREE | SUSPEND) {
             return true;
         } else if cmd == EXPAND {
             if let Some(i) = app.selected_position() {

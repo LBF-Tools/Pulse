@@ -1,4 +1,4 @@
-# Pulse 0.46
+# Pulse 0.47
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, stores no process history on disk and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -127,11 +127,16 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | F5 or … → Refresh now | Request a fresh table sample without changing the refresh setting |
 | … → Freeze order | Update readings in place, remove exited processes and append new arrivals |
 | … → Always on top | Keep the window above other windows while it is open |
-| Delete on a selected row | Open the force-end confirmation. No is the default |
+| Delete on a selected row | Confirm ending only that process. No is the default |
+| Right-click a parent → End process tree… | Review the parent and its descendants. Cancel is the default |
 
 **Manage windows** opens the Windows page filtered to the selected process. Right-click a window and choose **Close window** or press **Ctrl+W**. Check the title, executable and PID in the confirmation. **Cancel** is the default. Save your work first. Pulse sends a normal close request to the selected window. The application can prompt, refuse, close other documents or exit. Pulse never escalates a failed request to termination.
 
 **End process** can discard unsaved work. Pulse checks the selected PID and creation time, rejects itself and critical or unverifiable targets, and uses the verified handle for termination. Pulse may lack access to elevated or protected processes. It does not request administrator rights.
+
+**End process tree…** appears when the selected process has a known child. Review the process count, names, PIDs and parent links before confirming. The list includes descendants hidden by search or collapsed branches. **Save your work first.** Windows can end these processes without giving them a chance to save. For a normal shutdown, try **Close window** first.
+
+Pulse checks every member again before acting. If the selection or family changed, a process is critical, or Pulse cannot verify access, identity or sign-in, it cancels the entire request. In Manual mode, press **F5** for a fresh snapshot if the action is unavailable or to update the table after an action.
 
 ## Running a new task
 
@@ -515,6 +520,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\workspace.ps1 -Capture
 .\tools\windows.ps1 -Capture -Seconds 20
 .\tools\launch.ps1 -Capture
+.\tools\tree.ps1 -Capture
 .\tools\navigation.ps1 -Capture
 .\tools\users.ps1 -Capture
 .\tools\app-history.ps1 -Capture
@@ -551,6 +557,28 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## End process tree in 0.47
+
+[Dark preview](artifacts/pulse.tree-review.png) · [Light preview](artifacts/pulse.tree-review.alternate.png) · [Verification log](artifacts/v0.47.0/verification.txt)
+
+The preview uses the full process snapshot. Pulse checks creation times so a reused parent PID cannot pull an older process into the tree. Before sending any termination request, the action worker opens all reviewed processes, checks their identities and sign-in sessions, and compares a fresh native snapshot with the approved membership and parent links. These checks add no periodic sampling.
+
+Termination requests go to children before parents. Once requests start, they cannot be undone. Some requests can fail, and a process created after the last check can survive. Pulse never adds that new process to the approved set. The status line reports confirmed exits after waiting up to two seconds for the whole family.
+
+### Local verification on 2026-12-22
+
+The Windows test created a disposable parent, child, grandchild and an unrelated process with the same executable name. Searching for just the parent still showed all three family members in the preview. Cancel left them running. Clearing the selection during review also canceled approval. Adding a child while the Manual snapshot was held caused Pulse to abort the approved request. After a refresh, all four reviewed processes exited and the independent process survived. Before each approval the test checked the executable path of every target and matched its PID and name against the preview.
+
+The 963.5 KiB executable grew by 18 KiB. In the first 20 alternating warm launches per build, the median time to a populated table was 75.6 ms for 0.47 and 69.2 ms for 0.46. A repeat with 60 launches per build measured 63.9 and 63.5 ms, with 95th percentiles of 91.3 and 91.8 ms. The larger run measured median first searches of 14.4 and 12.3 ms after the table appeared. Both builds loaded 31 modules. None of the optional libraries checked by the script loaded at startup.
+
+With 455–472 processes, both builds used 2.34 ms of CPU time per second in each of two 20-second Auto runs. Pulse 0.47 used 3.69–3.79 MiB of private memory in these runs. These are short local measurements and will vary with load.
+
+Formatting, Clippy and 153 Rust tests passed. Thirteen optional tests were skipped. The UI tests covered light and dark previews, Run new task, Manual refresh, File information, process-table repainting, all 13 main pages and 1,120 immediate resize checks.
+
+```powershell
+.\tools\tree.ps1 -Exe .\dist\Pulse.exe -Capture
+```
 
 ## File information in 0.46
 

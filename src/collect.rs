@@ -397,6 +397,11 @@ impl Collector {
     fn sample(&mut self, spare: Vec<Row>) -> Option<Snapshot> {
         self.scan(spare, SystemSample::read())
     }
+    // Destructive tree actions require a complete, validated batch.
+    // The compatibility collector may lack creation times for some rows.
+    pub fn verified_rows() -> Option<Vec<Row>> {
+        Self::default().native(Vec::new()).ok()
+    }
     fn native(&mut self, spare: Vec<Row>) -> Result<Vec<Row>, Failure> {
         let pid = std::process::id();
         if self.identity.is_none() {

@@ -71,9 +71,15 @@ fn main() {
     icon.extend([0u8; 512]);
     fs::write(out.join("pulse.ico"), icon).unwrap();
     println!("cargo:rerun-if-changed=src/ui/launch.rc");
+    println!("cargo:rerun-if-changed=src/ui/tree.rc");
     fs::write(
         out.join("pulse.rc"),
-        concat!("101 ICON \"pulse.ico\"\n", include_str!("src/ui/launch.rc")),
+        concat!(
+            "101 ICON \"pulse.ico\"\n",
+            include_str!("src/ui/launch.rc"),
+            "\n",
+            include_str!("src/ui/tree.rc")
+        ),
     )
     .unwrap();
     assert!(Command::new(rc)

@@ -1,0 +1,13 @@
+// Scrollable, read-only snapshot. Cancel is the default action.
+122 DIALOGEX 0, 0, 360, 232
+STYLE 0x82C808C0
+CAPTION "End process tree - Pulse"
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    LTEXT           "", 221, 14, 11, 332, 14, 0x00000080
+    LTEXT           "Includes hidden and collapsed processes. Unsaved work may be lost.", 222, 14, 29, 332, 20
+    CONTROL         "", 223, "Edit", 0x00210844, 14, 51, 332, 116
+    LTEXT           "Pulse will cancel if the process tree changes before the final check.", 224, 14, 175, 332, 20
+    CONTROL         "End process tree", 225, "Button", 0x0001000B, 169, 198, 102, 22
+    CONTROL         "Cancel", 2, "Button", 0x0001000B, 280, 198, 66, 22
+END

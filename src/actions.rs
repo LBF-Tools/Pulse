@@ -18,6 +18,7 @@ pub mod launch;
 pub mod scheduling;
 pub mod suspension;
 pub mod threads;
+pub mod tree;
 
 pub use crate::timing::started;
 type Result<T> = std::result::Result<T, &'static str>;

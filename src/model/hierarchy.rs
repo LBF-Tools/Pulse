@@ -38,7 +38,7 @@ pub(super) struct Hierarchy {
     opened: HashSet<String>,
     pub(super) group_ranks: HashMap<String, usize>,
 }
-fn is_parent(parent: Key, child: &Row) -> bool {
+pub(crate) fn is_parent(parent: Key, child: &Row) -> bool {
     parent.pid == child.parent && parent.born != 0 && parent.born < child.key.born
 }
 

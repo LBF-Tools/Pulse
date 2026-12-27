@@ -83,6 +83,7 @@ pub enum Request {
     Launch(actions::launch::Launch, Sender<actions::launch::Outcome>),
     Close(crate::desktops::Target, String),
     End(Key),
+    EndTree(actions::tree::Plan),
 }
 pub enum Reply {
     Adapters(Arc<()>, Vec<gpu::Adapter>),
@@ -110,6 +111,7 @@ pub enum Reply {
     Path(Key, Result<String, &'static str>),
     CopyPath(Key, Result<String, &'static str>),
     Action(&'static str),
+    EndTree(Result<String, &'static str>),
 }
 pub struct Sample {
     pub manual: bool,
@@ -495,6 +497,7 @@ impl ActionWorker {
                     Request::Close(window, title) => {
                         Reply::WindowClose(actions::close(window, &title).unwrap_or_else(|e| e))
                     }
+                    Request::EndTree(plan) => Reply::EndTree(actions::tree::end(plan)),
                     Request::End(k) => Reply::Action(actions::end(k).unwrap_or_else(|e| e)),
                 };
                 if send.send(result).is_err() {

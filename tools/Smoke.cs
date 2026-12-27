@@ -96,7 +96,9 @@ public static class PulseSmoke {
             if(group){
                 Check(GetMenuItemCount(menu)==1 && (GetMenuState(menu,26,0)&3)==0,"group menu actions");
             }else{
-                Check(GetMenuItemCount(menu)==18,"process menu actions");
+                uint treeState=GetMenuState(menu,126,0);
+                Check(GetMenuItemCount(menu)==(treeState==uint.MaxValue?18:19),"process menu actions");
+                if(treeState!=uint.MaxValue&&!actionable)Check((treeState&3)!=0,"tree enabled on a protected row");
                 foreach(uint id in new uint[]{17,24,25,34,37,71,82,87,91,113,114})Check((GetMenuState(menu,id,0)&3)==0,"file or copy action missing");
                 foreach(uint id in new uint[]{15,16,84,88}){
                     var state=GetMenuState(menu,id,0);
@@ -1660,6 +1662,101 @@ public static class PulseSmoke {
                 Check(ink>100,"file verification footer missing");
             }
         }
+    }
+    public static void TestEndTree(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        Func<string,Process> start=role=>Process.Start(new ProcessStartInfo(fixture,role){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+        });
+        try{
+            using(var sibling=start("leaf"))
+            using(var root=start("root"))
+            using(var app=new Meter()){
+                var members=new System.Collections.Generic.List<Process>{root};
+                try{
+                    Check(sibling.StandardOutput.ReadLine()=="ready","separate fixture");
+                    foreach(string pid in root.StandardOutput.ReadLine().Split(' '))members.Add(Process.GetProcessById(int.Parse(pid)));
+                    Check(members.Count==3,"root, child and grandchild");
+                    app.Open(exe);
+                    var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                    var query="pid:"+root.Id;
+                    Action select=()=>{
+                        SetText(edit,12,0,query);
+                        Wait(()=>Count(list)==1,"filtered root only");
+                        Post(edit,0x100,0x28,1);
+                        Wait(()=>Selected(list)==0,"select root");
+                    };
+                    Func<IntPtr> review=()=>{
+                        ChooseRowCommand(w,list,126,'c');
+                        IntPtr d=IntPtr.Zero;
+                        Wait(()=>(d=OpenDialog(app.Id))!=IntPtr.Zero&&GetDlgItem(d,223)!=IntPtr.Zero,"tree preview");
+                        Check(!IsWindowEnabled(w)&&Caption(d).StartsWith("End process tree"),"modal tree owner");
+                        Check((Send(d,0x400,0,0).ToInt32()&65535)==2,"Cancel must be default");
+                        Check((GetWindowStyle(GetDlgItem(d,223),-16)&0x800)!=0,"read-only tree");
+                        var buf=new System.Text.StringBuilder(4096);
+                        ReadText(GetDlgItem(d,223),0xd,buf.Capacity,buf);
+                        string preview=buf.ToString();
+                        var ids=System.Text.RegularExpressions.Regex.Matches(preview,@"PID (\d+)    PulseTreeFixture\.exe");
+                        Check(ids.Count==members.Count&&preview.Split('\n').Length==members.Count,"unexpected preview size: "+preview);
+                        foreach(var p in members){
+                            Check(!p.HasExited&&String.Equals(p.MainModule.FileName,fixture,StringComparison.OrdinalIgnoreCase),"fixture path mismatch");
+                            Check(preview.Contains("PID "+p.Id+"    PulseTreeFixture.exe"),"refusing unverified preview");
+                        }
+                        Check(preview.Contains("Parent "+members[1].Id)&&!preview.Contains("PID "+sibling.Id+" "),"wrong process relationships");
+                        return d;
+                    };
+                    Action<IntPtr,int> click=(d,id)=>{
+                        Check(Post(GetDlgItem(d,id),0xf5,0,0),"dialog button");
+                        Wait(()=>IsWindowEnabled(w)&&OpenDialog(app.Id)==IntPtr.Zero,"dialog dismissal");
+                    };
+                    select();
+                    var dialog=review();
+                    DwmFlush();Capture(dialog,image);
+                    click(dialog,2);
+                    Check(members.TrueForAll(p=>!p.HasExited),"Cancel changed fixture");
+                    if(!String.IsNullOrEmpty(image)&&(Options(w,29)&3)==0){
+                        SwitchTheme(w);
+                        dialog=review();
+                        DwmFlush();Capture(dialog,System.IO.Path.ChangeExtension(image,"alternate.png"));
+                        click(dialog,2);
+                    }
+                    dialog=review();
+                    SetText(edit,12,0,"pulse_no_match_tree_fixture");
+                    Wait(()=>Count(list)==0,"clear selection during review");
+                    click(dialog,225);
+                    select();
+                    Wait(()=>IsWindowEnabled(GetDlgItem(w,113)),"action worker idle after deselection");
+                    Check(members.TrueForAll(p=>!p.HasExited),"lost selection should cancel approval");
+                    // Freeze the table so only the worker's final check can see a new child.
+                    SetRate(w,3);
+                    dialog=review();
+                    root.StandardInput.WriteLine("add");
+                    members.Add(Process.GetProcessById(int.Parse(root.StandardOutput.ReadLine())));
+                    click(dialog,225);
+                    // The Threads button is disabled for the duration of a pending action.
+                    Send(w,0,0,0);
+                    Wait(()=>IsWindowEnabled(GetDlgItem(w,113)),"tree preflight completion");
+                    Check(members.TrueForAll(p=>!p.HasExited),"changed tree should have aborted");
+                    SetText(edit,12,0,"pid:"+members[3].Id);
+                    Check(Count(list)==0,"Manual table updated during tree preflight");
+                    Post(edit,0x100,0x74,1);
+                    Wait(()=>Count(list)==1,"refresh family membership");
+                    select();
+                    dialog=review();
+                    click(dialog,225);
+                    foreach(var p in members)Check(p.WaitForExit(4500),"verified fixture still alive "+p.Id);
+                    Check(!sibling.HasExited,"unrelated same-name process affected");
+                    SetRate(w,1);
+                    Wait(()=>Count(list)==0,"root remains after live refresh");
+                    Console.WriteLine("End tree passed | root-only filter | nested preview | Cancel default | lost selection canceled | new child aborted operation | four reviewed fixture processes exited | same-name sibling survived");
+                }finally{
+                    if(!root.HasExited)root.StandardInput.Close();
+                    sibling.StandardInput.Close();
+                    foreach(var p in members){p.WaitForExit(3000);if(p!=root)p.Dispose();}
+                    sibling.WaitForExit(3000);
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
     }
     public static void TestSecurity(string exe,string image,int host){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));

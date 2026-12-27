@@ -20,7 +20,7 @@ impl Suspension {
     }
 }
 
-fn logon(process: HANDLE) -> Result<LUID> {
+pub(super) fn logon(process: HANDLE) -> Result<LUID> {
     let mut raw = null_mut();
     let err = "Could not verify the process logon.";
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut raw) } == 0 {
