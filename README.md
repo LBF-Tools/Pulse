@@ -1,24 +1,25 @@
-# Pulse 0.13.0
+# Pulse 0.14.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Single-process sampling in 0.13
+## Table rendering in 0.14
 
-A local benchmark on 574 processes measured 9.06 ms of CPU time per full Windows query and 0.008 ms to parse the reused rows. A complete query every second would exceed the 5 ms/s goal before drawing starts. The fixed one-second list continues to scan every process on every tick.
+Pulse now compares the displayed values at each visible position even when two processes swap places. A new process identity still updates the icon and name, and changes to the PID, rounded readings and bar lengths repaint the affected columns. Adjacent changes share a repaint rectangle when their on-screen column edges touch. Moving the selection refreshes the entire old and new row, including the space at the right edge when the list has no scrollbar.
 
-Watch uses [GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes) to check creation time on each read. It obtains the [memory counters](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo) and checks liveness on the same process handle. Each read releases its handle and a late reply from a previous session is discarded. The action worker performs the reads. This mode adds no dependencies or permanent threads.
+Numeric cells use measured, clipped text output when the value fits. Narrow columns keep the existing ellipsis behavior. Names, controls and menus retain Windows text layout for letter spacing and complex scripts. The in-memory pixel test compares 10 readings across three font settings and four display scales with the previous renderer.
 
-Run `./tools/watch.ps1 -Exe ./dist/Pulse.exe -Seconds 30 -Capture` to exercise the compact view. The test starts a temporary process, generates a brief CPU load and a memory allocation, then measures Pulse. It also checks theme switching, resizing, minimize and restore, process exit, and the return to normal and maximized windows.
+Run `./tools/paint.ps1 -Exe ./dist/Pulse.exe -Baseline ./artifacts/v0.13.0/Pulse.exe -Frames 65 -Rounds 4` from a workspace with the earlier executable. Omit `-Baseline` for a single build. Each round opens each build in turn and reverses launch order for the next round. The test repaints scattered regions in the four reading columns, then the four columns together, then the whole table body. It reports median UI thread cycles per repaint and excludes three warm-up frames per pattern. The data is live and the requested regions repeat. This isolates drawing more closely than the full application profile.
 
 ### Local verification on 2026-12-17
 
-The portable executable is 464 KiB. All 38 regular Rust tests passed. The Windows smoke and Explorer checks passed, along with 840 immediate resize comparisons and 840 after 95 ms. The compact view was tested in both themes, including exit and restoration of a maximized window.
+The table gives the median of four round medians, each based on 65 repaints per pattern. Units are millions of UI thread cycles per repaint.
 
-Two separate 30-second runs on this desktop used a one-second refresh interval. Watch followed a single test process after its initial CPU and memory changes. List tracked 581 live processes.
+| Repaint pattern | 0.13 | 0.14 | Reduction |
+| --- | ---: | ---: | ---: |
+| Scattered regions | 2.522 | 1.306 | 48% |
+| Four reading columns | 4.138 | 1.766 | 57% |
+| Full table body | 7.512 | 3.973 | 47% |
 
-| View | UI million cycles/s | Worker million cycles/s | Total million cycles/s | Private memory |
-| --- | ---: | ---: | ---: | ---: |
-| Watch | 4.58 | 0.28 | 4.86 | 4.03 MiB |
-| List | 12.89 | 45.37 | 58.26 | 4.54 MiB |
+In two separate 17-second comparisons, both builds ran together with one-second refresh and launch order reversed in the second run. With 567–569 rows, UI thread cycles averaged 6.70 million/s in 0.13 and 6.16 million/s in 0.14. Total CPU time averaged 9.64 ms/s and 6.89 ms/s respectively. These short measurements are sensitive to changing desktop activity and the coarse Windows CPU timer. The process query still dominates, and one-second refresh remains above the 5 ms/s goal.
 
-The numbers describe two different workloads. The coarse CPU timer registered 0 ms/s for Watch even though cycle counters recorded work. List used 17.18 ms/s, still above the 5 ms/s target. The tests do not establish a general CPU or battery-life guarantee.
+The portable executable is 465 KiB. All 39 regular tests passed, including 120 pixel comparisons at 100%, 125%, 150% and 200% scale. The Windows smoke test verified that live selection changes and reordered rows matched a full redraw. A resize run timed out opening Details. The repeat runs matched 840 of 840 control images immediately and another 840 after 95 ms.
