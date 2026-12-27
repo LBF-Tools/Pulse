@@ -1,4 +1,4 @@
-# Pulse 0.55
+# Pulse 0.56
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -11,6 +11,8 @@ The sidebar stays visible on all 13 main pages. Select **Windows** to find a doc
 Choose another page directly from the sidebar. Page shortcuts also work across the main views. For example, press **Ctrl+I** in Performance to inspect a CPU spike or **Ctrl+S** in Users to jump directly to Services. **Esc** returns to the previous process list and restores its search and selection when available. On a page with a search field, **Esc** clears that field first. Contextual inspectors and standalone compact monitors retain a return button.
 
 Choose **List**, **Tree** or **Apps** above the table. The **…** menu beside the refresh rate holds theme and window settings. Right-click a row or select it and open **Actions** in the status bar. Double-click a process to see details. Choose **Inspect → Threads and waits** from the process menu for a snapshot of activity and dependencies.
+
+Right-click the **CPU** or **Memory** card above the process list to see the top five processes across the whole system. Choose a name or press **1–5** to clear the filter and select that process in Tree. **Esc** dismisses the menu and leaves your view alone.
 
 To flag high CPU or working set, press **Ctrl+Shift+A** on the process table. Choose a limit and click the bell beside the process count to see the matches. [How resource alerts work](#resource-alerts-in-044)
 
@@ -94,6 +96,7 @@ For a small background meter, enable **… → Minimize to tray** and minimize P
 | Enter or click a live result | Show that process in Tree |
 | Esc in File users | Restore the previous view, selection and search |
 | Click the CPU trace above the live list | Inspect that moment in CPU history |
+| Ctrl+Shift+I or … → Top processes | Show top CPU users from the latest process scan. Press M for largest working sets or C to switch back |
 | Ctrl+I, History or … → Go to → CPU history | Open the highest recent CPU reading |
 | Left and Right in CPU history | Step through readings |
 | Home or End in CPU history | Jump to the peak or follow the latest reading |
@@ -516,7 +519,7 @@ Shading highlights higher usage in the CPU, working set and peak CPU columns. Me
 
 **Peak CPU (60 s)** shows the largest sampled CPU percentage for each live process over the past minute. Sort descending to find a process that was busy a few seconds ago. The interval matters. Five-second readings average over longer periods and can smooth over a short spike. Peaks are held only in memory and disappear when the process exits or monitoring is suspended.
 
-**Auto refresh** takes a second reading after about 250 ms, then checks total CPU and available physical memory every second in the foreground. The footer shows the current interval between full process scans. Clicks, key presses, scrolling and F5 restore the one-second rate for six seconds. While the window is inactive, Auto uses five-second scans.
+**Auto refresh** takes a second reading after about 250 ms, then checks total CPU and available physical memory every second in the foreground. The footer shows the current interval between full process scans. Clicks, key presses and scrolling restore one-second scans for six seconds on fast systems. When the median of the last three scan times reaches 5 ms, ordinary input requests two seconds instead. Further input extends the fast period. F5 requests an immediate scan and keeps the full six seconds, even if you click again. While the window is inactive, Auto uses five-second scans.
 
 Without input, Pulse can slow down after three seconds when CPU stays below 15% with no pressure or when collecting the process table is expensive. Otherwise the initial fast period lasts at least six seconds. Quiet periods use five-second scans. When the load fluctuates, Pulse uses the median elapsed time of the last three successful Auto scans to decide how often to refresh the rows.
 
@@ -610,6 +613,8 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\manual.ps1 -LiveGraphs -Capture -Seconds 15
 .\tools\filtered.ps1 -ComparePaused -Seconds 20
 .\tools\tray.ps1 -Capture -Seconds 24
+.\tools\leaders.ps1 -Capture
+.\tools\profile.ps1 -Interact -Baseline .\artifacts\v0.55.0\Pulse.exe -Seconds 21
 ```
 
 The portable output is `target\release\pulse.exe`. The tests include a live snapshot cross-check and a force-end check against a disposable child of the test binary. The ignored sleeper is the child fixture. The optional collector microbenchmark runs with `cargo test --release --locked profile_collection -- --ignored --nocapture`.
@@ -635,11 +640,42 @@ The script prints microseconds since entry to Rust `main`. The collector records
 
 Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refresh fixed at one second. The script reads kernel and user CPU time together and reports their sum as total CPU time. It also separates the UI thread's cycles from the rest of the process. The kernel and user figures include all threads. They cannot identify a specific Windows call or thread. Add `-Baseline` with another Pulse executable to run both together, twice, swapping launch order. The windows are staggered by 400 ms and warm up for at least three seconds. Keep both windows open and avoid interacting with them during the measurement. CPU cycles vary with processor frequency, so compare them on the same machine and report CPU time separately.
 
-With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
+With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. With `-Interact -Baseline`, the profiler also sends Home to each empty search box at the start and every seven seconds. Windows can still change activation during the comparison.
 
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Top processes and Auto refresh in 0.56
+
+[Windows x64 build](artifacts/v0.56.0/Pulse.exe) · [CPU menu](artifacts/v0.56.0/cpu.png) · [Memory menu](artifacts/v0.56.0/memory.png) · [Expired snapshot](artifacts/v0.56.0/stale.png) · [Verification log](artifacts/v0.56.0/verification.txt) · [Source archive](artifacts/v0.56.0/source.zip)
+
+Right-click either overview card or press **Ctrl+Shift+I** on the process list. **Top processes** ranks up to five entries from the latest full scan, including processes hidden by a search or grouping. The timestamp tells you which scan supplied the numbers. The CPU ranking needs two readings and excludes idle processes. The memory ranking uses each process’s working set, which can include shared pages.
+
+The menu calculates the ranking only when opened or switched. It keeps the original PID and creation time for each choice so an update cannot redirect it to a new process in the same position. If the latest scan has lost that process or the snapshot has expired, Pulse leaves your view in place. Choose **Refresh now** on an expired snapshot to take another reading without leaving Manual mode.
+
+### Measurements on this PC
+
+In a 428-row test of 0.55, querying Windows used 4.792 ms of CPU time per scan and parsing reused rows used 0.016 ms. This made reducing redundant queries the priority. The shorter fast period after an isolated input lets Auto return to slower scans sooner on machines with costly queries. Choose **Every 1 s** when looking for brief processes.
+
+Replaying [91 recorded system readings](artifacts/v0.56.0/load.txt) with a key every seven seconds resulted in the following full scan counts. This simulation varies scan duration while keeping input and load identical.
+
+| Simulated scan time | 0.55 policy | 0.56 policy |
+| --- | ---: | ---: |
+| 4 ms | 91 | 91 |
+| 5 ms | 89 | 41 |
+| 10 ms | 88 | 40 |
+
+The unsigned build is 901.5 KiB, up 5 KiB. In 40 alternating warm launches per build, the first populated list was ready in a median 67.5 ms (95th percentile 77.9 ms) versus 68.1 ms (79.4 ms) in 0.55. The startup check measured 3.66 MiB of private memory in 0.56 and 3.69 MiB in 0.55. Both loaded 33 modules. All 178 regular Rust tests passed, with 15 optional tests and fixtures skipped. The Windows checks passed in both themes, across 13 sidebar pages and in 1,120 live resize comparisons.
+
+The paired live tests below requested foreground Auto for both windows and reversed launch order in the second round. Values are milliseconds of CPU time per second.
+
+| Workload | 0.55, rounds 1 and 2 | 0.56, rounds 1 and 2 |
+| --- | ---: | ---: |
+| Home every seven seconds, unfiltered List, 21 seconds | 6.69 / 8.17 | 5.95 / 3.72 |
+| Company search with Details, 20 seconds | 2.34 / 3.12 | 4.69 / 0.78 |
+
+Both input runs improved. The filtered results varied in direction and the 5 ms/s goal remains open. In a separate 12-second run without input, Auto measured 1.30 ms/s versus 9.10 ms/s for fixed one-second refresh. A keypress returned the footer to the fast interval in 26 ms. This measures the indicator change, not the next completed scan. Windows CPU accounting is coarse over short intervals and the system workload varied.
 
 ## Notification area meter in 0.55
 

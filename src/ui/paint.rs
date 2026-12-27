@@ -1063,7 +1063,8 @@ impl App {
         let mid = (r.top + r.bottom) / 2;
         let disabled = item.itemState & (ODS_DISABLED | ODS_GRAYED) != 0;
         let selected = !disabled && item.itemState & ODS_SELECTED != 0;
-        let ink = if disabled {
+        let heading = item.itemID as usize == menu::leaders::HEADER;
+        let ink = if disabled && !heading {
             mix(t.panel, t.muted, 70)
         } else if matches!(item.itemID as usize, END | END_TREE) {
             t.danger
@@ -1118,7 +1119,7 @@ impl App {
             }
             r.left += p(33);
             r.right -= p(15);
-            let font = if item.itemID as usize == DETAILS {
+            let font = if heading || item.itemID as usize == DETAILS {
                 self.fonts[2]
             } else {
                 self.fonts[0]
@@ -1130,16 +1131,47 @@ impl App {
             } else {
                 0
             };
+            let leader = menu::leaders::is_row(item.itemID as usize);
+            let mut title = r;
+            let mut keys = keys;
+            if leader {
+                // Leader captions put a second tab between the PID and usage.
+                if let Some(at) = keys.iter().position(|&c| c == 9) {
+                    let mut pid = r;
+                    pid.right -= p(111);
+                    pid.left = pid.right - p(102);
+                    SetTextColor(dc, if disabled { ink } else { t.muted });
+                    DrawTextW(
+                        dc,
+                        keys.as_ptr(),
+                        at as i32,
+                        &mut pid,
+                        DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_RIGHT,
+                    );
+                    SetTextColor(dc, ink);
+                    keys = &keys[at + 1..];
+                }
+                title.right -= p(213);
+            }
             DrawTextW(
                 dc,
                 name.as_ptr(),
                 name.len() as i32,
-                &mut r,
-                DT_SINGLELINE | DT_VCENTER | prefix,
+                &mut title,
+                DT_SINGLELINE | DT_VCENTER | prefix | if leader { DT_END_ELLIPSIS } else { 0 },
             );
             if !keys.is_empty() {
                 SelectObject(dc, self.fonts[0]);
-                SetTextColor(dc, if disabled { ink } else { t.muted });
+                SetTextColor(
+                    dc,
+                    if disabled && !heading {
+                        ink
+                    } else if leader {
+                        t.teal
+                    } else {
+                        t.muted
+                    },
+                );
                 DrawTextW(
                     dc,
                     keys.as_ptr(),

@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod leaders;
 use windows_sys::Win32::System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT};
 
 unsafe fn copy_text(owner: HWND, value: &str) -> bool {
@@ -48,10 +49,10 @@ impl Appearance {
     unsafe fn prepare(&mut self, menu: HMENU) {
         let start = self.items.len();
         let count = GetMenuItemCount(menu).max(0) as u32;
-        let mut width = if GetMenuItemID(menu, 0) as usize == FIRST_PRESET {
-            278
-        } else {
-            178
+        let mut width = match GetMenuItemID(menu, 0) as usize {
+            FIRST_PRESET => 278,
+            leaders::HEADER => 424,
+            _ => 178,
         };
         self.items.reserve(count as usize);
         for pos in 0..count {
@@ -937,6 +938,12 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
                 "Resource alerts…\tCtrl+Shift+A"
             };
             AppendMenuW(menu, MF_STRING, ALERTS, wide(label).as_ptr());
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                leaders::OPEN,
+                w!("Top processes\tCtrl+Shift+I"),
+            );
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     }

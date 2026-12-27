@@ -72,6 +72,17 @@ impl Adaptive {
         let [a, b, c] = self.costs;
         a.min(b).max(a.max(b).min(c))
     }
+    // Keep fast readings during sustained input, but avoid paying for six
+    // scans after an isolated click on a machine with costly process queries.
+    // Never cut short an existing F5, startup or missing-counter grace period.
+    pub fn interact(&mut self, now: Instant) {
+        let until = self.active_until;
+        self.wake(now);
+        if self.scan_cost() >= COSTLY {
+            self.active_until = until.max(now + FOLLOW_UP);
+            self.budget_at = self.active_until;
+        }
+    }
     pub fn wake(&mut self, now: Instant) {
         self.startup = None;
         self.quiet_at = None;
@@ -329,6 +340,56 @@ mod tests {
             assert!(!a.slow);
         }
     }
+    #[test]
+    fn isolated_input_refreshes_immediately_then_settles_by_measured_cost() {
+        for (ms, expected) in [(4, 6), (5, 2), (10, 2)] {
+            let t = Instant::now();
+            let mut a = quiet(t);
+            let mut last = Some(t + SETTLE);
+            for _ in 0..3 {
+                a.record_scan(Duration::from_millis(ms));
+            }
+            a.interact(t + Duration::from_secs(8));
+            let mut scans = Vec::new();
+            for i in 8..=8 + expected + 5 {
+                let now = t + Duration::from_secs(i);
+                if a.sample(now, last, Some(sample(i))) {
+                    scans.push(i - 8);
+                    last = Some(now);
+                }
+                if i < 8 + expected {
+                    assert_eq!(a.seconds, 1);
+                } else {
+                    assert_eq!(a.seconds, 5);
+                }
+            }
+            assert_eq!(
+                scans,
+                (0..=expected).chain([expected + 5]).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_input_preserves_refresh_grace_and_continuous_interaction() {
+        let t = Instant::now();
+        let mut a = quiet(t);
+        a.record_scan(VERY_COSTLY);
+        a.record_scan(VERY_COSTLY);
+        let mut last = Some(t + SETTLE);
+        for i in 7..=22 {
+            let now = t + Duration::from_secs(i);
+            if i == 7 {
+                a.wake(now);
+            } else if i == 8 || i >= 13 {
+                a.interact(now);
+            }
+            assert!(a.sample(now, last, Some(sample(i))));
+            assert_eq!(a.seconds, 1);
+            last = Some(now);
+        }
+    }
+
     #[test]
     fn stable_high_load_backs_off_but_still_checks_every_second() {
         let t = Instant::now();
@@ -700,6 +761,40 @@ mod tests {
             .collect();
         assert!(trace.len() > 6);
         let start = Instant::now();
+        // Compare isolated navigation keys with the original six-second
+        // wake on identical probes. Full scans include the initial reading.
+        for ms in [4, 5, 10] {
+            let replay = |short: bool| {
+                let mut a = Adaptive::new(start);
+                let mut last = None;
+                let mut scans = 0;
+                for (i, &r) in trace.iter().enumerate() {
+                    let now = start + Duration::from_secs(i as u64);
+                    let input = i > 0 && i % 7 == 0;
+                    if input {
+                        if short {
+                            a.interact(now);
+                        } else {
+                            a.wake(now);
+                        }
+                    }
+                    let due = a.sample(now, last, Some(r));
+                    assert!(!input || due);
+                    if due {
+                        scans += 1;
+                        a.record_scan(Duration::from_millis(ms));
+                        last = Some(now);
+                    }
+                    assert!(now.duration_since(last.unwrap()) < MAX_GAP);
+                }
+                scans
+            };
+            eprintln!(
+                "input every 7 s, {ms} ms scan: {} old, {} new full scans",
+                replay(false),
+                replay(true)
+            );
+        }
         for scan_ms in [None, Some(0), Some(5), Some(10)] {
             let mut a = Adaptive::new(start);
             let mut last = None;

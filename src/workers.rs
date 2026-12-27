@@ -290,7 +290,7 @@ impl Workers {
                                         t + Duration::from_millis(150)
                                     }));
                             }
-                            adaptive.wake(Instant::now());
+                            adaptive.interact(Instant::now());
                         }
                         continue;
                     }

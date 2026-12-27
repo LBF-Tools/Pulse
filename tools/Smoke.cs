@@ -355,7 +355,7 @@ public static class PulseSmoke {
             }
         }finally{SetThreadDpiAwarenessContext(context);}
     }
-    public static void Profile(string exe,string baseline,int seconds,bool adaptive,bool compareIO,bool compareEco,bool compareNewest,bool compareMemory,bool compareManual,bool compareAlerts){
+    public static void Profile(string exe,string baseline,int seconds,bool adaptive,bool compareIO,bool compareEco,bool compareNewest,bool compareMemory,bool compareManual,bool compareAlerts,bool interact){
         // Reverse the foreground/background order in the second round.
         int rounds=String.IsNullOrEmpty(baseline)?1:2;
         for(int i=0;i<rounds;i++){
@@ -388,7 +388,18 @@ public static class PulseSmoke {
                 Thread.Sleep(3200);
                 app.Begin();
                 if(other!=null)other.Begin();
-                Thread.Sleep(seconds*1000);
+                if(interact){
+                    var clock=Stopwatch.StartNew();
+                    int keys=0;
+                    for(int t=0;t<seconds;t+=7){
+                        // Post only to the fixture edits. Home keeps the query empty.
+                        foreach(var p in new[]{app,other})
+                            Check(Post(GetDlgItem(p.Window,10),0x100,0x24,1),"post Auto input");
+                        keys++;
+                        Thread.Sleep(Math.Max(0,Math.Min(t+7,seconds)*1000-(int)clock.ElapsedMilliseconds));
+                    }
+                    Console.WriteLine("{0} Home keys per window, spaced seven seconds apart",keys);
+                }else Thread.Sleep(seconds*1000);
                 foreach(var meter in new[]{app,other}){
                     if(meter==null)continue;
                     var w=meter.Window;
@@ -2921,6 +2932,72 @@ public static class PulseSmoke {
         var icon=new TrayId{size=Marshal.SizeOf(typeof(TrayId)),window=w,id=1};
         Rectangle bounds;
         return Shell_NotifyIconGetRect(ref icon,out bounds)>=0;
+    }
+    [DllImport("user32")] static extern bool ClientToScreen(IntPtr w,ref Point point);
+    public static void Leaders(string exe,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                int dpi=(int)GetDpiForWindow(w);
+                Action<string> shot=label=>{
+                    if(String.IsNullOrEmpty(image))return;
+                    Thread.Sleep(180);
+                    using(var b=Painted(MenuWindow(w)))b.Save(System.IO.Path.ChangeExtension(image,label+".png"),System.Drawing.Imaging.ImageFormat.Png);
+                };
+                Func<IntPtr> popup=()=>{
+                    IntPtr m=IntPtr.Zero;
+                    Wait(()=>(m=ProcessMenu(w))!=IntPtr.Zero&&State(m,2101)!=uint.MaxValue,"Top processes heading");
+                    return m;
+                };
+                Func<bool,IntPtr> open=useMemory=>{
+                    Rectangle r;Check(GetClientRect(w,out r),"card bounds");
+                    var pt=new Point(r.Width-(useMemory?90:305)*dpi/96,30*dpi/96);
+                    Check(ClientToScreen(w,ref pt)&&PostContext(w,0x7b,w,(pt.X&65535)|(pt.Y<<16)),"open card menu");
+                    return popup();
+                };
+                Action closed=()=>Wait(()=>ProcessMenu(w)==IntPtr.Zero,"menu dismissal");
+                string filter="pulse_leaders_no_match";
+                SetText(edit,12,0,filter);
+                Wait(()=>Count(list)==0,"empty filtered list");
+                Thread.Sleep(1550);
+                Check((Options(w,2100)&3)==0,"More entry");
+                Post(w,0x111,2100,0);
+                popup();Post(w,0x1f,0,0);closed();
+                Check(SearchText(edit)==filter&&Count(list)==0,"dismissal preserves filter");
+                var cpu=open(false);
+                Check((State(cpu,2103)&3)==0,"active CPU process");
+                shot("cpu");
+                ChooseItem(w,cpu,2102,'m');
+                Wait(()=>ProcessMenu(w)!=cpu,"switch from CPU");
+                var memory=popup();
+                Check((State(memory,2107)&3)==0,"five working sets");
+                Thread.Sleep(1300);
+                ChooseItem(w,memory,2103,'1');closed();
+                Wait(()=>SearchText(edit)==""&&Selected(list)>=0&&Send(GetDlgItem(w,21),0xf0,0,0).ToInt32()==1,"leader revealed in Tree");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"narrow layout");
+                SetText(edit,12,0,filter);
+                Wait(()=>Count(list)==0,"empty filtered Tree");
+                SetRate(w,3);
+                Thread.Sleep(300);
+                memory=open(true);
+                Check((State(memory,2103)&3)==0,"fresh manual snapshot");
+                shot("memory");
+                Thread.Sleep(7650);
+                ChooseItem(w,memory,2103,'1');closed();
+                Send(w,0,0,0);
+                Check(SearchText(edit)==filter&&Count(list)==0,"stale choice must not change view");
+                memory=open(true);
+                Check(State(memory,2103)!=uint.MaxValue&&(State(memory,2103)&3)!=0,"disabled stale rows");
+                shot("stale");
+                ChooseItem(w,memory,121,'r');closed();
+                Wait(()=>{var menu=open(true);bool fresh=(State(menu,2103)&3)==0;Post(w,0x1f,0,0);closed();return fresh;},"fresh rows after refresh");
+                Check(SearchText(edit)==filter&&Send(GetDlgItem(w,19),0x147,0,0).ToInt32()==3,"refresh preserves Manual and filter");
+                Console.WriteLine("PASS Top processes, both cards, More entry, cancellation, switch, filtered Tree jump across a scan, narrow layout, expiry while open and manual refresh");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
     }
     public static void Tray(string exe,int seconds,string image){
         using(var app=new Meter()){

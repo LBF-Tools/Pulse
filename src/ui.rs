@@ -2226,6 +2226,12 @@ impl App {
             return true;
         }
         if ctrl {
+            if key == VK_I && GetKeyState(VK_SHIFT as i32) < 0 && self.live_table() {
+                if msg.lParam & (1 << 30) == 0 {
+                    PostMessageW(self.h, WM_COMMAND, menu::leaders::OPEN, 0);
+                }
+                return true;
+            }
             if key == VK_E
                 && GetKeyState(VK_SHIFT as i32) >= 0
                 && (self.live_table() || self.review.is_some())
@@ -2651,6 +2657,10 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         window_list::confirm_close(h);
         return 0;
     }
+    if m == WM_COMMAND && w == menu::leaders::OPEN {
+        menu::leaders::show(h, None);
+        return 0;
+    }
     if m == WM_COMMAND && w == OPTIONS {
         menu::options(h, None);
         return 0;
@@ -2677,6 +2687,9 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         return 0;
     }
     if m == WM_CONTEXTMENU && w as HWND == h {
+        if l != -1 && menu::leaders::show(h, Some(l)) {
+            return 0;
+        }
         let at = APP.with(|s| s.try_borrow_mut().ok()?.as_mut()?.window_context(l));
         if let Some(point) = at {
             menu::options(h, Some(point));

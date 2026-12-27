@@ -2,6 +2,7 @@ param(
     [string]$Exe = "$PSScriptRoot\..\target\release\pulse.exe",
     [string]$Baseline,
     [switch]$Adaptive,
+    [switch]$Interact,
     [switch]$CompareIO,
     [switch]$CompareNewest,
     [switch]$CompareMemory,
@@ -13,6 +14,12 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing -Path "$PSScriptRoot\Smoke.cs"
+if ($Interact) {
+    if (!$Baseline -or $CompareAlerts -or $CompareManual -or $CompareMemory -or $CompareNewest -or $CompareEco -or $CompareIO) {
+        throw 'Use -Interact with -Baseline to compare two Auto builds.'
+    }
+    $Adaptive = $true
+}
 if ($CompareAlerts) {
     if ($Baseline -or $Adaptive -or $CompareIO -or $CompareEco -or $CompareNewest -or $CompareMemory -or $CompareManual) { throw 'CompareAlerts compares enabled and disabled thresholds on the same executable at one-second refresh.' }
     $Baseline = $Exe
@@ -42,4 +49,4 @@ if ($Adaptive -and !$Baseline) {
     return
 }
 if ($Baseline) { $Baseline = (Resolve-Path -LiteralPath $Baseline).Path }
-[PulseSmoke]::Profile((Resolve-Path -LiteralPath $Exe).Path,$Baseline,$Seconds,$Adaptive.IsPresent,$CompareIO.IsPresent,$CompareEco.IsPresent,$CompareNewest.IsPresent,$CompareMemory.IsPresent,$CompareManual.IsPresent,$CompareAlerts.IsPresent)
+[PulseSmoke]::Profile((Resolve-Path -LiteralPath $Exe).Path,$Baseline,$Seconds,$Adaptive.IsPresent,$CompareIO.IsPresent,$CompareEco.IsPresent,$CompareNewest.IsPresent,$CompareMemory.IsPresent,$CompareManual.IsPresent,$CompareAlerts.IsPresent,$Interact.IsPresent)
