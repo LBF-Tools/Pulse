@@ -1,35 +1,37 @@
-# Pulse 0.27.0
+# Pulse 0.28.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Disk and network monitoring and efficiency mode in 0.27
+## Responsiveness and signature checks in 0.28
 
-The throughput view opens one [Windows performance counter query](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcounterw) on the existing worker. It samples the two PhysicalDisk total byte counters and reads [network interface counters](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2ex). Rates use elapsed time and per-interface byte deltas. A reset on one network adapter invalidates that network interval. The process list, CPU overview and logical processor charts do no extra disk or network polling.
+In Apps and in live searches containing `is:hung`, the sampling worker asks Windows about each visible top-level window with [IsHungAppWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-ishungappwindow). Pulse skips ghost windows, checks the process creation time and rechecks window ownership before marking the row. The check sends no messages to the target. Other List and Tree searches skip window enumeration. The default sampling intervals are unchanged.
 
-The scheduling panel follows [Windows Task Manager’s efficiency mode](https://devblogs.microsoft.com/performance-diagnostics/reduce-process-interference-with-task-manager-efficiency-mode/). Pulse reads the process power policy, preserves unrelated options and rechecks the original settings before applying changes. Windows applies affinity, priority and [power throttling](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessinformation) separately. If the last operation fails, Pulse attempts to restore its earlier writes and checks the result. Use **Reload** if the final values could not be verified.
+Opening **File information** runs [WinVerifyTrust](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust) on the file worker with [cache-only retrieval](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/ns-wintrust-wintrust_data). Only a zero return code shows **Verified**. The file handle denies writes and deletion while the check runs. Each refresh uses a new request identity so a late reply cannot replace newer information.
 
-The normal process list now records the time of the most recent zero CPU reading separately. Idle processes no longer need a heap allocation for a queue of zero peaks. Once the last positive peak expires, Pulse releases that queue. A zero still expires after 60 seconds, preserving the distinction between an idle process and unavailable data.
+Pulse now requests [file drops through the window style](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles) when it creates the main window. The release delay-loads the disk counter, version resource, trust provider and certificate libraries. The ordinary table does no file verification.
 
-Run `./tools/throughput.ps1 -Exe ./dist/Pulse.exe -Seconds 20 -Capture` to exercise direct startup, chart updates, resizing, theme changes and navigation. Run `./tools/performance.ps1 -Exe ./dist/Pulse.exe -Capture` to check efficiency mode on a disposable process. The test verifies cancellation, Low priority with EcoQoS, return to Normal priority with automatic power management, and unchanged processor affinity. To check the local counters directly, use `cargo test --locked live_traffic -- --ignored --nocapture`.
+Run `./tools/responsiveness.ps1 -Exe ./dist/Pulse.exe -Capture` in Windows PowerShell to test a disposable window with a blocked message loop. The check covers the filter preset, Apps, List and recovery. The optional screenshot of file information uses the script host by default. Pass `-InspectPid` to capture a different test process. Run `cargo test --locked verify_local_windows_binary -- --ignored --nocapture` to verify a local Microsoft-signed system file.
 
 ### Local verification on 2026-12-20
 
-Pulse 0.26 and 0.27 ran 50 warm launches each in alternating order. CPU and memory figures are the means of two paired 45-second foreground Auto runs with 633–647 processes. The second round reversed the launch order. Both new features stayed closed.
+Pulse 0.27 and 0.28 each ran 50 warm launches in alternating order. The startup timer ends when the live list first reports rows. The search timer includes startup, typing the letter **p** and painting the filtered list.
 
-| Measurement | 0.26 | 0.27 |
+| Measurement | 0.27 | 0.28 |
 | --- | ---: | ---: |
-| Median time to populated list | 80.8 ms | 81.4 ms |
-| 95th percentile time to populated list | 116.1 ms | 136.8 ms |
-| Median launch through first search | 98.1 ms | 97.1 ms |
-| 95th percentile launch through first search | 155.6 ms | 160.2 ms |
-| Mean CPU time per second in Auto | 8.68 ms | 6.77 ms |
-| Mean private memory in Auto | 4.78 MiB | 4.77 MiB |
-| Executable size | 727 KiB | 753.5 KiB |
+| Median time to populated list | 76.9 ms | 73.1 ms |
+| 95th percentile time to populated list | 107.8 ms | 100.9 ms |
+| Median launch through first search | 97.6 ms | 93.3 ms |
+| 95th percentile launch through first search | 128.5 ms | 115.5 ms |
+| Mean CPU time per second in Auto | 2.60 ms | 3.30 ms |
+| Mean private memory in Auto | 4.71 MiB | 4.49 MiB |
+| Executable size | 753.5 KiB | 762 KiB |
 
-The 0.27 median populated list took 0.6 ms longer. The 95th percentile increased by 20.7 ms. Pulse 0.27 used 6.94 and 6.60 ms/s of CPU time, compared with 11.10 and 6.25 ms/s for 0.26. The faster build varied by round. Both means exceeded the 5 ms/s goal. Private memory was nearly unchanged despite eliminating queue allocations for idle processes.
+Before the file-drop change, a separate 50-launch comparison showed a slower median in the development build (113.9 ms versus 104.7 ms). Desktop load varied between comparisons. In a separate check of the final builds, 0.28 loaded 31 modules in List and 0.27 loaded 36. Of the five optional libraries examined, 0.27 loaded PDH, Version and Shell32. None of the five appeared in the 0.28 list. To repeat the module check after timing, add `-Modules` to `tools/startup.ps1`.
 
-Two separate 20-second direct launches of the disk and network view used 1.56 and 3.12 ms of CPU time per second and 7.02 and 7.30 MiB of private memory. The test machine had one active hardware network adapter. Loading the Windows performance counters adds memory overhead to this view.
+The Auto measurements used two paired 45-second foreground runs with 556–558 processes in List. The second round reversed the launch order. Pulse 0.28 used 2.78 and 3.82 ms/s of CPU time. Pulse 0.27 used 2.08 and 3.12 ms/s. The new build used 0.70 ms/s more CPU time in this comparison and stayed below the 5 ms/s goal in both rounds. These figures exclude the extra work of monitoring windows in Apps and inspecting a file.
 
-The release passed 96 Rust tests, formatting and Clippy. Eight optional tests and fixtures were skipped by the standard suite. The live counter probe ran separately. The packaged app passed all 1,904 immediate and settled resize comparisons, the process list and repaint checks, CPU and logical processor monitoring, GPU activity, file information, scheduling, suspension and automatic release. The throughput test now waits for the view transition after menu dismissal and verifies that the correct menu item is checked. Three consecutive runs passed after that test change.
+Formatting, Clippy and 99 Rust tests passed. Nine optional tests or fixtures were skipped by the standard suite. The separate signature check identified Microsoft Windows on ntdll.dll. The release showed Microsoft Corporation for PowerShell 7 and found no embedded signature on the unsigned test fixture. It detected a deliberately stalled window in about six seconds at one-second refresh and removed the warning after recovery.
 
-[Disk and network](artifacts/pulse.throughput.png) · [Minimum size](artifacts/pulse.throughput.small.png) · [Efficiency mode review](artifacts/pulse.efficiency.png)
+All 1,904 immediate and settled resize comparisons passed. The packaged app also passed live repaint and navigation checks, GPU activity, suspension and release, disk and network monitoring, file lookup and the native file picker. The smoke test now selects the fixture by exact PID and waits for its standby threads before checking sort order.
+
+[Not responding in Apps](artifacts/pulse.hung.png) · [Verified signer](artifacts/pulse.signature.png) · [File information at minimum size](artifacts/pulse.fileinfo.small.png)
