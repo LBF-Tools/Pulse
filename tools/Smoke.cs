@@ -2814,6 +2814,36 @@ public static class PulseSmoke {
                 Thread.Sleep(1150);
                 Check(TrafficStatus(w,dpi)!=live,"inspection survives sampling");
                 shot("marker");
+                Func<IntPtr> picker=()=>{
+                    IntPtr popup=IntPtr.Zero;
+                    Wait(()=>(popup=ProcessMenu(w))!=IntPtr.Zero&&State(popup,2121)!=uint.MaxValue,"network adapter menu");
+                    return popup;
+                };
+                Action<char> pick=key=>{
+                    Post(w,0x102,key,1);
+                    Wait(()=>ProcessMenu(w)==IntPtr.Zero,"choose adapter or units");
+                    Send(w,0,0,0);
+                };
+                Send(w,0x201,1,((step+107*dpi/96)<<16)|(248*dpi/96));
+                var popupMenu=picker();
+                Check((State(popupMenu,2121)&8)!=0&&(State(popupMenu,2122)&8)!=0,"default aggregate and byte units");
+                bool hardware=State(popupMenu,2130)!=uint.MaxValue;
+                if(!String.IsNullOrEmpty(image)){
+                    Thread.Sleep(180);
+                    using(var b=Painted(MenuWindow(w)))b.Save(System.IO.Path.ChangeExtension(image,"adapter-menu.png"),System.Drawing.Imaging.ImageFormat.Png);
+                }
+                pick(hardware?'1':'a');
+                Post(back,0x100,0x41,1);
+                popupMenu=picker();
+                Check((State(popupMenu,hardware?2130u:2121u)&8)!=0,"selection through adapter picker");
+                pick('i');
+                Check(TrafficStatus(w,dpi)!=live,"network settings preserve chart marker");
+                shot("adapter");
+                var where=new Point(x,step*3/2+95*dpi/96);
+                Check(ClientToScreen(w,ref where)&&PostContext(w,0x7b,w,(where.X&65535)|(where.Y<<16)),"network chart context");
+                Check((State(picker(),2123)&8)!=0,"network bits selected");
+                Post(w,0x1f,0,0);
+                Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss network menu");
                 Send(w,0x201,1,((24*dpi/96)<<16)|(box.Width-93*dpi/96));
                 Wait(()=>TrafficStatus(w,dpi)==live,"live link");
                 Post(back,0x100,0x26,1);
@@ -2831,6 +2861,11 @@ public static class PulseSmoke {
                 Post(back,0x100,0x23,1);
                 Wait(()=>TrafficStatus(w,dpi)!=pinned,"unpin at minimum size");
                 shot("small");
+                Post(back,0x100,0x41,1);
+                picker();pick('a');
+                Post(back,0x100,0x41,1);
+                Check((State(picker(),2121)&8)!=0,"aggregate restored at minimum size");
+                pick('b');
                 Rectangle r;Check(GetClientRect(w,out r),"monitor client");
                 Send(w,0x201,1,(((95*dpi/96+(r.Height-126*dpi/96)/4-3*dpi/96))<<16)|(66*dpi/96));
                 Wait(()=>TrafficStatus(w,dpi)==pinned,"jump to read peak from legend");
@@ -2861,8 +2896,20 @@ public static class PulseSmoke {
                 Post(w,0x100,0x31,1);
                 Wait(()=>TrafficStatus(w,dpi)!=live,"inspect inline disk peak");
                 shot("page-marker");
+                Post(w,0x100,0x41,1);
+                popupMenu=picker();
+                hardware=State(popupMenu,2130)!=uint.MaxValue;
+                pick(hardware?'1':'a');
+                Post(w,0x100,0x41,1);
+                picker();pick('i');
+                shot("page-adapter");
                 Post(w,0x100,0x74,1);
                 Wait(()=>TrafficStatus(w,dpi)==live,"F5 clears inspection and recovers live rates");
+                Post(w,0x100,0x41,1);
+                popupMenu=picker();
+                Check((State(popupMenu,2123)&8)!=0&&(State(popupMenu,hardware?2130u:2121u)&8)!=0,"F5 preserves adapter and units");
+                pick('a');
+                Console.WriteLine("PASS adapter picker, right click, keyboard, units, aggregate restore, F5. Live hardware adapter selected = "+hardware);
                 Console.WriteLine("PASS throughput, shared marker, live link, stepping, peaks, End, F5, themes, resize, minimize, CPU charts, return and sidebar navigation");
             }
         }finally{SetThreadDpiAwarenessContext(context);}

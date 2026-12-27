@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod adapters;
 pub(super) mod leaders;
 use windows_sys::Win32::System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT};
 
@@ -52,6 +53,7 @@ impl Appearance {
         let mut width = match GetMenuItemID(menu, 0) as usize {
             FIRST_PRESET => 278,
             leaders::HEADER => 424,
+            adapters::ALL => 350,
             _ => 178,
         };
         self.items.reserve(count as usize);
@@ -1235,6 +1237,9 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
             PROCESSORS,
             w!("&Processor charts\tCtrl+G"),
         );
+        if traffic {
+            AppendMenuW(menu, MF_STRING, adapters::OPEN, w!("Network adapter…\tA"));
+        }
         if grid {
             if let Some((expanded, ready)) = detail {
                 AppendMenuW(

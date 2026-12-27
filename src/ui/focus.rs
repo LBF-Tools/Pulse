@@ -192,12 +192,12 @@ impl App {
             if let Some(g) = history.processors.as_mut() {
                 g.reload = true;
             }
-            if history.traffic.is_some() {
+            if let Some(traffic) = history.traffic.as_mut() {
                 // Invalidate any in-flight reading before starting a new baseline.
                 self.watch_token = self.watch_token.wrapping_add(1);
                 *pending = false;
                 self.workers.request(Request::StopTraffic);
-                history.traffic = Some(Box::default());
+                traffic.reset();
             }
         }
         self.poll_watch();
@@ -397,9 +397,9 @@ impl App {
             self.watch_token = self.watch_token.wrapping_add(1);
             w.pending = false;
             if let Target::System(h) = &mut w.target {
-                if h.traffic.is_some() {
+                if let Some(traffic) = h.traffic.as_mut() {
                     self.workers.request(Request::StopTraffic);
-                    h.traffic = Some(Box::default());
+                    traffic.reset();
                 }
             }
             if !pause && w.stopped.is_none() {

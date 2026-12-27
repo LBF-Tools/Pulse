@@ -1760,6 +1760,7 @@ impl App {
                         || self.spike_hit(pt).is_some()
                         || self.over_memory_view(pt)
                         || self.over_traffic(pt)
+                        || self.over_adapter(pt)
                         || self.traffic_marker(pt).is_some()
                         || self.over_processors(pt)
                         || self.processor_switch(pt)
@@ -1820,6 +1821,10 @@ impl App {
                     self.command(MEMORY_VIEW);
                 } else if self.over_traffic(pt) {
                     self.command(TRAFFIC);
+                } else if self.over_adapter(pt) {
+                    if m == WM_LBUTTONDOWN {
+                        PostMessageW(self.h, WM_COMMAND, menu::adapters::OPEN, 0);
+                    }
                 } else if let Some(marker) = self.traffic_marker(pt) {
                     if let Some(charts) = self.traffic_mut() {
                         charts.marker = marker;
@@ -2545,6 +2550,13 @@ impl App {
                     self.command(GROUP_CORES);
                 }
             } else if !ctrl
+                && key == VK_A
+                && self.system_history().is_some_and(|s| s.traffic.is_some())
+            {
+                if msg.lParam & (1 << 30) == 0 {
+                    PostMessageW(self.h, WM_COMMAND, menu::adapters::OPEN, 0);
+                }
+            } else if !ctrl
                 && matches!(key, VK_UP | VK_DOWN | VK_END | VK_1..=VK_4)
                 && self.system_history().is_some_and(|s| s.traffic.is_some())
             {
@@ -2786,6 +2798,10 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         window_list::confirm_close(h);
         return 0;
     }
+    if m == WM_COMMAND && w == menu::adapters::OPEN {
+        menu::adapters::show(h, None);
+        return 0;
+    }
     if m == WM_COMMAND && w == menu::leaders::OPEN {
         menu::leaders::show(h, None);
         return 0;
@@ -2812,6 +2828,15 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         };
         let mut pt = point;
         if ScreenToClient(h, &mut pt) != 0 {
+            if APP.with(|slot| {
+                let mut local = pt;
+                slot.borrow()
+                    .as_ref()
+                    .is_some_and(|a| a.page_point(&mut local) && a.over_network_tile(local))
+            }) {
+                menu::adapters::show(h, Some(point));
+                return 0;
+            }
             APP.with(|slot| {
                 let mut state = slot.borrow_mut();
                 let a = state.as_mut()?;

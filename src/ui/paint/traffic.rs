@@ -5,6 +5,69 @@ fn rate(bytes: f64) -> String {
     amount(bytes, "/s")
 }
 
+fn bit_rate(mut bits: f64) -> String {
+    for unit in ["bps", "Kbps", "Mbps", "Gbps", "Tbps", "Pbps", "Ebps"] {
+        if bits < 1000. || unit == "Ebps" {
+            return if bits >= 100. || bits.fract() < 0.05 || unit == "bps" {
+                format!("{bits:.0} {unit}")
+            } else {
+                format!("{bits:.1} {unit}")
+            };
+        }
+        bits /= 1000.;
+    }
+    unreachable!()
+}
+
+// Keep geometry in bytes/s, even for decimal network scales.
+fn bit_scale(peak: f64) -> f64 {
+    let bps = peak * 8.;
+    let mut unit = 1000.;
+    while bps > unit * 5. {
+        unit *= 10.;
+    }
+    if bps <= unit {
+        unit / 8.
+    } else if bps <= 2. * unit {
+        unit * 2. / 8.
+    } else {
+        unit * 5. / 8.
+    }
+}
+
+unsafe fn chart_grid(dc: HDC, r: RECT, color: u32) {
+    let mut points = [POINT::default(); 20];
+    for (n, pair) in points.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        if n < 3 {
+            let y = r.top + (r.bottom - r.top) * n as i32 / 2;
+            pair[0] = POINT { x: r.left, y };
+            pair[1] = POINT { x: r.right, y };
+        } else {
+            let x = r.left + (r.right - r.left) * (n as i32 - 3) / 6;
+            pair[0] = POINT { x, y: r.top };
+            pair[1] = POINT { x, y: r.bottom };
+        }
+    }
+    SelectObject(dc, GetStockObject(DC_PEN));
+    SetDCPenColor(dc, color);
+    PolyPolyline(dc, points.as_ptr(), [2u32; 10].as_ptr(), 10);
+}
+
+fn link_speed([down, up]: [u64; 2]) -> String {
+    let speed = |v| {
+        if matches!(v, 0 | u64::MAX) {
+            "—".into()
+        } else {
+            bit_rate(v as f64)
+        }
+    };
+    if down == up {
+        format!("Link  {}", speed(down))
+    } else {
+        format!("↓ {}   ↑ {}", speed(down), speed(up))
+    }
+}
+
 fn amount(mut value: f64, suffix: &str) -> String {
     for unit in ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
         if value < 1024. || unit == "EiB" {
@@ -59,6 +122,38 @@ impl App {
             details,
             totals,
         }
+    }
+
+    fn adapter_rect(&self) -> RECT {
+        let tile = self.traffic_tile(1);
+        rect(
+            tile.plot.left,
+            tile.y,
+            tile.plot.right - self.px(96),
+            tile.plot.top,
+        )
+    }
+    pub(in crate::ui) fn adapter_anchor(&self) -> POINT {
+        let r = self.adapter_rect();
+        POINT {
+            x: r.left + self.nav_width(),
+            y: r.bottom,
+        }
+    }
+    pub(in crate::ui) fn over_adapter(&self, pt: POINT) -> bool {
+        if !self.system_history().is_some_and(|s| s.traffic.is_some()) {
+            return false;
+        }
+        let r = self.adapter_rect();
+        (r.left..r.right).contains(&pt.x) && (r.top..r.bottom).contains(&pt.y)
+    }
+    pub(in crate::ui) fn over_network_tile(&self, pt: POINT) -> bool {
+        if !self.system_history().is_some_and(|s| s.traffic.is_some()) {
+            return false;
+        }
+        let tile = self.traffic_tile(1);
+        (self.px(18)..self.page_width() - self.px(18)).contains(&pt.x)
+            && (tile.y..tile.bottom).contains(&pt.y)
     }
 
     pub(in crate::ui) fn traffic_marker(&self, pt: POINT) -> Option<Option<Instant>> {
@@ -204,10 +299,59 @@ impl Canvas<'_> {
                 t.panel,
                 t.line,
             );
+            let bits = i == 1 && history.bits;
+            let display = |bytes: f64| {
+                if bits {
+                    bit_rate(bytes * 8.)
+                } else {
+                    rate(bytes)
+                }
+            };
+            if i == 1 {
+                let r = a.adapter_rect();
+                let caption = history
+                    .adapter()
+                    .map_or("All adapters", |dev| dev.name.as_str());
+                let color = if history.adapter().is_some_and(|dev| !dev.active) {
+                    t.amber
+                } else {
+                    t.teal
+                };
+                let x = r.left + p(5);
+                let cy = (r.top + r.bottom) / 2;
+                stroke(
+                    dc,
+                    color,
+                    p(2),
+                    &[
+                        POINT {
+                            x: x - p(4),
+                            y: cy - p(2),
+                        },
+                        POINT { x, y: cy + p(2) },
+                        POINT {
+                            x: x + p(4),
+                            y: cy - p(2),
+                        },
+                    ],
+                );
+                text(
+                    caption,
+                    r.left + p(18),
+                    r.right,
+                    r.top,
+                    r.bottom,
+                    2,
+                    color,
+                    DT_LEFT,
+                );
+            }
             let title = if available[i] || history.points.is_empty() || selected[i].is_some() {
                 name
             } else if i == 0 {
                 "Disk unavailable"
+            } else if history.adapter().is_some() {
+                "Network offline"
             } else {
                 "No active interface"
             };
@@ -223,16 +367,15 @@ impl Canvas<'_> {
             );
             let peaks = [history.peak(i, 0), history.peak(i, 1)];
             let peak = peaks.iter().flatten().map(|p| p.1).fold(0., f64::max);
-            let scale = 2f64.powf(peak.max(1024.).log2().ceil());
-            for n in 0..=2 {
-                self.fill(left, top + (base - top) * n / 2, right - left, 1, t.line);
-            }
-            for n in 0..=6 {
-                self.fill(left + (right - left) * n / 6, top, 1, base - top, t.line);
-            }
+            let scale = if bits {
+                bit_scale(peak)
+            } else {
+                2f64.powf(peak.max(1024.).log2().ceil())
+            };
+            chart_grid(dc, tile.plot, t.line);
             if peak > 0. {
                 text(
-                    &rate(scale),
+                    &display(scale),
                     left,
                     right,
                     y + p(1),
@@ -281,7 +424,7 @@ impl Canvas<'_> {
                 let row = tile.row + j as i32 * tile.stride;
                 self.fill(p(32), row + p(10), p(9), p(3), color);
                 text(label, p(47), p(108), row, row + p(24), 0, t.muted, DT_LEFT);
-                let value = selected[i].map_or_else(|| "—".into(), |v| rate(v[j]));
+                let value = selected[i].map_or_else(|| "—".into(), |v| display(v[j]));
                 text(
                     &value,
                     p(107),
@@ -293,7 +436,7 @@ impl Canvas<'_> {
                     DT_RIGHT,
                 );
                 if tile.details {
-                    let high = peaks[j].map_or_else(|| "—".into(), |(_, value)| rate(value));
+                    let high = peaks[j].map_or_else(|| "—".into(), |(_, value)| display(value));
                     text(
                         if peaks[j].is_some() {
                             "Peak  ›"
@@ -387,17 +530,20 @@ impl Canvas<'_> {
         }
         let count = history.links();
         let suffix = if count == 1 { "adapter" } else { "adapters" };
-        text(
-            &format!("All disks   ·   {count} hardware {suffix}"),
-            p(19),
-            w - p(104),
-            h - p(34),
-            h,
-            0,
-            t.muted,
-            DT_LEFT,
-        );
-        let footer = if a.traffic_tile(0).details && w >= p(530) {
+        let scope = if let Some(dev) = history.adapter() {
+            let status = if dev.active {
+                link_speed(dev.speed)
+            } else {
+                "Offline".into()
+            };
+            format!("All disks   ·   {status}")
+        } else {
+            format!("All disks   ·   {count} hardware {suffix}")
+        };
+        let full_hint = a.traffic_tile(0).details && w >= p(530);
+        let edge = if full_hint { w - p(209) } else { w - p(100) };
+        text(&scope, p(19), edge, h - p(34), h, 0, t.muted, DT_LEFT);
+        let footer = if full_hint {
             if history.marker.is_some() {
                 "↑ ↓  Step    ·    End  Live".into()
             } else {
@@ -406,20 +552,27 @@ impl Canvas<'_> {
         } else {
             format!("Last {span:.0} s")
         };
-        text(
-            &footer,
-            if w >= p(530) { w - p(209) } else { w - p(175) },
-            w - p(19),
-            h - p(34),
-            h,
-            0,
-            t.muted,
-            DT_RIGHT,
-        );
+        text(&footer, edge, w - p(19), h - p(34), h, 0, t.muted, DT_RIGHT);
+    }
+}
+#[test]
+fn decimal_scale_encloses_the_peak() {
+    for (bps, limit) in [
+        (0., 1000.),
+        (1001., 2000.),
+        (2000., 2000.),
+        (2100., 5000.),
+        (5001., 10000.),
+        (45_200_000., 50_000_000.),
+    ] {
+        assert_eq!(bit_scale(bps / 8.) * 8., limit);
     }
 }
 #[test]
 fn displays_binary_rates() {
+    assert_eq!(bit_rate(125_000.0 * 8.), "1 Mbps");
+    assert_eq!(link_speed([2_500_000_000; 2]), "Link  2.5 Gbps");
+    assert_eq!(link_speed([u64::MAX, 100_000_000]), "↓ —   ↑ 100 Mbps");
     assert_eq!(rate(0.), "0 B/s");
     assert_eq!(rate(1536.), "1.5 KiB/s");
     assert_eq!(rate(2097152.), "2.0 MiB/s");

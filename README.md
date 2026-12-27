@@ -1,4 +1,4 @@
-# Pulse 0.60
+# Pulse 0.61
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -62,6 +62,7 @@ For a small background meter, enable **… → Minimize to tray** and minimize P
 | Left / Right, Page Up / Page Down in GPU monitor | Switch adapters or page through engines |
 | Space or F5 in GPU monitor | Pause or resume sampling, or rescan adapters |
 | Ctrl+Shift+M or … → Go to → Disk and network | Monitor disk and network transfer rates, or return to the overview |
+| A or right-click the network chart | Choose an adapter or change network rate units |
 | Click a chart or press ↑ / ↓ in Disk and network | Inspect the same moment on both charts or move one sample earlier or later |
 | Click a rate or press 1 / 2 / 3 / 4 in Disk and network | Jump to the highest read, write, receive or send rate in view |
 | End or Live in Disk and network | Return to the newest rates |
@@ -485,7 +486,13 @@ Pulse uses [GetPerformanceInfo](https://learn.microsoft.com/en-us/windows/win32/
 
 Press **Ctrl+Shift+M**, choose **… → Go to → Disk and network**, or click **Disk + net** in the monitor overview. Run `./dist/Pulse.exe --throughput` to skip process enumeration and start directly in this view. Click **Overview** or press **Ctrl+Shift+M** again to return to CPU and memory.
 
-The two charts share a time range that starts at five seconds and grows to one minute. Each chart scales independently. Read and receive are teal, write and send are blue. The upper right shows the vertical scale in binary units per second.
+The two charts share a time range that starts at five seconds and grows to one minute. Each chart scales independently. Read and receive are teal, write and send are blue. The upper right shows the vertical scale. Both charts start in bytes per second with binary prefixes such as KiB and MiB.
+
+Click **All adapters** above the network chart, right-click the network panel or press **A**. Pick an adapter by name or use its number in the menu. Switching adapters changes the network trace, peaks and observed totals while preserving the marked time and disk chart. Choose **All hardware adapters** to return to the combined view.
+
+**Bits per second** changes the network chart to decimal rates such as Mbps. Disk rates and observed byte totals keep their original units. When one adapter is selected, the footer shows its latest [Windows link speed](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_if_row2). Separate down and up arrows indicate different receive and transmit speeds. This is the speed of the local connection. The graph shows actual traffic, which may be much lower.
+
+The selected adapter and units survive **F5**, minimizing and locking Windows. Leaving the page restores the defaults. Pulse retains a disconnected adapter for a minute, or for as long as it remains selected. Its graph has a gap until it reconnects and supplies two fresh readings. After Pulse removes an inactive adapter, its observed totals start over if it returns.
 
 To check what happened during a burst, click either chart. Both markers follow the selected sample as new readings arrive. The header shows its local time, and the four rate labels show the values for that interval. A missing reading stays blank on the graph and shows a dash in the legend. **↑** and **↓** step through samples. Click **Live** or press **End** to return to the newest reading. The marker clears when its sample leaves the graph.
 
@@ -493,9 +500,9 @@ Click a rate to jump to its highest value in view. **1** selects read, **2** wri
 
 **Observed** shows the bytes transferred during valid intervals since this view opened, including intervals that have scrolled off the graph. These totals continue to update while a sample is selected. They exclude gaps and reset on **F5**, leaving the view, minimizing or locking Windows. Compact windows hide totals to keep the charts readable.
 
-Only active hardware interfaces contribute to the network total. Loopback, filter drivers and virtual interfaces are excluded, so virtual machines may show no active interface. Rates describe the whole machine. Use the process I/O columns for an individual process’s file, device and other transfers.
+Only active hardware interfaces contribute to the network total. Loopback, filter drivers and virtual interfaces are excluded, so virtual machines may show no active interface. Traffic on the selected interfaces includes every process. Use the process I/O columns for an individual process’s file, device and other transfers.
 
-Pulse needs two valid readings for a rate. Dashes and gaps mark missing counters, resets or long sampling gaps. A change to the set of connected adapters starts a new network baseline. If disk counters are disabled, the network graph can still work. Press **F5** to retry. Closing this view, minimizing Pulse or locking Windows stops the counter queries.
+Pulse needs two valid readings for a rate. Dashes and gaps mark missing counters, resets or long sampling gaps. A change to the set of connected adapters starts a new combined baseline. Individual adapters that remain connected keep their own readings. If disk counters are disabled, the network graph can still work. Press **F5** to retry. Closing this view, minimizing Pulse or locking Windows stops the counter queries.
 
 ### Logical processors
 
@@ -633,7 +640,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\catalog.ps1 -Seconds 15 -Capture
 .\tools\performance.ps1 -Seconds 20 -Capture
 .\tools\throughput.ps1 -Seconds 20 -Capture
-.\tools\grid-cost.ps1 -Throughput -Baseline .\artifacts\v0.59.0\Pulse.exe -Seconds 25 -Frames 80
+.\tools\grid-cost.ps1 -Throughput -Baseline .\artifacts\v0.60.0\Pulse.exe -Seconds 30 -Frames 80
 .\tools\memory-view.ps1 -Seconds 15 -Capture
 .\tools\activity.ps1 -Seconds 15 -Capture
 .\tools\responsiveness.ps1 -Capture
@@ -690,6 +697,39 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Network adapter history in 0.61
+
+[Windows x64 build](artifacts/v0.61.0/Pulse.exe) · [Adapter picker](artifacts/v0.61.0/adapter-menu.png) · [Ethernet history](artifacts/v0.61.0/page-adapter.png) · [Minimum size](artifacts/v0.61.0/small.png) · [Verification log](artifacts/v0.61.0/verification.txt) · [Source archive](artifacts/v0.61.0/source.zip)
+
+Press **Ctrl+Shift+M**, mark a moment on the network graph and press **A**. Pick a hardware adapter to check its contribution at that time. The same menu lets you choose decimal bits per second. See [Disk and network](#disk-and-network) for link speeds, gaps and observed totals.
+
+Pulse reuses the adapter rows returned by its existing one-second network query. Each active adapter has at most 64 readings spanning up to one minute. Switching adapters changes the displayed series without restarting collection. Each chart now draws ten grid lines in one Windows graphics call.
+
+The unsigned executable is 954 KiB, up 9 KiB. The build passed 203 regular tests, a separate live counter test, all 13 sidebar pages and 1,120 live resize checks. The PC had one active Ethernet adapter. Synthetic tests covered multiple adapters, renaming, disconnection, reconnects and history rollover.
+
+### Measurements on this PC
+
+Two standalone Disk and network monitors ran together for 30 seconds. Both kept the process table empty. A separate test then alternated 80 forced redraws per window.
+
+| Disk and network | 0.60 | 0.61 |
+| --- | ---: | ---: |
+| CPU time, ms per second | 4.16 | 2.08 |
+| Private memory, MiB | 7.31 | 6.88 |
+| Median redraw, million UI thread cycles | 3.602 | 3.650 |
+| 95th percentile redraw, million UI thread cycles | 4.202 | 4.365 |
+
+Median redraw cost rose by about 1.3%. The CPU comparison covers a short interval with coarse Windows accounting. A separate ten-second run of 0.61 measured 3.12 ms/s and 7.22 MiB of private memory.
+
+Time to the first populated process list varied across three comparisons. Each alternated 40 warm launches per build. All runs used the archived 0.60 executable. The last run also launched 0.61 from its version folder. That file matched the distribution executable byte for byte.
+
+| Launch comparison | 0.60 median / p95, ms | 0.61 median / p95, ms |
+| --- | ---: | ---: |
+| Distribution build first | 107.0 / 290.1 | 117.0 / 417.4 |
+| Previous build first | 116.2 / 251.7 | 131.3 / 458.0 |
+| Both version folders | 97.0 / 448.1 | 91.0 / 225.4 |
+
+The distribution build started more slowly in both comparisons. The third comparison reversed the result. Both builds loaded 31 modules. These runs do not establish the cause of the variation.
 
 ## Inspect disk and network activity together in 0.60
 
