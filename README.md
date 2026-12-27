@@ -1,26 +1,26 @@
-# Pulse 0.5.0
+# Pulse 0.6.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Performance changes in 0.5
+## Resize and refresh checks in 0.6
 
-Pulse repaints only changed cells on the visible page, including changes in bar length. Reordering, selection and process replacement still trigger row updates. Routine samples skip the unchanged footer and search controls. The sampler reuses the previous row storage, verifies the process identity and name before retaining search text, and keeps CPU history only for processes with continuous readings. Frozen sort ranks are built on demand.
+The window now moves child controls together and queues a repaint of the entire layout. Buttons, the refresh selector and the list header can use the current theme throughout a resize. The resize test compares actual control pixels after each change with the same controls before resizing. It covers horizontal drags and simultaneous width and height changes in both light and dark mode, with details closed and expanded. Keep the test window unobstructed.
 
-### Local comparison on 2026-12-16
+The adaptive profile launches two instances of the same build 400 ms apart. It simulates an active Auto window and runs the other at a fixed one-second interval. Both measurements start together after startup and include Auto's initial fast period. The script checks the Auto footer once a second. These checks indicate the displayed interval and do not count scans. After timing, it looks for the slower interval and sends a Home key to verify that input restores the fast interval. The wake check is inconclusive if the desktop stays busy. The unit tests cover simulated load, memory pressure, missing counters and user input.
 
-Two paired 30-second runs on the same Windows x64 desktop used the default List view with a one-second refresh and 530–534 processes. Both versions ran concurrently. Launch order was reversed in the second run.
+### Local verification on 2026-12-16
 
-| Metric | 0.4, round 1 | 0.5, round 1 | 0.4, round 2 | 0.5, round 2 |
-| --- | ---: | ---: | ---: | ---: |
-| Total CPU time (ms/s) | 19.25 | 16.66 | 18.72 | 11.97 |
-| UI thread (million cycles/s) | 31.62 | 15.01 | 23.33 | 10.92 |
-| Other threads (million cycles/s) | 36.99 | 37.73 | 37.94 | 37.58 |
-| Private memory (MiB) | 5.24 | 5.25 | 3.78 | 3.80 |
+The initial resize test found 56 mismatches in 168 comparisons on 0.5. All 168 passed after the fix. Rapid horizontal resizing brought the test to 336 comparisons. Including the expanded Details panel and Copy path button brought the total to 728. All 728 passed on 0.6.
 
-Across 50 alternating warm launches per version, the median time to query a populated list was 91.7 ms for 0.4 and 92.0 ms for 0.5. The 95th percentile rose from 137.1 to 145.7 ms. This measures control readiness and excludes presentation latency. The portable binary grew from 417 to 418.5 KiB.
+One smoke-test launch took 620 ms to return a populated list. The next 20 measured warm launches had a median of 130.6 ms and a 95th percentile of 183.6 ms. These timings exclude presentation latency.
 
-In the separate 0.5 smoke test, List used 12.49 ms/s at one-second refresh and 4.17 ms/s at five-second refresh over 15 seconds each. It used 4.03 MiB of private memory at one-second refresh. No CPU time was measured during a three-second minimized check. Median synchronous filter time was 1.88 ms, with 95% of the 100 calls finishing within 3.29 ms.
+The first adaptive run saw no quiet interval in 30 seconds. Early sequential comparisons produced inconsistent results as the desktop load changed. The revised test measured both modes simultaneously for 60.4 seconds. Both ended with 603 rows.
 
-Across these short runs, average CPU time fell by about 25% and UI thread cycles fell by 53%. The sampler still dominates. In a separate release microbenchmark with 530 rows, the Windows process query alone averaged 8.65 ms of CPU time. Repeatedly parsing one captured snapshot took 0.008 ms with reused rows and 0.062 ms with fresh allocations. Live process churn may reduce reuse.
+| Measurement | Auto | Fixed one second |
+| --- | ---: | ---: |
+| CPU time per second | 14.48 ms | 14.99 ms |
+| UI thread, million cycles per second | 12.50 | 13.19 |
+| Other threads, million cycles per second | 32.19 | 34.07 |
+| Private memory at the end | 4.22 MiB | 4.38 MiB |
 
-The one-second mode still exceeds the 5 ms/s goal on this machine. Pulse retains the full query because the [lighter Windows process query](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation) omits CPU time, working set and thread count. The tests above are short local comparisons. They do not establish a ten-minute power or CPU budget.
+The slow interval appeared on 9 of 60 checks. A test keystroke restored the one-second footer in 108 ms. This single busy-desktop run showed a small difference, and both modes exceeded the 5 ms/s target. In the separate simulated test, a full quiet minute after settling scheduled 12 process scans, then a 12-point rise in CPU triggered a scan at the next one-second check. The portable binary is 422 KiB.
