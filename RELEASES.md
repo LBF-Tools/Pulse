@@ -18,6 +18,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.2.0 | Record | Peak CPU column | 364,032 | `ffe7352bc5d2daa9aeea6db363d2e5237c017e13bf1e31d352cd2ebbffaffeed` |
 | 0.3.0 | Record | Warm launch and refresh baseline | 392,704 | `dc6d89ea9eb3ae462a4946b08cae6dc711dba2e0c8458a200591327eb4a37abe` |
 | 0.4.0 | Record | Empty search results and refresh measurements | 427,008 | `1464dd212288e3e9f59887311076b94aac4805ffbe7f910f1472486b2714e5f5` |
+| 0.5.0 | Record | Performance changes | 428,544 | `76ee00d9425e111febbb8b161a55041268cf79e69a449d21aa3d9b41740c89ee` |
 
 ## Earliest build evidence
 
