@@ -1,34 +1,28 @@
-# Pulse 0.38.0
+# Pulse 0.39.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Search and match navigation in 0.38
+## Memory comparison in 0.39
 
-When typing leaves the selection and empty state unchanged, Pulse updates the list and the result count. The top of the window uses a buffer sized to the area being painted. CPU and memory graphs, sidebar branding and the footer stay untouched when the change is confined to the heading. Full redraws still handle layout changes. Tree and Apps remember which visible rows matched during filtering, so F3 can skip context rows without running the search again.
+The comparison stores a fixed set of working set and private commit readings keyed by PID and creation time. Each refresh compares the latest snapshot with that set before sorting. The baseline does not grow as new processes arrive. Pulse reuses the process readings from the regular scan. There are no additional polling timers or per-process handle requests. The default view allocates no baseline.
 
-To check the rendering, run `./tools/smoke.ps1 -CheckPaint`. It compares the live heading and footer against full redraws after name, PID, empty, invalid and pinned searches. The hierarchy fixture checks that F3 skips the Apps heading, wraps and preserves the query. `./tools/age.ps1` checks that navigating to an exited process keeps its actions unavailable.
+Run `./tools/memory.ps1 -Capture` in Windows PowerShell to launch a temporary parent and two child processes. The test allocates 16 MiB in the parent and checks the change column, sort order, selection, filter, navigation to Recent exits, narrow layout, reset and return to normal columns. The two previews are `artifacts/pulse.memory.png` and `artifacts/pulse.memory.small.png`.
 
 ### Local comparison on 2026-12-21
 
-`./tools/search.ps1` counted UI thread cycles while entering each prefix of a query and clearing it. Two rounds ran in opposite order with ten samples per build per round. Each value below is a round median in millions of cycles. Lower values mean less UI work.
+`./tools/profile.ps1 -CompareMemory -Seconds 20` ran both layouts at one-second refresh with 800–835 process rows. The second round reversed the launch order. This measures the whole layout including the different sort orders.
 
-| Query | 0.37 | 0.38 |
+| Measurement | Default layout | Compare memory |
 | --- | ---: | ---: |
-| `pulse.exe` | 78.60 / 83.15 | 79.30 / 59.37 |
-| `12345` | 72.76 / 80.70 | 65.84 / 64.36 |
+| Private memory, round 1 | 5.01 MiB | 4.72 MiB |
+| Private memory, round 2 | 4.67 MiB | 5.02 MiB |
+| CPU time, round 1 | 20.03 ms/s | 17.10 ms/s |
+| CPU time, round 2 | 20.22 ms/s | 21.86 ms/s |
 
-PID search used fewer cycles in both rounds. Name search was essentially flat in the first round and faster in the second. The executable grew from 916.5 to 917.5 KiB.
+The two layouts averaged 4.84 and 4.87 MiB private memory. Differences changed direction between runs, so these short samples cannot isolate the cost of the baseline.
 
-Two attempts at a longer comparison ended early, one with an access error and another waiting for the baseline window under memory pressure. A seven-launch check after that gave median first-search times of 16.1 ms for 0.37 and 21.1 ms for 0.38. Once available memory recovered, the following 25 warm launches per build completed from versioned folders with alternating launch order.
+In a separate comparison against 0.38, the first 15-second Auto round showed 826 rows in both windows and 17.70 ms/s CPU for 0.39 versus 12.46 ms/s for 0.38. The second round ended with 145 versus 822 rows. The cause was unclear, so the two rounds cannot support a comparison of Auto performance. The profiler now checks that both windows end on the unfiltered List view.
 
-| Measurement | 0.37 | 0.38 |
-| --- | ---: | ---: |
-| Median time to populated list | 122.0 ms | 120.1 ms |
-| Median launch through first search | 138.4 ms | 138.8 ms |
-| 95th percentile launch through first search | 289.6 ms | 350.0 ms |
-| Median first search after list ready | 15.0 ms | 19.9 ms |
-| 95th percentile first search after list ready | 39.0 ms | 35.4 ms |
+A repeat at fixed one-second refresh with 813–816 rows averaged 19.09 ms/s CPU time and 4.80 MiB private memory for 0.39 versus 19.07 ms/s and 4.92 MiB for 0.38. These are averages of two 15-second rounds with reversed launch order.
 
-Median end-to-end time was nearly unchanged. The median after the list appeared was slower, while the 95th percentile for that part improved. Desktop load varied considerably. These measurements do not establish an overall speedup.
-
-Formatting and Clippy passed. The Rust suite passed 131 tests with 11 ignored. The packaged build passed the age and exit checks, live search pixel comparisons, F3 navigation, theme and hierarchy tests and 1,120 immediate resize comparisons. The full UI smoke run passed on retry after timeouts waiting for fixture creation and reordering.
+The portable build grew from 917.5 to 924.5 KiB. Formatting and Clippy passed. The Rust suite passed 134 tests with 11 ignored. The live comparison test, all 15 columns, switching layouts, light and dark themes, search, F3 navigation and repaint checks passed. All 1,120 immediate resize comparisons matched.
