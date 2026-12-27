@@ -759,8 +759,13 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
             app.network().map(|n| (n.hold, n.current().is_some())),
             app.gpu().map(|g| (g.hold, g.target.is_some())),
             app.scheduling().is_some(),
-            app.image_info()
-                .map(|i| (matches!(i.result, Some(Ok(_))), i.command.is_some())),
+            app.image_info().map(|i| {
+                (
+                    matches!(i.result, Some(Ok(_))),
+                    i.tab(),
+                    i.digest().is_some(),
+                )
+            }),
             app.threads().is_some(),
             app.users().is_some(),
             app.windows().map(|v| {
@@ -962,18 +967,28 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
     } else if users {
         AppendMenuW(menu, MF_STRING, PERF_REFRESH, wide("&Refresh\tF5").as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    } else if let Some((ready, command)) = image {
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            COMMAND_LINE,
-            wide(if command {
-                "File &information\tCtrl+J"
-            } else {
-                "Co&mmand line\tCtrl+J"
-            })
-            .as_ptr(),
-        );
+    } else if let Some((ready, tab, digest)) = image {
+        let command = tab == COMMAND_LINE;
+        for (id, label) in [
+            (FILE_DETAILS, "F&ile details\tCtrl+1"),
+            (FILE_SECURITY, "Sec&urity\tCtrl+2"),
+            (COMMAND_LINE, "Co&mmand line\tCtrl+J"),
+        ] {
+            AppendMenuW(
+                menu,
+                if id == tab { MF_CHECKED } else { MF_STRING },
+                id,
+                wide(label).as_ptr(),
+            );
+        }
+        if tab == FILE_SECURITY {
+            AppendMenuW(
+                menu,
+                if digest { MF_STRING } else { MF_GRAYED },
+                COPY_HASH,
+                wide("Copy &hash\tCtrl+Shift+C").as_ptr(),
+            );
+        }
         AppendMenuW(
             menu,
             MF_STRING,

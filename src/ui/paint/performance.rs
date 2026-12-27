@@ -598,38 +598,38 @@ impl Canvas<'_> {
             draw(dc, s, rect(x, y, end, b), a.fonts[font], color, align)
         };
         self.perf_header(&format!("PID {}   ·   {}", info.key.pid, info.name));
-        text(
-            if info.command.is_some() {
-                "Command line"
-            } else {
-                "File information"
-            },
-            p(19),
-            w - p(335),
-            p(50),
-            p(101),
-            1,
-            t.text,
-            DT_LEFT,
-        );
+        for (i, (id, label)) in [
+            (FILE_DETAILS, "File details"),
+            (FILE_SECURITY, "Security"),
+            (COMMAND_LINE, "Command line"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = a.image_tab_rect(i as i32);
+            let active = info.tab() == id;
+            if active {
+                rounded(
+                    dc,
+                    r,
+                    p(14),
+                    t.selected,
+                    if t.contrast { t.teal } else { t.selected },
+                );
+            }
+            draw(
+                dc,
+                label,
+                r,
+                a.fonts[3],
+                if active { t.teal } else { t.muted },
+                DT_CENTER,
+            );
+        }
         text(
             "Refresh   F5",
             w - p(136),
             w - p(18),
-            p(55),
-            p(97),
-            2,
-            t.teal,
-            DT_CENTER,
-        );
-        text(
-            if info.command.is_some() {
-                "File details   Ctrl+J"
-            } else {
-                "Command line   Ctrl+J"
-            },
-            w - p(329),
-            w - p(136),
             p(55),
             p(97),
             2,
@@ -669,6 +669,7 @@ impl Canvas<'_> {
         let Some(Ok(details)) = &info.result else {
             let msg = match &info.result {
                 Some(Err(msg)) => *msg,
+                _ if info.security => "Reading security details and calculating SHA-256…",
                 _ => "Reading file information…",
             };
             text(msg, p(19), w - p(19), p(100), h, 0, t.muted, DT_CENTER);
@@ -748,6 +749,12 @@ impl Canvas<'_> {
             DT_LEFT,
         );
         self.fill(p(18), p(212), w - p(36), 1, t.line);
+        if info.security {
+            if let Some(security) = &details.security {
+                self.security_view(security);
+            }
+            return;
+        }
         let step = ((h - p(258)) / 5).min(p(83));
         for (i, (label, value)) in details.fields.iter().enumerate() {
             let (left, right) = if i % 2 == 0 {
@@ -778,6 +785,161 @@ impl Canvas<'_> {
             |n| n.0.as_str(),
         );
         text(msg, p(19), w - p(19), h - p(42), h, 0, t.muted, DT_LEFT);
+    }
+    unsafe fn security_view(&self, security: &crate::actions::image::Security) {
+        let a = self.a;
+        let (w, h, t, dc) = (a.page_width(), a.height, a.theme, self.dc);
+        let p = |v| a.px(v);
+        let badge = |x, y, end, bottom, label: &str, font: usize, color| {
+            draw(
+                dc,
+                label,
+                rect(x, y, end, bottom),
+                a.fonts[font],
+                color,
+                DT_LEFT,
+            );
+        };
+        let flag = |value: Option<bool>| match value {
+            Some(true) => "Yes",
+            Some(false) => "No",
+            None => "Unavailable",
+        };
+        let marker = |value: Option<bool>| if value == Some(true) { t.amber } else { t.text };
+        let top = p(224);
+        let hash_top = h - p(138);
+        let gap = p(10);
+        let row = (hash_top - top) / 2;
+        let explain = row - gap >= p(92);
+        for (i, (label, value, ink, hint)) in [
+            (
+                "Elevated",
+                flag(security.elevated),
+                marker(security.elevated),
+                match security.elevated {
+                    Some(true) => "The process has elevated privileges.",
+                    Some(false) => "The process runs without elevation.",
+                    None => "Windows did not report elevation.",
+                },
+            ),
+            (
+                "Integrity level",
+                security.integrity.unwrap_or("Unavailable"),
+                t.text,
+                match security.integrity {
+                    Some("Medium") => "Typical for desktop apps in a user session.",
+                    Some("Low") => "Restricted access to higher-integrity objects.",
+                    Some("High") => "Common for apps run as administrator.",
+                    Some("System") => "Common for Windows services.",
+                    None => "Windows did not report an integrity level.",
+                    _ => "Windows uses this level to restrict writes.",
+                },
+            ),
+            (
+                "AppContainer",
+                flag(security.app_container),
+                t.text,
+                match security.app_container {
+                    Some(true) => "AppContainer limits access to resources.",
+                    Some(false) => "Runs outside AppContainer isolation.",
+                    None => "Windows did not report AppContainer status.",
+                },
+            ),
+            (
+                "UI access",
+                flag(security.ui_access),
+                marker(security.ui_access),
+                match security.ui_access {
+                    Some(true) => "Can interact with higher-integrity windows.",
+                    Some(false) => "No UI access exception for elevated windows.",
+                    None => "Windows did not report UI access.",
+                },
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (left, right) = if i % 2 == 0 {
+                (p(18), w / 2 - gap / 2)
+            } else {
+                (w / 2 + gap / 2, w - p(18))
+            };
+            let y = top + (i / 2) as i32 * row;
+            let mid = y + (row - gap) / 2 - if explain { p(14) } else { 0 };
+            rounded(
+                dc,
+                rect(left, y, right, y + row - gap),
+                p(12),
+                t.panel,
+                t.line,
+            );
+            badge(
+                left + p(15),
+                mid - p(24),
+                right - p(12),
+                mid,
+                label,
+                0,
+                t.muted,
+            );
+            badge(
+                left + p(15),
+                mid - p(1),
+                right - p(12),
+                mid + p(24),
+                value,
+                3,
+                ink,
+            );
+            if explain {
+                badge(
+                    left + p(15),
+                    mid + p(28),
+                    right - p(12),
+                    mid + p(52),
+                    hint,
+                    0,
+                    t.muted,
+                );
+            }
+        }
+        rounded(
+            dc,
+            rect(p(18), hash_top, w - p(18), h - p(50)),
+            p(14),
+            t.panel,
+            t.line,
+        );
+        let copy = a.hash_rect();
+        badge(
+            p(33),
+            copy.top,
+            copy.left,
+            copy.bottom,
+            "File hash   ·   SHA-256",
+            2,
+            t.muted,
+        );
+        if security.digest.is_some() {
+            draw(dc, "Copy hash", copy, a.fonts[2], t.teal, DT_CENTER);
+        }
+        badge(
+            p(33),
+            copy.bottom,
+            w - p(33),
+            h - p(57),
+            security
+                .digest
+                .as_deref()
+                .unwrap_or("Unavailable for this file"),
+            0,
+            t.text,
+        );
+        let msg = a.notice.as_ref().map_or(
+            "Current file on disk   ·   Local signature check excludes revocation",
+            |n| n.0.as_str(),
+        );
+        badge(p(19), h - p(46), w - p(19), h, msg, 0, t.muted);
     }
     pub(super) unsafe fn scheduling_view(&self, s: &Scheduling) {
         let a = self.a;

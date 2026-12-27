@@ -45,7 +45,7 @@ foreach ($path in $paths) {
 }
 if ($Modules) {
     # Keep module enumeration separate from the timed startup samples.
-    $optional = 'pdh.dll','version.dll','shell32.dll','wintrust.dll','crypt32.dll'
+    $optional = 'pdh.dll','version.dll','shell32.dll','wintrust.dll','crypt32.dll','bcrypt.dll'
     foreach ($path in $paths) {
         $info = New-Object Diagnostics.ProcessStartInfo($path)
         $info.UseShellExecute = $false

@@ -14,6 +14,7 @@ fn main() {
         "pdh.dll",
         "wintrust.dll",
         "crypt32.dll",
+        "bcrypt.dll",
         "version.dll",
     ] {
         println!("cargo:rustc-link-arg-bin=pulse=/DELAYLOAD:{dll}");

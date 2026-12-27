@@ -1,4 +1,4 @@
-# Pulse 0.45
+# Pulse 0.46
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, stores no process history on disk and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -32,12 +32,14 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | Esc or Ctrl+W in Threads and waits | Return to the live process list |
 | Ctrl+D | Switch between light and dark for this session |
 | Alt+Enter or right-click a live process → File information | Check the digital signature and read the executable’s version, company, path, size, architecture and timestamps |
+| Ctrl+1 / Ctrl+2 in File information | Switch between File details and Security |
+| Ctrl+Shift+C in Security | Copy the SHA-256 hash when available |
 | Ctrl+C, Ctrl+L or F5 in File information | Copy path, open the containing folder or refresh file information |
 | Ctrl+J on a main page | Open Windows, or return to processes if Windows is already open |
 | Enter or double-click in Windows | Restore and switch to the selected window |
 | Ctrl+T in Windows | Show its owner in the process tree |
 | F5 in Windows | Refresh titles and request a new process snapshot |
-| Ctrl+J in File information | Reveal the process command line or return to file details |
+| Ctrl+J in File information | Reveal the process command line or return to the previous tab |
 | Ctrl+A / Ctrl+C in the command text | Select all / copy the selection |
 | Ctrl+Shift+H or … → App history | Start or revisit in-memory usage totals by executable |
 | Enter in App history | Show running processes with the selected executable name |
@@ -201,6 +203,14 @@ Working set totals can count shared pages more than once. **≥** marks a partia
 Press **Alt+Enter** on a process to open **File information**. Pulse checks the file currently at the executable path. The file may have changed since launch. The signer beside **Verified** comes from the signing certificate. The author supplies the company, description and version fields separately.
 
 Pulse checks the embedded signature first. If none is present, it checks the first matching local Windows SHA-256 catalog. A failed embedded signature stays visible. Legacy catalogs and revocation checks are outside this check. A trusted signature alone cannot establish that an app is safe. Press **F5** to check again.
+
+Select **Security** or press **Ctrl+2** to check the running process and the executable on disk. **Ctrl+1** returns to **File details**.
+
+- **Elevated** shows whether Windows gave the process an elevated token. **Integrity level** shows the Windows integrity label. Medium is common for desktop apps. Neither field is a safety verdict.
+- **AppContainer** indicates whether Windows runs the process in AppContainer isolation. **UI access** shows whether its token has the special UIAccess permission. **Unavailable** means Pulse could not read a field.
+- **File hash** identifies the bytes currently at the process path. Click **Copy hash** or use **Ctrl+Shift+C** to compare all 64 hexadecimal characters with a trusted SHA-256 value for that build. The full-file hash differs from the digest used by the Windows catalog check. A matching hash by itself does not establish safety.
+
+Security runs on demand. Pulse first verifies PID and creation time, then uses the same open file for the signature check and the full-file hash. Large files can take longer. The results stay in the current inspector until you refresh or leave it. Press **F5** on Security to repeat the checks. The executable on disk may differ from the image originally launched.
 
 Choose **Command line** or press **Ctrl+J** to read the selected process's arguments. The process can change its own command line. Protected processes may deny access. Select text and use **Ctrl+C** to copy it. Arguments can include sensitive information. Pulse only requests this text when you reveal it and discards the view when you hide it, refresh, minimize, lock Windows or close the panel. Anything you copy can remain in the Windows clipboard.
 
@@ -541,6 +551,30 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## File information in 0.46
+
+[Security tab](artifacts/pulse.security.png) · [Minimum window size](artifacts/pulse.security.small.png) · [Windows PowerShell example](artifacts/pulse.security.host.png)
+
+The three inspector tabs share the existing window. Opening File details does not request the new token fields or full-file hash. Security queries the process’s [primary token](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ne-winnt-token_information_class) with read-only access. A worker streams the file through [Windows CNG](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptcreatehash) in 64 KiB blocks. Each new inspection has its own request identity. Superseded hashes stop between reads, and stale replies cannot replace the current result. The process sampler has no new polling work.
+
+### Local verification on 2026-12-22
+
+The Security tab showed the same SHA-256 values as PowerShell `Get-FileHash` for the packaged Pulse executable and Windows PowerShell. The UI test verified the active tabs, availability of Copy hash, rapid refreshes, switching processes, hiding the command line, light and dark themes and repainting at minimum size. It left the clipboard untouched. The local trust tests verified a Microsoft embedded signature and a Windows catalog signature.
+
+Across 20 alternating warm launches per build, the median time to a populated table was 76.0 ms for 0.46 and 74.7 ms for 0.45. Median search time after the table appeared was 11.4 ms versus 14.6 ms. Both builds loaded 31 modules during the startup check. The optional libraries checked by the script, including bcrypt.dll, stayed unloaded. The portable executable is 945.5 KiB, up 8 KiB.
+
+With the standard list open and 466–519 processes, two 20-second Auto runs averaged 5.08 ms/s of CPU time for 0.46 and 4.68 ms/s for 0.45. Two 30-second runs averaged 4.17 and 3.91 ms/s respectively. Across the 100 measured seconds per build the weighted averages were 4.53 and 4.22 ms/s. Pulse 0.46 used about 4 MiB of private memory. Some individual runs exceeded the 5 ms/s target. The order reversed in the last round, so this short comparison does not isolate a cause for the difference.
+
+Formatting, Clippy and 149 Rust tests passed. Thirteen optional tests were skipped in the normal run, including the two trust tests run separately. The packaged build passed all 13 main pages, 1,120 immediate resize checks and the process-table smoke test. The Users and Activity tests also passed.
+
+[Verification log](artifacts/v0.46.0/verification.txt)
+
+```powershell
+.\tools\security.ps1 -Exe .\dist\Pulse.exe -Capture
+.\tools\users.ps1 -Exe .\dist\Pulse.exe
+.\tools\activity.ps1 -Exe .\dist\Pulse.exe
+```
 
 ## Auto refresh in 0.45
 

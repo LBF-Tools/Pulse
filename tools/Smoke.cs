@@ -67,7 +67,7 @@ public static class PulseSmoke {
         uint state=GetMenuState(menu,item,0);
         if(key==' ')Post(w,0x1f,0,0);
         else Post(w,0x102,key,1);
-        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"More menu dismissal");
+        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"More menu dismissal "+item+" ("+key+")");
         Check(state!=uint.MaxValue,"missing option "+item);
         Send(w,0,0,0);
         return state;
@@ -1660,6 +1660,68 @@ public static class PulseSmoke {
                 Check(ink>100,"file verification footer missing");
             }
         }
+    }
+    public static void TestSecurity(string exe,string image,int host){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                int dpi=(int)GetDpiForWindow(w);
+                Action<int> inspect=pid=>{
+                    SetText(edit,12,0,"pid:"+pid);
+                    Wait(()=>Count(list)==1,"one process for File information");
+                    Post(edit,0x100,0x28,1);
+                    Wait(()=>Selected(list)==0,"select inspector target");
+                    Post(w,0x111,91,0);
+                    Wait(()=>Caption(w).EndsWith("File information"),"file inspector");
+                    Wait(()=>{Thread.Sleep(65);return (Options(w,17)&3)==0;},"metadata ready");
+                    Check((Options(w,123)&8)!=0&&(Options(w,124)&8)==0,"initial details tab");
+                };
+                Action securityReady=()=>{
+                    Wait(()=>{Thread.Sleep(75);return (Options(w,125)&3)==0;},"SHA-256 ready");
+                    Check((Options(w,124)&8)!=0,"Security tab not checked");
+                    Wait(()=>!GetUpdateRect(w,IntPtr.Zero,false),"security paint");
+                    DwmFlush();
+                };
+                Action leave=()=>{
+                    Send(w,0x111,33,0);
+                    Wait(()=>IsWindowVisible(list),"return to table");
+                };
+                inspect(app.Id);
+                Send(w,0x201,1,((76*dpi/96)<<16)|(312*dpi/96));
+                securityReady();
+                Capture(w,image);
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize Security");
+                Wait(()=>!GetUpdateRect(w,IntPtr.Zero,false),"narrow security paint");
+                DwmFlush();CheckFileLayout(w,dpi);
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                Wait(()=>!GetUpdateRect(w,IntPtr.Zero,false),"theme security paint");
+                DwmFlush();CheckFileLayout(w,dpi);
+                if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                Options(w,93,'m');
+                Wait(()=>GetDlgItem(w,94)!=IntPtr.Zero,"command line tab");
+                Options(w,124,'u');
+                Wait(()=>GetDlgItem(w,94)==IntPtr.Zero,"command line edit still visible");
+                securityReady();
+                for(int n=0;n<5;n++){
+                    Send(w,0x111,85,0);
+                    Send(w,0x111,123,0);
+                    Send(w,0x111,124,0);
+                }
+                securityReady();
+                Send(w,0x111,85,0);
+                leave();
+                inspect(host);
+                Options(w,124,'u');
+                securityReady();
+                CheckFileLayout(w,dpi);
+                if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"host.png"));
+                leave();
+                Check(SearchText(edit)=="pid:"+host&&Selected(list)==0,"process selection after Security");
+                Console.WriteLine("Security passed | details, hash readiness, tabs, theme, minimum size, refresh, superseded requests, process switch");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
     }
     public static void TestActivity(string exe,string fixture,string image,int seconds){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));

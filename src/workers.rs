@@ -62,7 +62,7 @@ pub enum Request {
     Gpu(std::sync::Weak<()>, Arc<gpu::Adapter>, Option<Key>),
     Suspend(Key),
     Threads(std::sync::Weak<Key>),
-    Image(std::sync::Weak<Key>),
+    Image(std::sync::Weak<Key>, bool),
     Command(std::sync::Weak<Key>),
     Windows(std::sync::Weak<()>),
     Sessions(std::sync::Weak<()>),
@@ -416,9 +416,11 @@ impl ActionWorker {
                         let _ = inbox.send(token);
                         continue;
                     }
-                    Request::Image(id) => {
+                    Request::Image(id, security) => {
                         let Some(id) = id.upgrade() else { continue };
-                        let result = actions::image::inspect(*id);
+                        // The other strong reference belongs to this inspector generation.
+                        let result =
+                            actions::image::inspect(*id, security, || Arc::strong_count(&id) == 1);
                         Reply::Image(id, result)
                     }
                     Request::Suspend(key) => Reply::Suspended(actions::suspension::suspend(key)),

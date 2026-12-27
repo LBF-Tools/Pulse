@@ -65,6 +65,9 @@ const PATH: usize = 18;
 const RATE: usize = 19;
 const REFRESH_NOW: usize = 121;
 const ALERTS: usize = 122;
+const FILE_DETAILS: usize = 123;
+const FILE_SECURITY: usize = 124;
+const COPY_HASH: usize = 125;
 const RATES: [&str; 4] = ["Auto refresh", "Every 1 s", "Every 5 s", "Manual · F5"];
 const LIST: usize = 20;
 const TREE: usize = 21;
@@ -1159,7 +1162,10 @@ impl App {
                     self.users_key(VK_F5);
                     return;
                 }
-                COMMAND_LINE | PERF_REFRESH | COPY | LOCATION if self.image_info().is_some() => {
+                FILE_DETAILS | FILE_SECURITY | COPY_HASH | COMMAND_LINE | PERF_REFRESH | COPY
+                | LOCATION
+                    if self.image_info().is_some() =>
+                {
                     return self.image_action(id)
                 }
                 SEARCH | CLEAR | CAT_SETTINGS | CAT_REFRESH | CAT_HOLD | CAT_COPY | CAT_SHOW
@@ -1608,6 +1614,7 @@ impl App {
                     && (self.user_leader_at(pt).is_some()
                         || self.over_metrics(pt)
                         || self.over_alerts(pt)
+                        || self.image_hit(pt).is_some()
                         || self.file_hit(pt).is_some()
                         || self.spike_hit(pt).is_some()
                         || self.over_traffic(pt)
@@ -2109,7 +2116,9 @@ impl App {
                     send(focus, EM_SETSEL, 0, -1);
                     return true;
                 }
-                if !matches!(key, VK_ESCAPE | VK_F5) && !(ctrl && matches!(key, VK_J | VK_L)) {
+                if !matches!(key, VK_ESCAPE | VK_F5)
+                    && !(ctrl && matches!(key, VK_J | VK_L | VK_1 | VK_2))
+                {
                     return false;
                 }
             }
@@ -2119,7 +2128,15 @@ impl App {
             match key {
                 VK_ESCAPE => self.close_panel(),
                 VK_F5 => self.image_action(PERF_REFRESH),
+                VK_1 if ctrl => self.image_action(FILE_DETAILS),
+                VK_2 if ctrl => self.image_action(FILE_SECURITY),
                 VK_J if ctrl => self.image_action(COMMAND_LINE),
+                VK_C if ctrl
+                    && GetKeyState(VK_SHIFT as i32) < 0
+                    && self.command_edit().is_none() =>
+                {
+                    self.image_action(COPY_HASH)
+                }
                 VK_C if ctrl && self.command_edit().is_none() => self.image_action(COPY),
                 VK_L if ctrl => self.image_action(LOCATION),
                 _ => return false,

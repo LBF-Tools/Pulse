@@ -1,6 +1,8 @@
 //! Read version resources from the file at the verified process path on demand.
 use super::*;
+mod security;
 mod signature;
+pub use security::Security;
 pub use signature::Signature;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use windows_sys::Win32::{Storage::FileSystem::*, System::SystemInformation::*};
@@ -8,6 +10,7 @@ use windows_sys::Win32::{Storage::FileSystem::*, System::SystemInformation::*};
 pub struct Info {
     pub path: String,
     pub signature: Signature,
+    pub security: Option<Security>,
     pub fields: [(&'static str, String); 10],
 }
 struct Version(Vec<u32>);
@@ -87,7 +90,7 @@ fn architecture(handle: &Handle) -> &'static str {
         _ => "—",
     }
 }
-pub fn inspect(key: Key) -> Result<Box<Info>> {
+pub fn inspect(key: Key, security: bool, cancelled: impl Fn() -> bool) -> Result<Box<Info>> {
     let process = verified(key, 0)?;
     let path = path(key)?;
     // Hold a read handle that denies writes and deletion during verification.
@@ -105,6 +108,7 @@ pub fn inspect(key: Key) -> Result<Box<Info>> {
     let signature = file
         .as_ref()
         .map_or(Signature::Unavailable, |f| signature::check(&path, f));
+    let security = security.then(|| Security::read(&process, file.as_ref(), cancelled));
     let field = |key| {
         version
             .as_ref()
@@ -120,6 +124,7 @@ pub fn inspect(key: Key) -> Result<Box<Info>> {
     Ok(Box::new(Info {
         path,
         signature,
+        security,
         fields: [
             ("Description", field("FileDescription")),
             ("File version", field("FileVersion")),
@@ -147,12 +152,20 @@ mod tests {
         assert!(v.field("PulseMissingField").is_none());
         let pid = std::process::id();
         let born = times(&open(pid, 0).unwrap()).unwrap().0;
-        let data = inspect(Key { pid, born }).unwrap();
-        assert!(!data.path.is_empty());
-        assert!(inspect(Key {
-            pid,
-            born: born + 1
+        let data = inspect(Key { pid, born }, false, || {
+            panic!("ordinary details must not hash")
         })
+        .unwrap();
+        assert!(data.security.is_none());
+        assert!(!data.path.is_empty());
+        assert!(inspect(
+            Key {
+                pid,
+                born: born + 1
+            },
+            true,
+            || false
+        )
         .is_err());
     }
 }
