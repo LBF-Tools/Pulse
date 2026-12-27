@@ -55,6 +55,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.39.0 | Record | Memory comparison | 946,688 | `25379f6415b2d9fdea73d204c626b6cf7dcede86a8eb0c29cebaf0172cd133ab` |
 | 0.40.0 | Record | Memory change filters | 948,224 | `e57ea568b606dceedfa5ee9db40c0beee690f970f443bc4775b4209b3338a243` |
 | 0.41.0 | Record | Table redraws | 949,248 | `c767003b3cafd95fbb3e34682701e9d29299730cb95d881a0eb4b33a1e9cb688` |
+| 0.42.0 | Record | Startup and process collection | 950,784 | `e5906f00d167f806662dfeeb486562994f01f7222f178238cab2ef56761ddafe` |
 
 ## Earliest build evidence
 
