@@ -1,4 +1,4 @@
-# Pulse 0.44
+# Pulse 0.45
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, stores no process history on disk and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -450,11 +450,17 @@ Shading highlights higher usage in the CPU, working set and peak CPU columns. Me
 
 **Peak CPU (60 s)** shows the largest sampled CPU percentage for each live process over the past minute. Sort descending to find a process that was busy a few seconds ago. The interval matters. Five-second readings average over longer periods and can smooth over a short spike. Peaks are held only in memory and disappear when the process exits or monitoring is suspended.
 
-**Auto refresh** takes a second reading after about 250 ms. In the foreground, Pulse starts with a full process scan every second. If CPU stays below 15% for the first three seconds with no input, significant jump, memory pressure or missing readings, Auto can switch to five-second scans early. Otherwise the initial fast period lasts at least six seconds. Clicks, key presses and scrolling keep the fast rate for six seconds. When activity settles, full scans run five seconds apart. The footer shows the current interval. While the window is inactive, Auto uses a fixed five-second interval. Returning to Pulse brings the next scan forward if needed.
+**Auto refresh** takes a second reading after about 250 ms, then checks total CPU and available physical memory every second in the foreground. The footer shows the current interval between full process scans. Clicks, key presses, scrolling and F5 restore the one-second rate for six seconds. While the window is inactive, Auto uses five-second scans.
 
-Foreground Auto checks total CPU time and available physical memory once a second. A rise of 12 percentage points, high CPU (60% or more) or a drop of 256 MiB in available memory requests faster scans. An isolated spike can settle after one follow-up when CPU drops back to within six points of the previous reading. High CPU can also settle after eight seconds within an eight-point range.
+Without input, Pulse can slow down after three seconds when CPU stays below 15% with no pressure or when collecting the process table is expensive. Otherwise the initial fast period lasts at least six seconds. Quiet periods use five-second scans. When the load fluctuates, Pulse uses the median elapsed time of the last three successful Auto scans to decide how often to refresh the rows.
 
-After the initial fast period or six seconds without input, Auto allows two extra scans and replenishes one every three seconds. During continued fluctuations the footer can show **Auto · 3 s refresh**. A rise of at least 25 percentage points, crossing into 85% CPU or a drop of at least 1 GiB in available memory bypasses the limit. Missing counters restore one-second sampling. User input and F5 restart the fast period. In quiet conditions, full scans stay five seconds apart.
+| Recent collection time | How Auto handles repeated activity without input |
+| --- | --- |
+| Under 5 ms | Allow a burst of two scans, then earn one scan every three seconds |
+| 5 to under 10 ms | Allow one scan at a time, replenished every three seconds |
+| 10 ms or longer | Allow one scan at a time, replenished every five seconds |
+
+A CPU rise of 12 percentage points, high CPU (60% or more) or a drop of 256 MiB in available memory requests faster scans. A CPU rise of 25 points, crossing into 85% CPU or losing at least 1 GiB of available memory triggers a full scan on that probe regardless of the interval. Missing counters restore one-second sampling. An isolated spike can settle after a follow-up when CPU drops back to within six points of the previous reading. High CPU can also settle after eight seconds within an eight-point range.
 
 The graphs update with each full scan and include the intervening one-second system readings. The latest CPU percentage in the header can therefore cover a shorter interval than the per-process percentages. Process rows still show averages between full scans.
 
@@ -535,6 +541,39 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Auto refresh in 0.45
+
+Pulse now uses the time it already records at the start of collection and in each successful process snapshot. The measurement includes time waiting for Windows, so a busy machine can move to a longer interval even when Pulse itself uses little CPU. A single slow query among two fast ones leaves the median in the fast range. The fixed rates and Manual bypass this policy.
+
+The scheduler continues to sample system activity every second and keeps those graph readings between full scans. A spike that crosses 85% CPU now triggers collection even within a previously stable high range. The next full scan also respects the interval shown before a change in collection cost. Very short processes and resource alerts can still be missed between scans. Use **Every 1 s** when watching for brief changes.
+
+### Local verification on 2026-12-22
+
+With 497 rows, the Windows process query averaged 5.235 ms of elapsed time and parsing a reused snapshot averaged 0.006 ms. Reducing the number of full queries offered more potential savings than changing the parser.
+
+For the replay below, both versions received the same aggregate CPU and memory counters. The 0.45 test simulated constant scan durations to isolate the scheduling policy. Values in the table are full scans, including startup. The cheaper path sometimes performs one extra scan to meet an advertised deadline or respond to pressure.
+
+| Recorded probes | 0.44 | 0.45 under 5 ms | 0.45 at 5 ms | 0.45 at 10 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 91, fluctuating load | 37 | 37 | 32 | 26 |
+| 161, quieter activity | 40 | 41 | 37 | 36 |
+| 61, current desktop | 19 | 19 | 16 | 15 |
+
+Two 30-second comparisons with 494–495 processes reversed launch order between rounds. Auto CPU time averaged 2.34 ms/s for 0.45 and 3.90 ms/s for 0.44. The first round favored 0.45 and the second tied. Mean worker cycles were 7.10 versus 9.26 million/s. Both builds stayed under the 5 ms/s target on average in this short comparison. A separate 20-second check recorded 3.12 ms/s in Auto and 11.70 ms/s at one-second refresh. A test keystroke restored the fast footer in 31 ms, excluding display latency. Heavier workloads may exceed these figures.
+
+Across 20 alternating warm launches per build, the median time to a populated table was 62.8 ms in 0.45 and 67.6 ms in 0.44. The first search after the list appeared took 14.3 ms versus 11.0 ms. The 95th percentiles for that search were 19.5 ms and 19.9 ms. These measurements vary with the desktop workload.
+
+Formatting and Clippy passed. The Rust suite passed 146 tests with 13 ignored. The packaged build passed alert and Manual checks, the UI smoke test, all 13 main pages and all 1,120 immediate resize checks. The executable is 937.5 KiB, up 1 KiB.
+
+[Verification log](artifacts/v0.45.0/verification.txt) · [Aggregate counters](artifacts/v0.45.0/load.txt)
+
+```powershell
+.\tools\profile.ps1 -Exe .\dist\Pulse.exe -Adaptive -Baseline .\artifacts\v0.44.0\Pulse.exe -Seconds 30
+.\tools\profile.ps1 -Exe .\dist\Pulse.exe -Adaptive -Seconds 20
+$env:PULSE_LOAD_TRACE = ".\artifacts\v0.45.0\load.txt"
+cargo test --locked replay_load -- --ignored --nocapture
+```
 
 ## Resource alerts in 0.44
 

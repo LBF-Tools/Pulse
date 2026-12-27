@@ -285,6 +285,10 @@ impl Workers {
                         .then_some(dt)
                 });
                 if let Some(s) = snap.as_mut() {
+                    if pace == Pace::Auto {
+                        // Exclude the optional hung-window check and UI work.
+                        adaptive.record_scan(s.at.saturating_duration_since(start));
+                    }
                     if check_windows {
                         crate::collect::flag_unresponsive(&mut s.rows);
                     }

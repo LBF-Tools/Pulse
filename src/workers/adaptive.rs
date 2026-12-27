@@ -10,6 +10,10 @@ const JUMP: f64 = 12.;
 // every second. Allow an initial burst, then earn one scan per three seconds.
 const REFILL: Duration = Duration::from_secs(3);
 const CAPACITY: Duration = Duration::from_secs(6);
+// Wall time is already available on every successful snapshot. Use the
+// median so a single allocation, preemption or slow query cannot set the pace.
+const COSTLY: Duration = Duration::from_millis(5);
+const VERY_COSTLY: Duration = Duration::from_millis(10);
 const STABLE_FOR: Duration = Duration::from_secs(8);
 const STABLE_RANGE: f64 = 8.;
 
@@ -37,6 +41,8 @@ pub(super) struct Adaptive {
     recovery_limit: Option<f64>,
     high: Option<HighLoad>,
     pub slow: bool,
+    costs: [Duration; 3],
+    startup: Option<Instant>,
     budget_at: Instant,
     credit: Duration,
     pub seconds: u64,
@@ -51,12 +57,23 @@ impl Adaptive {
             recovery_limit: None,
             high: None,
             slow: false,
+            costs: [Duration::ZERO; 3],
+            startup: Some(now + QUIET_START),
             budget_at: now + SETTLE,
             credit: CAPACITY,
             seconds: 1,
         }
     }
+    pub fn record_scan(&mut self, elapsed: Duration) {
+        self.costs.rotate_left(1);
+        self.costs[2] = elapsed;
+    }
+    fn scan_cost(&self) -> Duration {
+        let [a, b, c] = self.costs;
+        a.min(b).max(a.max(b).min(c))
+    }
     pub fn wake(&mut self, now: Instant) {
+        self.startup = None;
         self.quiet_at = None;
         self.recovery_limit = None;
         self.high = None;
@@ -79,30 +96,50 @@ impl Adaptive {
             .previous
             .zip(reading)
             .map_or(0, |(a, b)| a.available.saturating_sub(b.available));
-        if !self.collect(now, last, reading) {
-            return false;
-        }
+        let requested = self.collect(now, last, reading);
         let urgent = drop >= 1024 * 1024 * 1024
             || before
                 .zip(self.load)
                 .is_some_and(|(a, b)| b - a >= 25. || (a < 85. && b >= 85.));
+        let gap = last.map_or(MAX_GAP, |t| now.saturating_duration_since(t));
+        let announced = Duration::from_secs(self.seconds);
+        // A quiet transition may have been suppressed by the budget on
+        // the preceding probe. Publish by the promised deadline regardless.
+        if !requested && !urgent && gap < announced {
+            return false;
+        }
+        let cost = self.scan_cost();
+        let costly = cost >= COSTLY;
+        let refill = if cost >= VERY_COSTLY { MAX_GAP } else { REFILL };
+        // An unattended launch can finish warming up early. Explicit input,
+        // missing data and F5 always get the full six seconds via wake().
+        if let Some(at) = self.startup {
+            if now >= self.budget_at {
+                self.startup = None;
+            } else if costly && now >= at {
+                self.startup = None;
+                self.budget_at = now;
+            }
+        }
         if now >= self.budget_at {
-            self.credit = (self.credit + now.duration_since(self.budget_at)).min(CAPACITY);
+            let capacity = if costly { refill } else { CAPACITY };
+            self.credit = (self.credit + now.duration_since(self.budget_at)).min(capacity);
             self.budget_at = now;
-            if self.credit < REFILL
-                && !urgent
-                && last.is_some_and(|t| now.saturating_duration_since(t) < REFILL)
-            {
+            // Honor the previous sample's advertised pace if the cost just
+            // increased. The next publication can announce a longer interval.
+            if self.credit < refill && !urgent && gap < refill.min(announced) {
                 return false;
             }
-            if last.is_some_and(|t| now.saturating_duration_since(t) < MAX_GAP) {
-                self.credit = self.credit.saturating_sub(REFILL);
+            // A quiet five-second scan leaves credit for a sudden spike.
+            // Sustained pressure spends credit even at the longest interval.
+            if gap < MAX_GAP || (costly && !self.slow) {
+                self.credit = self.credit.saturating_sub(refill);
             }
         }
         self.seconds = if self.slow {
-            5
-        } else if self.credit < REFILL {
-            3
+            MAX_GAP.as_secs()
+        } else if self.credit < refill {
+            refill.as_secs()
         } else {
             1
         };
@@ -528,6 +565,115 @@ mod tests {
         assert_eq!(a.seconds, 1);
     }
 
+    #[test]
+    fn one_slow_scan_does_not_change_the_budget_and_fast_scans_restore_it() {
+        let mut a = Adaptive::new(Instant::now());
+        for (elapsed, expected) in [(50, 0), (1, 1), (2, 2), (10, 2), (12, 10), (4, 10), (2, 4)] {
+            a.record_scan(Duration::from_millis(elapsed));
+            assert_eq!(a.scan_cost(), Duration::from_millis(expected));
+        }
+    }
+
+    fn noisy(i: u64) -> Reading {
+        // Alternate 70% and 81% load without hitting the emergency threshold.
+        Reading {
+            cpu: (i / 2 * 49 + i % 2 * 19, 100 * i),
+            available: 4 << 30,
+        }
+    }
+
+    #[test]
+    fn expensive_queries_back_off_only_when_unattended() {
+        let start = Instant::now();
+        for (cost, target) in [(4, 1), (5, 3), (9, 3), (10, 5), (30, 5)] {
+            let mut a = Adaptive::new(start);
+            let mut last = None;
+            let mut scans = Vec::new();
+            for i in 0..=60 {
+                let now = start + Duration::from_secs(i);
+                let announced = a.seconds;
+                if a.sample(now, last, Some(noisy(i))) {
+                    a.record_scan(Duration::from_millis(cost));
+                    last = Some(now);
+                    scans.push(i);
+                } else {
+                    assert!(now.duration_since(last.unwrap()).as_secs() < announced);
+                }
+                if i == 3 {
+                    assert_eq!(a.seconds, target);
+                }
+                assert_eq!(a.previous.unwrap().cpu, noisy(i).cpu);
+            }
+            assert!(scans.starts_with(&[0, 1, 2, 3]));
+            if target == 1 {
+                assert!(scans.starts_with(&[0, 1, 2, 3, 4, 5, 6, 7]));
+            } else {
+                assert!(scans[3..].windows(2).all(|s| s[1] - s[0] == target));
+            }
+            a.wake(start + Duration::from_secs(61));
+            for i in 61..67 {
+                let now = start + Duration::from_secs(i);
+                assert!(a.sample(now, last, Some(noisy(i))));
+                assert_eq!(a.seconds, 1);
+                last = Some(now);
+            }
+        }
+    }
+
+    #[test]
+    fn expensive_budget_preserves_emergencies_and_missing_readings() {
+        let start = Instant::now();
+        for case in 0..5 {
+            let mut a = Adaptive::new(start);
+            let mut last = None;
+            for i in 0..=3 {
+                let now = start + Duration::from_secs(i);
+                assert!(a.sample(now, last, Some(sample(i))));
+                a.record_scan(VERY_COSTLY);
+                last = Some(now);
+            }
+            assert_eq!(a.seconds, 5);
+            let mut r = sample(4);
+            match case {
+                0 => r.cpu.0 -= 25,
+                1 => r.available = 0,
+                2 => r = sample(3),
+                3 => (),
+                _ => a.wake(start + Duration::from_millis(3900)),
+            }
+            assert!(a.sample(
+                start + Duration::from_secs(4),
+                last,
+                (case != 3).then_some(r)
+            ));
+            if case >= 2 {
+                assert_eq!(a.seconds, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn crossing_85_percent_even_inside_a_stable_band_triggers_a_scan() {
+        let start = Instant::now();
+        let mut a = Adaptive::new(start);
+        let mut last = None;
+        for i in 0..=11 {
+            let now = start + Duration::from_secs(i);
+            let r = Reading {
+                cpu: (i * 16 - u64::from(i == 11), 100 * i),
+                ..sample(i)
+            };
+            let due = a.sample(now, last, Some(r));
+            if i == 11 {
+                assert!(due);
+            }
+            if due {
+                a.record_scan(VERY_COSTLY);
+                last = Some(now);
+            }
+        }
+    }
+
     // Use tools/record-load.ps1 first. Run all policies against the same
     // counter sequence with no desktop or wall-clock dependency during replay.
     #[test]
@@ -554,25 +700,28 @@ mod tests {
             .collect();
         assert!(trace.len() > 6);
         let start = Instant::now();
-        for budget in [false, true] {
+        for scan_ms in [None, Some(0), Some(5), Some(10)] {
             let mut a = Adaptive::new(start);
             let mut last = None;
             let mut scans = 0;
             for (i, &r) in trace.iter().enumerate() {
                 let now = start + Duration::from_secs(i as u64);
-                let due = if budget {
+                let due = if scan_ms.is_some() {
                     a.sample(now, last, Some(r))
                 } else {
                     a.collect(now, last, Some(r))
                 };
                 if due {
                     scans += 1;
+                    if let Some(ms) = scan_ms {
+                        a.record_scan(Duration::from_millis(ms));
+                    }
                     last = Some(now);
                 }
                 assert!(now.duration_since(last.unwrap()) < MAX_GAP);
             }
             eprintln!(
-                "budget = {budget}: {scans} scans across {} probes",
+                "simulated scan ms = {scan_ms:?}: {scans} scans across {} probes",
                 trace.len()
             );
         }
