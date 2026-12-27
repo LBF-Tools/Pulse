@@ -1,28 +1,37 @@
-# Pulse 0.9.0
+# Pulse 0.10.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Refresh work in 0.9
+## Process collection in 0.10
 
-Pulse now compares the displayed numbers and bar widths directly, avoiding repeated string formatting for unchanged cells. It redraws just the two graphs and their labels when the process count, search count and footer are unchanged. The live paint test now compares each theme's graph pixels after an update against a full redraw.
+The sampler starts with 2 MiB of aligned storage to avoid a separate sizing query on typical launches. It can grow to 64 MiB. After reading the names and counters, Pulse trims substantial excess space, leaving 128 KiB for growth. It waits for 30 consecutive smaller snapshots before shrinking again. A fallback immediately releases the native buffer.
 
-Run `./tools/record-load.ps1 -Seconds 90` and then `cargo test --locked replay_load -- --ignored --nocapture` to compare Auto with and without early recovery using identical aggregate counters. Set `PULSE_LOAD_TRACE` to replay a different recording. The test counts full scans and checks that no gap grows past five seconds.
+### Local comparison on 2026-12-16
 
-### Local measurements on 2026-12-16
+Run `cargo test --release --locked compare_collectors -- --ignored --nocapture` on a Windows x64 desktop to compare the available methods. The benchmark rotates the order of 12-read batches. It prints aggregate timings and counts only. The experimental providers are compiled into tests only.
 
-On a desktop with 557 processes, the 0.8 collector benchmark used 7.92 ms of CPU time per Windows process query. A complete sample and sort took 8.33 ms. That query alone exceeds the 5 ms/s goal when run every second. Fixed refresh settings still run on their original schedules.
+On Windows 11 build 26100.4351, 84 reads per method gave the following averages. Timings cover collection and parsing before sorting, delta calculation or drawing. Thread CPU time uses coarse Windows accounting, which can give slightly higher values than elapsed time over short batches.
 
-Two separate 90-second recordings gave different results. On the busier trace early recovery reduced full scans from 79 to 75 across 91 probes. On the earlier trace both policies took 33 scans. These are counts from replaying the same readings for both policies.
+| Method | Calling thread CPU | Elapsed per read |
+| --- | ---: | ---: |
+| Native, reused storage | 14.32 ms | 13.87 ms |
+| Native, fresh rows and empty buffer | 18.97 ms | 19.06 ms |
+| Native, fresh rows and 2 MiB initial buffer including trimming | 14.51 ms | 15.01 ms |
+| Windows session enumeration, level 1 | 25.11 ms | 25.70 ms |
+| Tool Help and per-process queries | 32.18 ms | 32.91 ms |
+| Process V2, six raw counters | 79.24 ms | 80.25 ms |
 
-For the live comparison both builds ran together in foreground Auto mode. The profiler reversed launch order in the second round. The builds sampled at slightly different moments, so they could react to different spikes.
+The initial native check returned timing and memory data for 631 of 631 rows. Tool Help returned both for 470 of 632. [Windows session enumeration](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumerateprocessesexw) returned 475 rows on its last call. Its [record format](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wts_process_info_exw) also lacks creation time and uses a 32-bit working set. The [Process V2](https://learn.microsoft.com/en-us/windows/win32/perfctrs/collecting-performance-data) measurement reads raw arrays before matching individual instances. Neither alternative includes the extra work needed to verify process identity for actions.
 
-| 45-second run | 0.8 CPU (ms/s) | 0.9 CPU (ms/s) | 0.8 private memory | 0.9 private memory |
+The newer [Windows basic process query](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation) requires build 26100.4770 or later and omits the live resource counters. Querying aggregate process and thread counts just to estimate buffer size also cost 31.36 ms here. Pulse retains the native full snapshot. The first-read improvement does not reduce the cost of subsequent full queries.
+
+### Launch and UI checks
+
+Two runs of 40 warm launches per version alternated the launch order and reversed which build started first. The table combines all 80 samples per build. The first scan runs concurrently with window creation. The small differences in control response do not establish a consistent startup improvement.
+
+| Time from launch | 0.9 median | 0.10 median | 0.9 p95 | 0.10 p95 |
 | --- | ---: | ---: | ---: | ---: |
-| 0.9 opened first | 16.65 | 17.01 | 4.50 MiB | 4.34 MiB |
-| 0.8 opened first | 21.85 | 12.50 | 4.39 MiB | 4.23 MiB |
+| First nonempty list query | 101.8 ms | 100.0 ms | 144.8 ms | 145.2 ms |
+| First search settled | 117.3 ms | 118.1 ms | 166.5 ms | 164.7 ms |
 
-The direction changed between runs. These results do not establish a repeatable CPU saving or meet the 5 ms/s target under load. A separate experiment that retained a graph bitmap between samples also showed no consistent improvement and was removed.
-
-In a separate 30-second comparison within 0.9, Auto used 18.75 ms/s and fixed one-second refresh used 23.94 ms/s. Auto displayed the five-second interval on 14 of 30 checks. A test keystroke restored the one-second footer in 89 ms. This measures the footer change and excludes physical display latency.
-
-The live graph checks passed in both themes, as did the working-set update and the rest of the smoke test. All 728 resize comparisons passed with no settling delay, then all 728 passed with a 95 ms delay. The portable executable is 427.5 KiB.
+All 35 regular tests passed, including buffer growth, trimming, recovery and rejection of an incorrect process identity. The Windows smoke test passed in both themes. Resize checks matched all 728 comparisons with no delay and all 728 after 95 ms. The 428 KiB executable used 4.30–4.50 MiB of private memory while visible during this short run. Fixed one-second List refresh used 15.59 ms/s of CPU time over six seconds, still above the 5 ms/s goal.
