@@ -61,13 +61,29 @@ public static class PulseSmoke {
         var popup=MenuWindow(w);
         return popup==IntPtr.Zero ? IntPtr.Zero : Send(popup,0x1e1,0,0);
     }
-    static IntPtr MenuWindow(IntPtr w){
+    // Popup creation, menu tracking, and the final close can be separate
+    // Win32 events. Wait for the target thread and the specific popup.
+    static bool Tracking(IntPtr w,IntPtr menu){
+        uint owner;
+        uint thread=GetWindowThreadProcessId(w,out owner);
+        var info=new GuiThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo))};
+        return thread!=0 && GetGUIThreadInfo(thread,ref info) && (info.Flags&0x14)!=0
+            && MenuWindow(w,menu)!=IntPtr.Zero;
+    }
+    static void AwaitPopup(IntPtr w,IntPtr menu,string step){
+        Wait(()=>Tracking(w,menu),step);
+        // Synchronize with the menu loop before posting the accelerator.
+        Send(w,0,0,0);
+        Wait(()=>Tracking(w,menu),step+" became inactive");
+    }
+    static IntPtr MenuWindow(IntPtr w,IntPtr expected=default(IntPtr)){
         uint owner,pid;
         GetWindowThreadProcessId(w,out owner);
         IntPtr popup=IntPtr.Zero;
         while((popup=FindWindowEx(IntPtr.Zero,popup,"#32768",null))!=IntPtr.Zero){
             GetWindowThreadProcessId(popup,out pid);
-            if(pid==owner && IsWindowVisible(popup))return popup;
+            if(pid==owner && IsWindowVisible(popup)
+                && (expected==IntPtr.Zero||Send(popup,0x1e1,0,0)==expected))return popup;
         }
         return IntPtr.Zero;
     }
@@ -97,17 +113,20 @@ public static class PulseSmoke {
         Check(owner!=IntPtr.Zero&&(GetMenuState(owner,command,0)&3)==0,"missing or disabled command "+command);
         if(owner!=menu){
             char group=GetMenuState(owner,34,0)!=uint.MaxValue?'i':GetMenuState(owner,91,0)!=uint.MaxValue?'f':GetMenuState(owner,84,0)!=uint.MaxValue?'m':'g';
-            Post(w,0x102,group,1);
-            Wait(()=>ProcessMenu(w)==owner,"open submenu "+group+" for command "+command);
+            AwaitPopup(w,menu,"root menu for command "+command);
+            Check(Post(w,0x102,group,1),"submenu accelerator");
+            AwaitPopup(w,owner,"open submenu "+group+" for command "+command);
         }
-        Post(w,0x102,key,1);
+        else AwaitPopup(w,owner,"menu for command "+command);
+        Check(Post(w,0x102,key,1),"menu accelerator");
     }
     static uint Options(IntPtr w,uint item,char key=' '){
+        Wait(()=>MenuClosed(w),"previous menu still active");
         Check(Post(GetDlgItem(w,12),0xf5,0,0),"post More");
         IntPtr menu=IntPtr.Zero;
         Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"More menu missing for command "+item+" ("+key+")");
         uint state=State(menu,item);
-        if(key==' ')Post(w,0x1f,0,0);
+        if(key==' '){AwaitPopup(w,menu,"More command "+item);Post(w,0x1f,0,0);}
         else ChooseItem(w,menu,item,key);
         Wait(()=>MenuClosed(w),"More menu dismissal "+item+" ("+key+")");
         Check(state!=uint.MaxValue,"missing option "+item);
@@ -1921,7 +1940,8 @@ public static class PulseSmoke {
                         SetText(edit,12,0,"budget "+child.Id);
                         Check(enabled(),"minimized window in search");
                         Send(w,0x201,1,((70*dpi/96)<<16)|(300*dpi/96));
-                        Post(edit,0x100,13,0);
+                        Check(SearchText(edit)=="budget "+child.Id,"selected window filter");
+                        Check(Post(edit,0x100,13,1),"restore key");
                         Wait(()=>!IsIconic(draft)&&!IsIconic(notes),"restore selected window");
                         child.StandardInput.WriteLine("minimize");child.StandardInput.Flush();
                         Check(child.StandardOutput.ReadLine()=="minimized"&&IsIconic(draft),"minimize fixture again");
@@ -1943,7 +1963,7 @@ public static class PulseSmoke {
                             IntPtr menu=IntPtr.Zero,dialog=IntPtr.Zero;
                             Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"window row menu");
                             Check(GetMenuItemCount(menu)==3&&(GetMenuState(menu,118,0)&3)==0,"window-specific actions");
-                            Post(w,0x102,'c',1);
+                            ChooseItem(w,menu,118,'c');
                             Wait(()=>(dialog=OpenDialog(app.Id))!=IntPtr.Zero,"close window confirmation");
                             bool verified=false;
                             for(var label=FindWindowEx(dialog,IntPtr.Zero,"Static",null);label!=IntPtr.Zero;label=FindWindowEx(dialog,label,"Static",null)){
@@ -2512,7 +2532,7 @@ public static class PulseSmoke {
                         var expected=ContainingMenu(m,id);
                         Check(expected!=IntPtr.Zero&&expected!=m,"nested command "+id);
                         Post(w,0x102,key,1);
-                        Wait(()=>ProcessMenu(w)==expected,"open branch "+key);
+                        AwaitPopup(w,expected,"open branch "+key);
                     };
                     select();
                     var menu=open();
@@ -4741,10 +4761,13 @@ public static class PulseSmoke {
                 SetRate(w,4);
                 try {
                     Post(edit,0x100,0x28,0);
-                    Wait(()=>Selected(list)==1,"search selects a real matching member");
+                    Func<int,bool> settled=target=>Selected(list)==target&&Send(list,0x100c,-1,1).ToInt32()==target&&MenuClosed(w);
+                    Wait(()=>settled(1),"search selects and focuses a real matching member");
                     foreach(int expected in new[]{2,3,1}){
-                        Check(Post(list,0x100,0x72,1),"post F3");
-                        try { Wait(()=>Selected(list)==expected,"F3 must skip the group and wrap"); }
+                        // Wait for selection notifications and list painting from the previous key.
+                        Check(RedrawWindow(list,IntPtr.Zero,IntPtr.Zero,0x100),"settle list before F3");
+                        Check(Post(list,0x100,0x72,0x003d0001)&&Post(list,0x101,0x72,unchecked((int)0xc03d0001)),"post F3");
+                        try { Wait(()=>settled(expected),"F3 must skip the group and wrap"); }
                         catch {
                             Console.WriteLine("F3 expected {0}, selected {1}, count {2}, search {3}",expected,Selected(list),Count(list),SearchText(edit));
                             throw;

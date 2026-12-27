@@ -1,10 +1,10 @@
-# Pulse 0.69
+# Pulse 0.70
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Extract the [portable ZIP](dist/Pulse-0.69.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+Extract the [portable ZIP](dist/Pulse-0.70.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
 
 To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
 
@@ -724,6 +724,14 @@ cargo clippy --all-targets --locked -- -D warnings
 
 Run `.\tools\watchlist.ps1 -Seconds 600 -Capture` to measure the compact table with eight disposable children. It checks a memory increase, a process exit, the minimum window size, monitoring two pins across a filter, restoring selection, launching one watch directly and handling exits while minimized. The optional screenshots show the fixture names and PIDs.
 
+### Comparing builds and recovery workflows
+
+Run `powershell.exe -NoProfile -File .\tools\compare-watches.ps1 -Baseline .\artifacts\v0.69.0\Pulse.exe` in the source workspace. Both builds watch the same eight idle children. The script waits 65 seconds for the charts to fill, measures two minutes of CPU time and memory, then verifies that both builds detect a child exit. Keep both windows open and unminimized. Add `-Exe` to select a different current build or `-Seconds` to change the measurement interval.
+
+The validation kit includes a practice environment for the original recovery study. Run `powershell.exe -NoProfile -File .\tools\recovery.ps1 -SelfTest` to exercise all three setups without recording a human trial. A new pair of identically named disposable apps opens for each task. The first pair has distinct window titles, one member of the second pair uses a busy CPU thread, and the final pair contains one stalled window. Closing the controller releases the fixtures. It does not install or control other task managers.
+
+For moderated testing, see the [comparison instructions](tools/Checks.txt). Participant and round numbers assign one of four task managers in a balanced order. Each local trial records the outcome, elapsed time including reading and entering an answer, and confidence. The script counts blank responses as skips and responses after 60 seconds as timeouts. Automated setup checks provide no evidence about human performance.
+
 ### Run the milestone checks
 
 Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project directory after fetching the locked dependencies. It runs the model tests, builds standard and diagnostic binaries, drives disposable Windows fixtures, then measures resource use for ten minutes. Keep the desktop available and leave the test windows open. The runner writes a timestamped log under `artifacts\acceptance`. It records benchmark values separately from functional pass or fail results.
@@ -738,7 +746,7 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-For a PC without Rust, extract the [validation kit](dist/Pulse-0.69.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
+For a PC without Rust, extract the [validation kit](dist/Pulse-0.70.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
 
 The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
 
@@ -780,6 +788,50 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Monitor rendering and recovery trials in 0.70
+
+[Portable Windows x64 ZIP](dist/Pulse-0.70.0-win-x64.zip) · [Executable](artifacts/v0.70.0/Pulse.exe) · [Validation kit](dist/Pulse-0.70.0-checks-win-x64.zip) · [Verification log](artifacts/v0.70.0/verification.txt) · [Source archive](artifacts/v0.70.0/source.zip)
+
+The [watchlist](artifacts/v0.70.0/watchlist.png) continues sampling every second. When all live rows are idle, Pulse checks memory, handle counts and the endpoints of each flat CPU chart before deciding whether to redraw. Movement, a missing baseline, a gap or an exit requests a repaint. Regular monitor updates leave the sidebar alone. The window can reuse one drawing surface of up to 1,048,576 pixels. Layout changes, minimization and display changes discard it.
+
+### Idle watchlist comparison
+
+The packaged 0.69 and 0.70 builds watched the same eight idle children side by side. The [comparison script](tools/compare-watches.ps1) filled both charts for 65 seconds, timed 120 seconds and then closed one child through its input pipe. Both windows detected the exit. CPU time fell from 4.817 to 0.651 ms/s in this run, about 86%. Private memory at the end was 2.24 and 2.21 MiB respectively. A 60-second repeat measured 5.988 ms/s on 0.69 and 2.604 ms/s on 0.70. Both detected the exit again. Active rows and moving charts still need updates.
+
+### Ten minutes on this PC
+
+These observations came from five simultaneous instances during other testing. The desktop averaged 27.3% to 54.4% total CPU in one-minute intervals. Auto used foreground policy. The lock fixture received a session notification while the desktop stayed unlocked. CPU values sum kernel and user time. The memory columns show MiB at the end.
+
+| Mode | CPU ms/s | Private | Working set |
+|---|---:|---:|---:|
+| Eight watched processes, every second | 1.12 | 2.31 | 5.07 |
+| Auto | 5.39 | 4.66 | 7.64 |
+| Full table, every second | 20.62 | 4.55 | 8.35 |
+| Minimized | 0.00 | 3.82 | 3.61 |
+| Simulated lock | 0.00 | 3.80 | 3.05 |
+
+Zero reflects timer resolution. Both held windows excluded a new process until resume. The full table ended with 704 rows and used 19.24 ms/s of kernel time. In a separate profile with 561 rows the native Windows query alone averaged 7.812 ms of CPU time. The remaining collectors tested were slower or provided less coverage. Auto and the full table both exceeded 5 ms/s. The watchlist covers a fixed set of processes and cannot measure full-table discovery.
+
+The ten-minute run started before moving a test module to the end of its file to satisfy Clippy. The measurement executable and the final package have identical machine code sections. They differ in 26 bytes of the PE header and read-only data, including source line references. The verification log includes both hashes. The side-by-side measurements and the desktop suite used the packaged executable.
+
+### Responsiveness and validation
+
+The following measurements used the final extracted kit on Windows 11 build 26100 with 32 logical processors. Times end when Win32 control painting finishes and exclude desktop composition.
+
+| Probe | Trials | Median | p95 | Maximum |
+|---|---:|---:|---:|---:|
+| Launch through typed search results | 50 | 132.3 ms | 442.8 ms | 738.5 ms |
+| First positive CPU reading for a busy process | 50 | 330.3 ms | 509.1 ms | 2019.6 ms |
+| Filter live rows | 100 | 8.35 ms | 14.94 ms | 30.98 ms |
+| Select a live row | 100 | 4.84 ms | 10.21 ms | 25.64 ms |
+| Reverse PID order | 100 | 4.57 ms | 11.24 ms | 20.69 ms |
+
+Startup performance varied. The [first run](artifacts/v0.70.0/desktop-first.txt) measured 1,006.5 ms at p95 for a warm launch through search. Alternating 50 launches per build yielded 171.6 ms median and 545.8 ms p95 on 0.70, against 184.7 and 330.0 ms on 0.69. Neither reached the 250 ms target in that comparison. A separate 30-launch diagnostic run reached the first populated paint in 89.44 ms median and 123.81 ms p95. Its first scan took 10.43 ms median and overlapped UI creation. It measured an earlier checkpoint and did not reproduce the longer delays.
+
+The model suite passed 219 standard tests, an accelerated two-hour replay at three process counts, 360 scaled layouts and 5,024 counter comparisons with no out-of-range readings. All 1,120 live resize checks passed. The [full suite](artifacts/v0.70.0/desktop-final.txt) recorded two timeouts. One test child missed its thread creation acknowledgment and the Windows test missed a restore. Both passed in isolation on the same kit. The [shorter suite](artifacts/v0.70.0/desktop-quick.txt) passed smoke but timed out opening Details and the window close confirmation. Both passed in isolation afterward. Neither suite had an uninterrupted pass. The precise causes remain uncertain. The runner now continues through independent checks while preserving each failure and returning a failing exit code if any test fails.
+
+The [recovery practice tool](tools/recovery.ps1) now creates fresh disposable windows for the three study tasks and rotates tool order across participants. The self-check validates its fixtures and scoring. No participant results were collected. Human comparisons, other hardware and Windows versions, cold boot, controlled stress, sleep, physical lock, display changes, Remote Desktop and Narrator remain open in the [research protocol](research.html#tests). The development build is unsigned.
 
 ## Watching pinned processes in 0.69
 

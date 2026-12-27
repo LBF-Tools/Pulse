@@ -63,23 +63,28 @@ impl App {
         self.poll_watch();
     }
 
-    pub(super) unsafe fn group_reply(&mut self, token: u64, batch: Batch) {
+    pub(super) unsafe fn group_reply(&mut self, token: u64, batch: Batch) -> bool {
+        use super::paint::watchlist::idle_frame;
         if token != self.watch_token {
-            return;
+            return false;
         }
+        let width = self.watch_chart_width();
         let Some(Monitor {
             target: Target::Group(tracks),
             pending,
             ..
         }) = &mut self.watch
         else {
-            return;
+            return false;
         };
         *pending = false;
+        let mut changed = false;
         let before = tracks.iter().filter(|t| t.stopped.is_none()).count();
         for (key, sample) in batch {
             if let Some(track) = tracks.iter_mut().find(|t| t.key == key) {
+                let previous = idle_frame(track, width);
                 track.receive(key, sample);
+                changed |= previous.is_none() || previous != idle_frame(track, width);
             }
         }
         let live = tracks.iter().filter(|t| t.stopped.is_none()).count();
@@ -93,6 +98,7 @@ impl App {
                 .as_ptr(),
             );
         }
+        changed
     }
 
     pub(super) fn group_size(&self) -> Option<i32> {

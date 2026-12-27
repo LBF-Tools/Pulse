@@ -12,7 +12,7 @@ mod spikes;
 mod tests;
 mod thread_view;
 mod traffic;
-mod watchlist;
+pub(super) mod watchlist;
 mod window_list_view;
 use windows_sys::Win32::UI::Shell::DefSubclassProc;
 // Keep at most one small drawing surface per process window. Only the
@@ -1295,22 +1295,38 @@ impl App {
         RestoreDC(dc, saved);
     }
 
-    unsafe fn paint_monitor(&self, watch: Option<&focus::Monitor>) {
-        let render = |dc| {
+    unsafe fn paint_monitor(&mut self) {
+        let mut ps = PAINTSTRUCT::default();
+        let screen = BeginPaint(self.h, &mut ps);
+        let side = self.nav_width();
+        let navigation = ps.rcPaint.left < side;
+        let left = if navigation { 0 } else { side };
+        let width = self.width - left;
+        let height = self.height;
+        // Reuse a single surface at ordinary sizes. Large or transient layouts
+        // must never pin a full-screen bitmap after a resize or minimize.
+        let cache =
+            !self.paused && width > 0 && height > 0 && width.saturating_mul(height) <= 1024 * 1024;
+        let spare = self
+            .overview
+            .take()
+            .filter(|s| cache && s.width >= width && s.height == height);
+        let render = |dc, offset| {
             let canvas = Canvas {
                 a: self,
                 dc,
                 compact: false,
             };
-            let side = self.nav_width();
             let saved = SaveDC(dc);
-            if side > 0 {
+            if navigation {
                 SetBkMode(dc, TRANSPARENT as i32);
                 canvas.sidebar(0, self.height);
-                SetViewportOrgEx(dc, side, 0, null_mut());
+            }
+            if side > 0 {
+                SetViewportOrgEx(dc, side - offset, 0, null_mut());
                 IntersectClipRect(dc, 0, 0, self.page_width(), self.height);
             }
-            if let Some(watch) = watch {
+            if let Some(watch) = self.watch.as_ref() {
                 canvas.monitor(watch);
             } else if let Some(view) = self.family() {
                 canvas.family_view(view);
@@ -1337,7 +1353,7 @@ impl App {
             } else {
                 canvas.cpu_history();
             }
-            if let Some(id) = self.nav_page() {
+            if let Some(id) = self.nav_page().filter(|_| navigation) {
                 let section = match id - NAV_FIRST {
                     0..=5 => "Activity",
                     6..=9 => "Monitoring",
@@ -1352,22 +1368,17 @@ impl App {
                     DT_LEFT,
                 );
             }
-            RestoreDC(dc, saved);
+            saved != 0 && RestoreDC(dc, saved) != 0
         };
-        let mut ps = PAINTSTRUCT::default();
-        let screen = BeginPaint(self.h, &mut ps);
-        let mem = CreateCompatibleDC(screen);
-        let bitmap = CreateCompatibleBitmap(screen, self.width, self.height);
-        if !mem.is_null() && !bitmap.is_null() {
-            let old = SelectObject(mem, bitmap);
-            render(mem);
-            BitBlt(screen, 0, 0, self.width, self.height, mem, 0, 0, SRCCOPY);
-            SelectObject(mem, old);
+        if let Some(surface) = spare.or_else(|| Surface::new(screen, width, height)) {
+            let clean = render(surface.dc, left);
+            BitBlt(screen, left, 0, width, height, surface.dc, 0, 0, SRCCOPY);
+            if cache && clean {
+                self.overview = Some(surface);
+            }
         } else {
-            render(screen);
+            render(screen, 0);
         }
-        DeleteObject(bitmap);
-        DeleteDC(mem);
         EndPaint(self.h, &ps);
     }
     pub(super) fn card_width(&self) -> i32 {
@@ -1399,7 +1410,7 @@ impl App {
     }
     pub(super) unsafe fn paint(&mut self) {
         if self.watch.is_some() || self.panel.is_some() {
-            self.paint_monitor(self.watch.as_ref());
+            self.paint_monitor();
             return;
         }
         let mut ps = PAINTSTRUCT::default();

@@ -1,6 +1,39 @@
 use super::*;
 use crate::watch::group::Track;
 
+fn chart_offset(age: std::time::Duration, width: i32) -> i32 {
+    (age.as_secs_f64() * width as f64 / 60.).round() as i32
+}
+
+impl App {
+    pub(in crate::ui) fn watch_chart_width(&self) -> i32 {
+        if self.page_width() >= self.px(570) {
+            self.px(94) - self.px(23)
+        } else {
+            0
+        }
+    }
+}
+
+// A flat zero line with the same endpoints has identical pixels. Never skip
+// a missing baseline, moving peak, gap, exit or change to a live total.
+pub(in crate::ui) fn idle_frame(t: &Track, width: i32) -> Option<(u64, u64, Option<u32>, i32)> {
+    let points = &t.history.points;
+    let (r, value) = points.last()?;
+    if t.stopped.is_some() || *value != Some(0.) {
+        return None;
+    }
+    let span = if width > 0 {
+        if points.iter().any(|(_, v)| *v != Some(0.)) {
+            return None;
+        }
+        chart_offset(r.at.saturating_duration_since(points.first()?.0.at), width)
+    } else {
+        0
+    };
+    Some((r.working, r.private, r.handles, span))
+}
+
 impl Canvas<'_> {
     pub(super) unsafe fn watchlist(&self, tracks: &[Track]) {
         let a = self.a;
@@ -42,7 +75,8 @@ impl Canvas<'_> {
         );
         self.fill(p(16), p(47), w - p(32), 1, t.line);
         let handles = w >= p(660);
-        let graph = if w >= p(570) { p(94) } else { 0 };
+        let plot_width = a.watch_chart_width();
+        let graph = if plot_width > 0 { p(94) } else { 0 };
         let edge = w - p(22);
         let private = edge - if handles { p(78) } else { 0 };
         let working = private - p(108);
@@ -139,14 +173,14 @@ impl Canvas<'_> {
             }
             if graph > 0 {
                 let left = cpu + p(16);
-                let width = graph - p(23);
+                let width = plot_width;
                 let base = mid + p(11);
                 self.fill(left, base, width, 1, t.line);
                 for (s, v) in &row.history.points {
                     if let Some(v) = v {
-                        let age = r.at.saturating_duration_since(s.at).as_secs_f64();
+                        let age = r.at.saturating_duration_since(s.at);
                         points.push(POINT {
-                            x: left + width - (age * width as f64 / 60.).round() as i32,
+                            x: left + width - chart_offset(age, width),
                             y: base - (v * p(22) as f64 / 100.).round() as i32,
                         });
                     } else {
@@ -175,5 +209,51 @@ impl Canvas<'_> {
             t.text,
             DT_LEFT,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn idle_watch_requires_matching_endpoints_and_current_readings() {
+        let mut t = Track::bind(std::process::id());
+        let mut sample = crate::watch::read(t.key).unwrap();
+        let start = sample.at;
+        for i in 0..60 {
+            sample.at = start + Duration::from_secs(i);
+            t.history.push(sample);
+            // The first sample has no CPU baseline and remains in the graph.
+            assert!(idle_frame(&t, 71).is_none());
+        }
+        sample.at += Duration::from_secs(1);
+        t.history.push(sample);
+        let full = idle_frame(&t, 71).unwrap();
+        sample.at += Duration::from_secs(1);
+        t.history.push(sample);
+        assert_eq!(idle_frame(&t, 71), Some(full));
+        sample.at += Duration::from_millis(900);
+        sample.private += 4096;
+        t.history.push(sample);
+        let changed = idle_frame(&t, 71).unwrap();
+        assert_ne!(changed.1, full.1);
+        assert_ne!(changed.3, full.3);
+        sample.at += Duration::from_secs(1);
+        sample.ticks += 1000;
+        t.history.push(sample);
+        assert!(idle_frame(&t, 71).is_none());
+        sample.at += Duration::from_secs(1);
+        t.history.push(sample);
+        assert!(idle_frame(&t, 71).is_none());
+        assert!(idle_frame(&t, 0).is_some());
+        sample.at += Duration::from_secs(5);
+        t.history.push(sample);
+        assert!(idle_frame(&t, 0).is_none());
+        sample.at += Duration::from_secs(1);
+        t.history.push(sample);
+        t.stopped = Some("gone");
+        assert!(idle_frame(&t, 0).is_none());
     }
 }

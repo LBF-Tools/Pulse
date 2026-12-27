@@ -2292,6 +2292,10 @@ impl App {
                         changed |= self.network_reply(id, result);
                         continue;
                     }
+                    if let Reply::WatchGroup(token, batch) = reply {
+                        changed |= self.group_reply(token, batch);
+                        continue;
+                    }
                     changed = true;
                     match reply {
                         Reply::Sessions(token, names) => self.users_reply(token, names),
@@ -2322,7 +2326,6 @@ impl App {
                         Reply::System(token, at, sample, cores) => {
                             self.system_reply(token, at, sample, cores)
                         }
-                        Reply::WatchGroup(token, batch) => self.group_reply(token, batch),
                         Reply::Watch(k, token, result) => self.watch_reply(k, token, result),
                         Reply::Path(k, result, summary)
                             if self.details_key.as_deref() == Some(&k) =>
@@ -2368,7 +2371,18 @@ impl App {
                     }
                 }
                 if changed {
-                    self.sync();
+                    if self.watch.is_some() {
+                        // Only the monitor content changes on a counter reply.
+                        let area = RECT {
+                            left: self.nav_width(),
+                            top: 0,
+                            right: self.width,
+                            bottom: self.height,
+                        };
+                        InvalidateRect(self.h, &area, 0);
+                    } else {
+                        self.sync();
+                    }
                 }
             }
             WM_COMMAND => {

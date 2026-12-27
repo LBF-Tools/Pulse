@@ -30,9 +30,17 @@ try {
         Write-PulseResult "Exit $status"
         if ($status -ne 0) { throw "Check failed. See $log" }
     }
+    $failedChecks = [Collections.Generic.List[string]]::new()
     function Invoke-PulseDesktopCheck([string]$Name,[string[]]$Options) {
-        # Isolate Add-Type and the fixture definitions between checks.
-        Invoke-PulseCheck $shell (@('-NoProfile','-File',"tools\$Name.ps1",'-Exe',$exe) + $Options)
+        # Every desktop fixture owns its own process. Preserve its exit code
+        # and continue with independent checks so failures do not hide others.
+        $arguments = @('-NoProfile','-File',"tools\$Name.ps1")
+        if ($Name -ne 'recovery') { $arguments += @('-Exe',$exe) }
+        try { Invoke-PulseCheck $shell ($arguments + $Options) }
+        catch {
+            $failedChecks.Add("$Name $($Options -join ' ')".Trim())
+            Write-PulseResult "FAILED $Name | $($_.Exception.Message)"
+        }
     }
     Write-PulseResult ("Pulse {0} checks | {1:o} | quick = {2} | {3} | {4} logical processors" -f $Suite,(Get-Date),$Quick.IsPresent,[Environment]::OSVersion.Version,[Environment]::ProcessorCount)
     Write-PulseResult "Log file $log"
@@ -87,6 +95,7 @@ try {
         foreach ($name in 'menus','navigation','accessibility','watchlist','sampling','manual','identity','windows','responsiveness','spikes','exits','tray') {
             Invoke-PulseDesktopCheck $name @()
         }
+        Invoke-PulseDesktopCheck 'recovery' @('-SelfTest')
     }
     if ($Suite -in 'All','Endurance') {
         $seconds = if ($Quick) { '30' } else { '600' }
@@ -103,6 +112,10 @@ try {
     }
     if ($Suite -ne 'Model' -and (Get-FileHash -LiteralPath $exe).Hash -ne $digest) {
         throw 'Release binary changed during the checks.'
+    }
+    if ($failedChecks.Count) {
+        Write-PulseResult ("Failed checks: " + ($failedChecks -join ', '))
+        throw "One or more desktop checks failed. See $log"
     }
     Write-PulseResult "Completed $Suite checks. Evaluate timing results separately on equivalent hardware."
 } finally { Pop-Location }

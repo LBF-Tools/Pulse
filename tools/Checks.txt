@@ -39,4 +39,32 @@ workload. Record process count, Windows build, tool version and privileges.
 Use the normal run for 50 warm launches and 100 trials per interaction.
 Report cold launches and results on other machines separately.
 
+Optional comparison with other task managers
+  powershell.exe -NoProfile -File .\tools\recovery.ps1 -SelfTest
+  powershell.exe -NoProfile -File .\tools\recovery.ps1 -Participant 1 -Round 1
+
+Use an isolated test desktop with only disposable work. Run one trial at
+a time. The self-check starts two sample windows, checks each task and
+exits without recording a human result. One child uses a single busy
+thread for the CPU task. A separate child stalls for the recovery task.
+The harness releases both loads on exit and caps them at 90 seconds.
+
+For a moderated study, assign anonymous participant numbers 1 through 8.
+Run rounds 1 through 4 in order for each person. The tool order rotates
+across Pulse, Windows Task Manager, FastTask and Argus. Open the named
+tool yourself with matching privileges and settings. The script does
+not download, launch or change third-party software. Skip a round if its
+tool is unavailable. Use fresh practice processes for each task. Only
+end the unresponsive PulsePractice.exe in the recovery task.
+
+The script scores PID answers, checks the other window survived, and asks
+for confidence from 1 to 5. Time includes reading the prompt and entering
+the response. Blank answers count as skips, responses over 60 seconds
+as timeouts. Close the practice windows only when the task calls for it.
+Local results.jsonl files under artifacts\trial-* contain participant and
+round numbers, tool, task, outcome, elapsed milliseconds and confidence.
+No PID, title, raw answer or participant name is saved. Record versions
+and test settings separately. Report every wrong selection and skipped
+task alongside completion times. Self-checks cannot establish usability.
+
 This local development build and the scripts are unsigned.
