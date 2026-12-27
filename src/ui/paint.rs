@@ -3,6 +3,7 @@ mod app_history_view;
 mod catalog;
 mod family_view;
 mod files;
+mod memory;
 mod network;
 mod performance;
 mod processors;
@@ -275,6 +276,10 @@ impl Canvas<'_> {
         fill(dc, rect(0, 0, w, h), t.bg);
         SetBkMode(dc, TRANSPARENT as i32);
         let system = a.system_history();
+        if let Some(history) = system.and_then(|s| s.memory.as_deref()) {
+            self.memory_view(history);
+            return;
+        }
         if let Some(history) = system.and_then(|s| s.traffic.as_deref()) {
             self.traffic_view(history);
             return;
@@ -428,6 +433,42 @@ impl Canvas<'_> {
         }
     }
 
+    unsafe fn history_curve(
+        &self,
+        samples: impl ExactSizeIterator<Item = GraphPoint>,
+        bounds: RECT,
+        (now, span): (Instant, f64),
+        scale: f64,
+        first: bool,
+        color: u32,
+    ) {
+        let t = self.a.theme;
+        let (x, right, base) = (bounds.left, bounds.right, bounds.bottom);
+        let height = (base - bounds.top).max(1);
+        for y in [base - height, base - height / 2, base] {
+            self.fill(x, y, right - x, 1, t.line);
+        }
+        let mut points = Vec::with_capacity(samples.len() + 2);
+        let mut prior = None;
+        for (at, a, b) in samples {
+            if prior.is_some_and(|t| at.saturating_duration_since(t).as_secs() >= 3) {
+                self.plot(&mut points, base, color, t.panel);
+            }
+            prior = Some(at);
+            let Some(v) = (if first { a } else { b }) else {
+                self.plot(&mut points, base, color, t.panel);
+                continue;
+            };
+            points.push(POINT {
+                x: right
+                    - (now.saturating_duration_since(at).as_secs_f64() / span * (right - x) as f64)
+                        .round() as i32,
+                y: base - ((v / scale).clamp(0., 1.) * height as f64).round() as i32,
+            });
+        }
+        self.plot(&mut points, base, color, t.panel);
+    }
+
     unsafe fn charts(
         &self,
         samples: impl DoubleEndedIterator<Item = GraphPoint> + ExactSizeIterator + Clone,
@@ -458,7 +499,7 @@ impl Canvas<'_> {
                     w / 2 + p(6),
                     w - p(18),
                     t.blue,
-                    if system { "Memory" } else { "Working set" },
+                    if system { "Memory  ›" } else { "Working set" },
                     memory
                         .map(|v| {
                             if system {
@@ -508,30 +549,14 @@ impl Canvas<'_> {
             } else {
                 peak.unwrap_or(0.).max(1.)
             };
-            for y in [base - height, base - height / 2, base] {
-                self.fill(x, y, right - x, 1, t.line);
-            }
-            let mut points = Vec::with_capacity(samples.len() + 2);
-            let mut prior = None;
-            for point in samples.clone() {
-                let at = point.0;
-                if prior.is_some_and(|t| at.saturating_duration_since(t).as_secs() >= 3) {
-                    self.plot(&mut points, base, c, t.panel);
-                }
-                prior = Some(at);
-                let Some(v) = get(point) else {
-                    self.plot(&mut points, base, c, t.panel);
-                    continue;
-                };
-                points.push(POINT {
-                    x: right
-                        - (now.saturating_duration_since(at).as_secs_f64() / span
-                            * (right - x) as f64)
-                            .round() as i32,
-                    y: base - (v / scale * height as f64).round() as i32,
-                });
-            }
-            self.plot(&mut points, base, c, t.panel);
+            self.history_curve(
+                samples.clone(),
+                rect(x, base - height, right, base),
+                (now, span),
+                scale,
+                processor,
+                c,
+            );
             let label = if system {
                 format!("Scale 0–{scale:.0}%")
             } else if processor {

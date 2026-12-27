@@ -31,6 +31,7 @@ pub(super) fn shortcut(key: u16, shift: bool) -> Option<usize> {
         (VK_S, false) => SERVICES,
         (VK_B, false) => STARTUP_APPS,
         (VK_U, false) => USERS,
+        (VK_U, true) => MEMORY_VIEW,
         _ => return None,
     })
 }
@@ -179,7 +180,7 @@ impl App {
             && active == id
             && !self
                 .system_history()
-                .is_some_and(|h| h.processors.is_some())
+                .is_some_and(|h| h.processors.is_some() || h.memory.is_some())
         {
             return;
         }
@@ -190,7 +191,9 @@ impl App {
         if self.busy || self.paused {
             return;
         }
-        if self.system_history().is_some() && matches!(command, MONITOR | TRAFFIC | PROCESSORS) {
+        if self.system_history().is_some()
+            && matches!(command, MONITOR | TRAFFIC | PROCESSORS | MEMORY_VIEW)
+        {
             self.system_page(command);
             return;
         }
@@ -198,7 +201,7 @@ impl App {
         // waking the process list and requesting a full scan on the way there.
         let resume = !matches!(
             command,
-            WINDOWS | MONITOR | TRAFFIC | PROCESSORS | GPU | STARTUP_APPS | SERVICES
+            WINDOWS | MONITOR | TRAFFIC | PROCESSORS | MEMORY_VIEW | GPU | STARTUP_APPS | SERVICES
         );
         if self.panel.is_some() {
             self.dismiss_panel(resume);
@@ -226,6 +229,7 @@ mod tests {
     #[test]
     fn page_shortcuts_are_distinct_from_process_actions() {
         for (key, plain, shift) in [
+            (VK_U, USERS, MEMORY_VIEW),
             (VK_G, PROCESSORS, GPU),
             (VK_H, RECENT, APP_HISTORY),
             (VK_M, MONITOR, TRAFFIC),
@@ -238,7 +242,6 @@ mod tests {
             (VK_I, SPIKES),
             (VK_S, SERVICES),
             (VK_B, STARTUP_APPS),
-            (VK_U, USERS),
         ] {
             assert_eq!(shortcut(key, false), Some(cmd));
         }

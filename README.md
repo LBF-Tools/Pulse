@@ -1,4 +1,4 @@
-# Pulse 0.56
+# Pulse 0.57
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -103,6 +103,7 @@ For a small background meter, enable **… → Minimize to tray** and minimize P
 | 1–5 or Show in tree | Reveal a ranked process in Tree if it is still running |
 | Esc or Ctrl+I in CPU history | Return to the live process list |
 | Ctrl+M, the CPU value or the memory graph | Open System monitor |
+| Ctrl+Shift+U or … → Go to → Memory usage | Compare physical RAM with system commit. Repeat to return to the Performance overview |
 | Ctrl+G | Open logical processor charts from the list or switch between charts and overview |
 | Right-click inside System monitor | Change chart mode or toggle kernel time in the processor view |
 | Click a CPU chart or use Left and Right in the grid | Follow a particular logical processor |
@@ -457,7 +458,19 @@ Click the CPU value or memory graph above the process list, press **Ctrl+M** or 
 
 To open directly in System monitor and skip the initial process scan, run `./dist/Pulse.exe --monitor` in PowerShell. A Windows shortcut can also pass `--monitor` after the executable path.
 
-The monitor reads aggregate Windows counters every second, even in the background. The graph window grows from five seconds to one minute. The CPU scale adjusts to 5%, 10%, 25%, 50% or 100% so small spikes stay visible. The memory scale stays at 100%. The bottom row shows physical memory in use, available and total. CPU needs two valid readings and is unavailable above 64 logical processors. A dash means a reading is unavailable.
+The overview reads aggregate Windows counters every second, even in the background. The graph window grows from five seconds to one minute. The CPU scale adjusts to 5%, 10%, 25%, 50% or 100% so small spikes stay visible. The memory scale stays at 100%. The bottom row shows physical memory in use, available and total. CPU needs two valid readings and is unavailable above 64 logical processors. A dash means a reading is unavailable.
+
+### Memory usage
+
+Click **Memory ›** on the Performance page or press **Ctrl+Shift+U** from a main page. For a small window without a process scan, run `./dist/Pulse.exe --memory`. Choose **Overview** or press the shortcut again to return to CPU and memory. The **Performance** sidebar entry also returns to the overview.
+
+- **Physical RAM** shows bytes in use against total usable physical memory. **Available** includes pages Windows can reuse immediately.
+- **Committed** shows system commit against the current commit limit. **Remaining** is the difference between the two. The limit can grow when Windows extends a paging file. A system can be close to that limit while RAM is still available.
+- **Peak commit** is the highest commit since boot. It can exceed the current limit if the limit has fallen. **System cache** includes standby pages that also count as available. Avoid adding it to physical RAM in use. **Paged pool** and **Nonpaged pool** show kernel allocations. Taller windows also show system counts of processes, threads and handles.
+
+Memory usage refreshes every two seconds. Press **F5** for an immediate reading. Each graph shows the percentage of its own limit at the time of each reading. The change below the large number compares bytes in use across the latest continuous stretch of the graph, up to 60 seconds. A missing reading or a gap of at least three seconds starts a new comparison. If a counter is unavailable, press **F5** to retry.
+
+Pulse uses [GetPerformanceInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getperformanceinfo) only while viewing these charts. The worker converts [Windows page counts](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-performance_information) to bytes using the page size returned in the same reading.
 
 ### Disk and network
 
@@ -479,7 +492,7 @@ Right-click and choose **Show kernel times** to see how much of each CPU's load 
 
 ### Returning to processes
 
-The in-window charts update every second. Pulse samples processes every five seconds in the background to keep CPU history, recent exits and active App history recordings current. Short-lived processes between samples can be missed. **Esc** or **Ctrl+M** restores the list and its filter. Direct launches with `--monitor`, `--processors` or `--throughput` open a standalone compact view and skip process enumeration until you switch to the list. Minimizing or locking Windows pauses monitoring and clears the history.
+The in-window charts update every second, except for the two-second Memory usage view. Pulse samples processes every five seconds in the background to keep CPU history, recent exits and active App history recordings current. Short-lived processes between samples can be missed. **Esc** or **Ctrl+M** restores the list and its filter. Direct launches with `--monitor`, `--processors`, `--memory` or `--throughput` open a standalone compact view and skip process enumeration until you switch to the list. Minimizing or locking Windows pauses monitoring and clears the history.
 
 ## Watching one process
 
@@ -590,6 +603,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\catalog.ps1 -Seconds 15 -Capture
 .\tools\performance.ps1 -Seconds 20 -Capture
 .\tools\throughput.ps1 -Seconds 20 -Capture
+.\tools\memory-view.ps1 -Seconds 15 -Capture
 .\tools\activity.ps1 -Seconds 15 -Capture
 .\tools\responsiveness.ps1 -Capture
 .\tools\workspace.ps1 -Capture
@@ -645,6 +659,31 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Memory usage in 0.57
+
+[Windows x64 build](artifacts/v0.57.0/Pulse.exe) · [Performance page](artifacts/v0.57.0/page.png) · [Compact dark](artifacts/v0.57.0/direct.png) · [Minimum size, light](artifacts/v0.57.0/small.png) · [Verification log](artifacts/v0.57.0/verification.txt) · [Source archive](artifacts/v0.57.0/source.zip)
+
+Use **Ctrl+Shift+U** to check how much RAM is available and how close Windows is to its commit limit. The readouts below the totals show how many bytes each value has gained or lost. The comparison uses the latest continuous samples and keeps each reading’s original limit. See [Memory usage](#memory-usage) for the controls and counter definitions.
+
+### Measurements on this PC
+
+In a 15-second run of `Pulse.exe --memory`, the packaged monitor used 4.17 ms of CPU time per second and 3.09 MiB of private memory. The initial one-second version used 7.29 ms/s and 3.17 MiB in an earlier run. The two-second version trades time resolution for lower query frequency. F5 changed the rendered graph in 47 ms in the test. The standalone tests kept the process table empty throughout. Opening Memory inside the main window also keeps the existing five-second background process scan.
+
+The new counter request runs only on the Memory page. History stays in memory for up to a minute and has a hard limit of 64 points, including manual refreshes. The executable is unsigned and grew by 11 KiB to 912.5 KiB.
+
+Across 40 alternating warm launches of each version, the median time to a populated list was 67.8 ms in 0.57 and 67.9 ms in 0.56. The 95th percentiles were 73.2 and 73.7 ms. The startup check measured 3.64 MiB of private memory in 0.57 and 3.63 MiB in 0.56. Both loaded 33 modules. These checks time control responses on this machine and exclude presentation latency.
+
+The following runs used the unfiltered process list in foreground Auto with Memory closed. The test sent Home to each search field every seven seconds, then reversed launch order in the second round. Values are milliseconds of CPU time per second.
+
+| Duration per round | 0.56, rounds 1 and 2 | 0.57, rounds 1 and 2 |
+| --- | ---: | ---: |
+| 21 s | 2.97 / 2.97 | 3.72 / 5.95 |
+| 35 s | 5.80 / 6.69 | 5.80 / 4.46 |
+
+The shorter runs favored 0.56. The longer runs were tied or favored 0.57. The system workload varied and CPU accounting is coarse at these durations. There was no consistent change in process-list cost and the 5 ms/s target remains open. In a separate 12-second run without input, Auto used 2.60 ms/s and fixed one-second refresh used 9.10 ms/s.
+
+All 185 regular Rust tests passed, including a live check of total physical memory. The standard test run skipped 15 optional tests and fixtures. Windows checks covered light and dark themes, the Memory chart, compact launch, minimize and restore, switching monitors, returning to a filtered selection, all 13 sidebar pages and 1,120 live resize comparisons.
 
 ## Top processes and Auto refresh in 0.56
 

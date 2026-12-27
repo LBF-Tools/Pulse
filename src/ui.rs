@@ -76,6 +76,7 @@ const END_TREE: usize = 126;
 const EXPORT: usize = 127;
 const FAMILY: usize = 128;
 const MINIMIZE_TRAY: usize = 129;
+const MEMORY_VIEW: usize = 2110;
 const RATES: [&str; 5] = [
     "Auto refresh",
     "Every 1 s",
@@ -1316,6 +1317,7 @@ impl App {
             && !matches!(
                 id,
                 BACK | PROCESSORS
+                    | MEMORY_VIEW
                     | TRAFFIC
                     | KERNEL
                     | TOP
@@ -1369,7 +1371,7 @@ impl App {
             }
             SPIKES => self.show_spikes(spikes::Hit::Peak),
             RECENT => self.show_exits(),
-            MONITOR | PROCESSORS | TRAFFIC => self.system_page(id),
+            MONITOR | PROCESSORS | TRAFFIC | MEMORY_VIEW => self.system_page(id),
             KERNEL => {
                 if let Some(focus::Monitor {
                     target: focus::Target::System(history),
@@ -1668,6 +1670,20 @@ impl App {
         }
         0
     }
+    fn over_memory_view(&self, pt: POINT) -> bool {
+        let Some(history) = self.system_history() else {
+            return false;
+        };
+        let p = |v| self.px(v);
+        if history.memory.is_some() {
+            return (self.page_width() - p(165)..self.page_width() - p(12)).contains(&pt.x)
+                && (p(53)..p(94)).contains(&pt.y);
+        }
+        history.processors.is_none()
+            && history.traffic.is_none()
+            && (self.page_width() / 2 + p(6)..self.page_width() - p(18)).contains(&pt.x)
+            && (p(100)..self.height - p(68)).contains(&pt.y)
+    }
     fn over_traffic(&self, pt: POINT) -> bool {
         let Some(history) = self.system_history() else {
             return false;
@@ -1678,6 +1694,7 @@ impl App {
                 (self.page_width() - p(165)..self.page_width() - p(12)).contains(&pt.x)
             } else {
                 history.processors.is_none()
+                    && history.memory.is_none()
                     && (self.page_width() - p(275)..self.page_width() - p(165)).contains(&pt.x)
             }
     }
@@ -1686,7 +1703,7 @@ impl App {
             return false;
         };
         let p = |v| self.px(v);
-        if history.traffic.is_some() {
+        if history.traffic.is_some() || history.memory.is_some() {
             return false;
         }
         ((self.page_width() - p(165)..self.page_width() - p(12)).contains(&pt.x)
@@ -1722,6 +1739,7 @@ impl App {
                         || self.image_hit(pt).is_some()
                         || self.file_hit(pt).is_some()
                         || self.spike_hit(pt).is_some()
+                        || self.over_memory_view(pt)
                         || self.over_traffic(pt)
                         || self.over_processors(pt)
                         || self.processor_at(pt).is_some())
@@ -1775,6 +1793,8 @@ impl App {
                     self.show_spikes(hit);
                 } else if self.over_metrics(pt) {
                     self.command(MONITOR);
+                } else if self.over_memory_view(pt) {
+                    self.command(MEMORY_VIEW);
                 } else if self.over_traffic(pt) {
                     self.command(TRAFFIC);
                 } else if self.over_processors(pt) {
@@ -1915,7 +1935,7 @@ impl App {
             icons::READY => self.refresh_icons(),
             WM_TIMER if w == tray::TIMER => self.tray_tick(false),
             WM_TIMER if self.paused => {}
-            WM_TIMER if self.watch.is_some() => self.poll_watch(),
+            WM_TIMER if self.watch.is_some() => self.watch_tick(),
             WM_TIMER => {
                 self.poll_gpu();
                 if !self.suspensions.is_empty() {
@@ -2117,6 +2137,7 @@ impl App {
                         Reply::Scheduling(id, result) => self.scheduling_reply(id, result),
                         Reply::ServiceHost(id, result) => self.host_reply(id, result),
                         Reply::Owners(id, result) => self.file_reply(id, result),
+                        Reply::Memory(token, at, sample) => self.memory_reply(token, at, sample),
                         Reply::Traffic(token, sample) => self.traffic_reply(token, sample),
                         Reply::System(token, at, sample, cores) => {
                             self.system_reply(token, at, sample, cores)
@@ -2418,6 +2439,14 @@ impl App {
             }
         } else if self.review.is_some() && ctrl && key == VK_C && focus == self.list {
             self.copy_exit(GetKeyState(VK_SHIFT as i32) < 0);
+        } else if ctrl
+            && key == VK_U
+            && GetKeyState(VK_SHIFT as i32) < 0
+            && self.system_history().is_some()
+        {
+            if msg.lParam & (1 << 30) == 0 {
+                self.command(MEMORY_VIEW);
+            }
         } else if ctrl && key == VK_G && self.system_history().is_some() {
             if msg.lParam & (1 << 30) == 0 {
                 self.command(PROCESSORS);
@@ -2790,7 +2819,8 @@ pub unsafe fn run() {
     let mode = std::env::args_os().nth(1);
     let grid = mode.as_ref().is_some_and(|s| s == "--processors");
     let traffic = mode.as_ref().is_some_and(|s| s == "--throughput");
-    let monitor = grid || traffic || mode.as_ref().is_some_and(|s| s == "--monitor");
+    let memory = mode.as_ref().is_some_and(|s| s == "--memory");
+    let monitor = memory || grid || traffic || mode.as_ref().is_some_and(|s| s == "--monitor");
     let file = mode
         .filter(|s| s == "--file")
         .and_then(|_| std::env::args_os().nth(2));
@@ -2844,7 +2874,9 @@ pub unsafe fn run() {
     checkpoint!("window");
     let mut app = App::new(h, workers);
     if monitor {
-        app.system_page(if traffic {
+        app.system_page(if memory {
+            MEMORY_VIEW
+        } else if traffic {
             TRAFFIC
         } else if grid {
             PROCESSORS

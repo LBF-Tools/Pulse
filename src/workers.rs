@@ -78,6 +78,7 @@ pub enum Request {
     Network(std::sync::Weak<Key>),
     StartupApps,
     Owners(std::sync::Weak<std::path::PathBuf>),
+    Memory(u64),
     Traffic(u64),
     StopTraffic,
     System(u64, bool),
@@ -106,6 +107,7 @@ pub enum Reply {
     ServiceHost(Arc<(String, Key)>, Result<(), &'static str>),
     Network(Arc<Key>, crate::network::Outcome),
     Owners(Arc<std::path::PathBuf>, crate::owners::Outcome),
+    Memory(u64, Instant, Option<crate::watch::memory::Sample>),
     Traffic(u64, crate::watch::traffic::Sample),
     System(
         u64,
@@ -558,6 +560,9 @@ impl ActionWorker {
                     Request::StopTraffic => {
                         traffic = None;
                         continue;
+                    }
+                    Request::Memory(token) => {
+                        Reply::Memory(token, Instant::now(), crate::watch::memory::Sample::read())
                     }
                     Request::System(token, grid) => {
                         let at = Instant::now();

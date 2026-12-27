@@ -104,6 +104,7 @@ impl App {
                     Target::System(SystemHistory {
                         processors: (id == PROCESSORS).then(Box::default),
                         traffic: (id == TRAFFIC).then(Box::default),
+                        memory: (id == MEMORY_VIEW).then(Box::default),
                         ..Default::default()
                     }),
                 );
@@ -118,7 +119,12 @@ impl App {
             self.workers.request(Request::StopTraffic);
         }
         let grid = history.processors.take().is_some();
-        if id == TRAFFIC && !traffic {
+        let memory = history.memory.take().is_some();
+        if id == MEMORY_VIEW && !memory {
+            history.memory = Some(Box::default());
+            history.points.clear();
+            history.latest = None;
+        } else if id == TRAFFIC && !traffic {
             history.traffic = Some(Box::default());
             history.points.clear();
             history.latest = None;
@@ -128,6 +134,28 @@ impl App {
         self.mark_navigation();
         self.poll_watch();
         InvalidateRect(self.h, null(), 0);
+    }
+
+    pub(super) fn memory_reply(
+        &mut self,
+        token: u64,
+        at: Instant,
+        sample: Option<crate::watch::memory::Sample>,
+    ) {
+        if token != self.watch_token || self.paused {
+            return;
+        }
+        if let Some(Monitor {
+            target: Target::System(history),
+            pending,
+            ..
+        }) = &mut self.watch
+        {
+            if let Some(h) = history.memory.as_mut() {
+                *pending = false;
+                h.push(at, sample);
+            }
+        }
     }
 
     pub(super) fn traffic_reply(&mut self, token: u64, sample: crate::watch::traffic::Sample) {
@@ -261,16 +289,16 @@ impl App {
             if IsZoomed(self.h) != 0 {
                 ShowWindow(self.h, SW_RESTORE);
             }
-            let grid = self
+            let large = self
                 .system_history()
-                .is_some_and(|h| h.processors.is_some());
+                .is_some_and(|h| h.processors.is_some() || h.memory.is_some());
             SetWindowPos(
                 self.h,
                 null_mut(),
                 0,
                 0,
-                self.px(if grid { 760 } else { 560 }),
-                self.px(if grid { 510 } else { 370 }),
+                self.px(if large { 760 } else { 560 }),
+                self.px(if large { 510 } else { 370 }),
                 SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE,
             );
         }
@@ -295,7 +323,22 @@ impl App {
         InvalidateRect(self.h, null(), 0);
     }
 
-    pub(super) fn poll_watch(&mut self) {
+    // The full Windows performance counters cost considerably more than
+    // the overview's aggregate RAM reading. Skip one 1 s timer tick on
+    // this page, with room for timer jitter. Explicit refresh bypasses it.
+    pub(super) fn watch_tick(&mut self) {
+        if self
+            .system_history()
+            .and_then(|h| h.memory.as_deref())
+            .and_then(|h| h.points.back())
+            .is_some_and(|p| p.0.elapsed() < Duration::from_millis(1500))
+        {
+            return;
+        }
+        self.poll_watch();
+    }
+
+    fn poll_watch(&mut self) {
         let Some(w) = &mut self.watch else {
             return;
         };
@@ -308,7 +351,12 @@ impl App {
                 Request::Watch(*key, self.watch_token),
             ),
             Target::System(history) => {
-                if let Some(h) = &history.traffic {
+                if let Some(h) = &history.memory {
+                    (
+                        h.points.back().map(|p| p.0),
+                        Request::Memory(self.watch_token),
+                    )
+                } else if let Some(h) = &history.traffic {
                     (
                         h.points.back().map(|p| p.0),
                         Request::Traffic(self.watch_token),
@@ -344,6 +392,9 @@ impl App {
                     Target::System(history) => {
                         history.points.clear();
                         history.latest = None;
+                        if let Some(m) = history.memory.as_deref_mut() {
+                            *m = Default::default();
+                        }
                         if let Some(graphs) = history.processors.as_deref_mut() {
                             *graphs = Default::default();
                         }

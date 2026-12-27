@@ -864,8 +864,14 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
             app.tray_enabled,
             app.suspensions.len(),
             app.review.is_some(),
-            app.system_history()
-                .map(|h| (h.processors.is_some(), h.kernel, h.traffic.is_some())),
+            app.system_history().map(|h| {
+                (
+                    h.processors.is_some(),
+                    h.kernel,
+                    h.traffic.is_some(),
+                    h.memory.is_some(),
+                )
+            }),
             app.panel.is_some(),
             app.file_lookup().map(|f| f.result.is_some()),
             app.network().map(|n| (n.hold, n.current().is_some())),
@@ -1190,6 +1196,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
             (APP_HISTORY, w!("App &history\tCtrl+Shift+H")),
             (RECENT, w!("Recent e&xits\tCtrl+H")),
             (MONITOR, w!("Perfor&mance\tCtrl+M")),
+            (MEMORY_VIEW, w!("Memory &usage\tCtrl+Shift+U")),
             (SPIKES, w!("CPU h&istory\tCtrl+I")),
             (TRAFFIC, w!("Disk and &network\tCtrl+Shift+M")),
             (GPU, w!("&GPU monitor\tCtrl+Shift+G")),
@@ -1204,7 +1211,13 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     }
-    if let Some((grid, kernel, traffic)) = system {
+    if let Some((grid, kernel, traffic, memory)) = system {
+        AppendMenuW(
+            menu,
+            if memory { MF_CHECKED } else { MF_STRING },
+            MEMORY_VIEW,
+            w!("Memory &usage\tCtrl+Shift+U"),
+        );
         AppendMenuW(
             menu,
             if traffic { MF_CHECKED } else { MF_STRING },

@@ -153,9 +153,9 @@ public static class PulseSmoke {
         ulong total,draw;
         long start;
         bool direct;
-        public void Open(string exe,bool monitor=false,bool processors=false,string file=null,bool throughput=false){
+        public void Open(string exe,bool monitor=false,bool processors=false,string file=null,bool throughput=false,bool memory=false){
             direct=monitor;
-            p.StartInfo=new ProcessStartInfo(exe,file!=null?"--file \""+file+"\"":throughput?"--throughput":processors?"--processors":monitor?"--monitor":""){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
+            p.StartInfo=new ProcessStartInfo(exe,file!=null?"--file \""+file+"\"":memory?"--memory":throughput?"--throughput":processors?"--processors":monitor?"--monitor":""){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
             p.Start();
             Wait(()=>{p.Refresh();w=p.MainWindowHandle;return w!=IntPtr.Zero;},"window missing");
             list=GetDlgItem(w,11);
@@ -2521,6 +2521,96 @@ public static class PulseSmoke {
                     child.StandardInput.Close();
                     if(!child.WaitForExit(3000)){child.Kill();child.WaitForExit();}
                 }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestMemoryView(string exe,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe,true,false,null,false,true);
+                var w=app.Window;var list=GetDlgItem(w,11);var back=GetDlgItem(w,33);
+                int dpi=(int)GetDpiForWindow(w);
+                Action<string> shot=label=>{
+                    Thread.Sleep(150);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,label+".png"));
+                };
+                Func<bool> memory=()=>(Options(w,2110)&8)!=0;
+                Check(memory(),"direct Memory view");
+                Thread.Sleep(260);
+                int initial=GridPixels(w);
+                var timer=Stopwatch.StartNew();
+                Wait(()=>{Thread.Sleep(80);return GridPixels(w)!=initial;},"no memory chart update");
+                long tick=timer.ElapsedMilliseconds;
+                Check(tick>1050,"unexpected one-second Memory polling");
+                Thread.Sleep(240);
+                initial=GridPixels(w);
+                timer.Restart();
+                Check(Post(back,0x100,0x74,1),"refresh Memory");
+                Wait(()=>{Thread.Sleep(25);return GridPixels(w)!=initial;},"no immediate Memory refresh");
+                Check(timer.ElapsedMilliseconds<1300,"F5 waited for a periodic tick");
+                Console.WriteLine("First graph change {0} ms after initial check, F5 to graph {1} ms",tick,timer.ElapsedMilliseconds);
+                if(seconds>0){
+                    app.Begin();
+                    Thread.Sleep(seconds*1000);
+                    app.End("Memory");
+                }
+                shot("direct");
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,485*dpi/96,340*dpi/96,0x16),"minimum Memory layout");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                shot("small");
+                if(!String.IsNullOrEmpty(image)){
+                    Check(Post(GetDlgItem(w,12),0xf5,0,0),"open Memory menu");
+                    Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"Memory options");
+                    Thread.Sleep(160);
+                    using(var b=Painted(MenuWindow(w)))b.Save(System.IO.Path.ChangeExtension(image,"menu.png"),System.Drawing.Imaging.ImageFormat.Png);
+                    Post(w,0x1f,0,0);
+                    Wait(()=>ProcessMenu(w)==IntPtr.Zero,"close Memory options");
+                }
+                Rectangle r;Check(GetClientRect(w,out r),"monitor client");
+                Send(w,0x201,1,((73*dpi/96)<<16)|(r.Width-80*dpi/96));
+                Check(!memory(),"overview link");
+                shot("overview");
+                Send(w,0x201,1,((145*dpi/96)<<16)|(r.Width*3/4));
+                Check(memory(),"Memory chart click");
+                Post(w,0x112,0xf020,0);
+                Wait(()=>IsIconic(w),"minimize Memory");
+                Post(w,0x112,0xf120,0);
+                Wait(()=>!IsIconic(w)&&IsWindowVisible(back),"restore Memory");
+                Post(back,0x100,0x74,0);
+                Options(w,47,'p');
+                Check((Options(w,47)&8)!=0&&!memory(),"switch to logical processors");
+                Options(w,2110,'u');
+                Check(memory()&&(Options(w,47)&8)==0,"return from logical processors");
+                Options(w,92,'n');
+                Check((Options(w,92)&8)!=0&&!memory(),"switch to throughput");
+                Options(w,2110,'u');
+                Check(memory()&&(Options(w,92)&8)==0,"return from throughput");
+                Check(Count(list)==0,"process enumeration during direct monitor");
+                Post(back,0x100,27,0);
+                Wait(()=>IsWindowVisible(list)&&Count(list)>0,"restore process table");
+                var edit=GetDlgItem(w,10);
+                string filter="pid:"+app.Id;
+                SetText(edit,12,0,filter);
+                Wait(()=>Count(list)==1,"filtered list");
+                Post(edit,0x100,0x28,1);
+                Wait(()=>Selected(list)==0,"select Pulse");
+                Options(w,2110,'u');
+                Wait(()=>!IsWindowVisible(list)&&ActivePage(w,106),"Memory via Go to");
+                Check(memory(),"Memory on Performance page");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                Thread.Sleep(String.IsNullOrEmpty(image)?1200:5200);shot("page");
+                Send(GetDlgItem(w,106),0xf5,0,0);
+                Check(!memory()&&ActivePage(w,106),"sidebar returns to overview");
+                GetClientRect(w,out r);
+                Send(w,0x201,1,((145*dpi/96)<<16)|(r.Width-100*dpi/96));
+                Check(memory(),"full Memory chart click");
+                Send(GetDlgItem(w,99),0xf5,0,0);
+                Check(ActivePage(w,106)&&memory(),"collapsed Memory navigation");
+                shot("collapsed");
+                Post(w,0x100,27,0);
+                Wait(()=>IsWindowVisible(list)&&Count(list)==1&&Selected(list)==0&&SearchText(edit)==filter,"restore filter and selection");
+                Console.WriteLine("PASS Memory, direct startup, live graph, minimum layout, themes, minimize, charts, sidebar, menu, filter and selection");
             }
         }finally{SetThreadDpiAwarenessContext(context);}
     }

@@ -1,5 +1,6 @@
 //! Read one verified process or aggregate system counters without enumerating processes.
 pub mod cpus;
+pub mod memory;
 pub mod traffic;
 use crate::{collect, model::Key};
 use std::time::{Duration, Instant};
@@ -84,6 +85,7 @@ pub struct SystemHistory {
     pub processors: Option<Box<cpus::History>>,
     pub kernel: bool,
     pub traffic: Option<Box<traffic::History>>,
+    pub memory: Option<Box<memory::History>>,
 }
 
 impl SystemHistory {

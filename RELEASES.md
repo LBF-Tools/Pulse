@@ -70,6 +70,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.54.0 | Source | Pause list | 913,408 | `e9034d8f1d77562876c24c0ca343a8fe52fa019cb65ee3b8ab0b76f1cf8ed471` |
 | 0.55.0 | Source | Notification area meter | 918,016 | `95eb9b47ec4c0347a193d9b2b26b5d8c652eb112594ae37a0765d7405eb1ff9c` |
 | 0.56.0 | Source | Top processes and Auto refresh | 923,136 | `8452779525d6c91e3dd51da4e9883410cbfa278169dee1716113462ff6a42ef1` |
+| 0.57.0 | Source | Memory usage | 934,400 | `b85eabbde06337eef47842a40217824283293048312c6d7a51d5800a4737a3f6` |
 
 ## Earliest build evidence
 
