@@ -1,4 +1,4 @@
-# Pulse 0.52
+# Pulse 0.53
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -570,6 +570,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\menus.ps1 -Capture
 .\tools\sampling.ps1
 .\tools\identity.ps1 -Capture
+.\tools\filtered.ps1 -Seconds 25
 .\tools\export.ps1
 .\tools\navigation.ps1 -Capture
 .\tools\users.ps1 -Capture
@@ -606,7 +607,44 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
+Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. The two windows can have different process counts when Windows starts or stops processes during a run.
+
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Smaller executable and filtered views in 0.53
+
+[Windows x64 build](artifacts/v0.53.0/Pulse.exe) · [Verification log](artifacts/v0.53.0/verification.txt) · [Source archive](artifacts/v0.53.0/source.zip)
+
+The portable executable is 891 KiB, down from 1,021.5 KiB in 0.52. The release build uses Rust's `opt-level = "z"` and retains link-time optimization. There are no new runtime dependencies.
+
+Company, description and path searches remember the first process that still needs a lookup. A refresh checks every row again while matching the filter, so a new process or a reused PID can appear anywhere in the snapshot. Interrupted batches retry unanswered requests. Pulse updates the search status and the affected Details cards independently. A change to Age no longer redraws the process icon, file information and four other cards.
+
+The local checks on December 23, 2026 passed formatting, Clippy, 171 Rust tests, all 13 sidebar pages, both themes and 1,120 live resize comparisons. Fifteen optional tests were skipped in the normal test run. The file search test observed Age advancing and compared live pixels in all five cards with a full repaint at two window sizes.
+
+### Live Windows measurements
+
+The packaged builds reached a populated list in a median 70.8 ms for 0.53 and 70.9 ms for 0.52 across 60 alternating warm launches apiece. Slow launches were worse in 0.53. The 95th percentiles were 152.4 and 99.6 ms respectively. The earlier 40-launch run also favored 0.52 at the 95th percentile, 149.2 versus 118.7 ms. Median time from opening Details to a verified path was 13.1 ms for 0.53 and 12.6 ms for 0.52 in the 60-launch run. Both loaded 33 modules, with no optional libraries detected at startup.
+
+A third comparison stopped each process after the first populated list, without performing the search and Details steps between launches. Over 80 launches per build, the medians were 59.0 and 59.5 ms, and the 95th percentiles were 74.5 and 78.7 ms for 0.53 and 0.52 respectively. The earlier difference in slow launches did not recur in this run.
+
+Two paired 25-second Auto runs with `company:Microsoft Corporation` and Details open measured 3.75 and 5.62 ms of CPU time per second for 0.53, compared with 6.25 in both runs for 0.52. Private memory was 4.00–4.09 MiB for 0.53. A separate 20-second test of the packaged build recorded 5.47 ms/s. The 5 ms/s target remains open. UI thread cycles were close between builds, and short CPU measurements varied with background activity.
+
+### File search benchmark
+
+The release benchmark simulates a search with no matching files. The first pass includes preparing 32-process batches and accepting empty results with allocated capacity reused. A cached refresh rebuilds the view with all answers available. Both exclude file I/O, worker messages and drawing. Times are medians in microseconds.
+
+| Processes | First pass 0.52 | First pass 0.53 | Cached 0.52 | Cached 0.53 |
+| ---: | ---: | ---: | ---: | ---: |
+| 500 | 53.05 | 36.73 | 10.41 | 12.95 |
+| 1,000 | 173.08 | 73.30 | 21.32 | 26.59 |
+| 5,000 | 4,099.73 | 377.00 | 123.44 | 135.44 |
+
+The first pass improved most on large lists. Cached refreshes took an extra 2.54–12.00 µs in this test. The measurements compare both the code and the compiler setting together.
+
+```powershell
+cargo test --release --locked profile_file_lookup -- --ignored --nocapture
+.\tools\filtered.ps1 -Exe .\dist\Pulse.exe -Baseline .\artifacts\v0.52.0\Pulse.exe -Seconds 25
+```
 
 ## Process identification in 0.52
 

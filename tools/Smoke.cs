@@ -296,6 +296,55 @@ public static class PulseSmoke {
             }
         }finally{SetThreadDpiAwarenessContext(context);}
     }
+    // Hold the view, window dimensions and Details target constant. Only
+    // change the filter (one build) or the executable (two builds).
+    public static void Filtered(string exe,string baseline,int seconds,bool fixedRate){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            bool both=!String.IsNullOrEmpty(baseline);
+            const string filter="company:Microsoft Corporation";
+            for(int round=0;round<2;round++){
+                using(var app=new Meter())
+                using(var other=new Meter()){
+                    if(round==1){other.Open(both?baseline:exe);Thread.Sleep(400);}
+                    app.Open(exe);
+                    if(round==0){Thread.Sleep(400);other.Open(both?baseline:exe);}
+                    var meters=new[]{app,other};
+                    foreach(var p in meters){
+                        var w=p.Window;int dpi=(int)GetDpiForWindow(w);
+                        Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"size filter window");
+                        if(p==app||both)SetText(GetDlgItem(w,10),12,0,filter);
+                    }
+                    Thread.Sleep(1800);
+                    string target=null;
+                    foreach(var p in meters){
+                        var w=p.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                        if(p==other&&!both)SetText(edit,12,0,"exe:"+System.IO.Path.GetFileName(target));
+                        Wait(()=>Count(list)>0,"matching executable");
+                        Post(edit,0x100,0x28,1);
+                        Inspect(w);
+                        Wait(()=>IsWindowEnabled(GetDlgItem(w,17)),"Details path");
+                        string path=SearchText(GetDlgItem(w,18));
+                        if(target==null)target=path;
+                        Check(String.Equals(target,path,StringComparison.OrdinalIgnoreCase),"different Details executables");
+                        if(p==other&&!both)SetText(edit,12,0,"");
+                        Send(w,6,1,0);SetRate(w,fixedRate?1:0);
+                    }
+                    Thread.Sleep(3200);
+                    app.Begin();other.Begin();
+                    Thread.Sleep(seconds*1000);
+                    app.End("Current company");
+                    other.End(both?"Baseline company":"Unfiltered");
+                    foreach(var p in meters){
+                        var w=p.Window;
+                        Check(SearchText(GetDlgItem(w,10))==(p==app||both?filter:"")&&
+                            IsWindowVisible(GetDlgItem(w,14))&&Selected(GetDlgItem(w,11))>=0&&
+                            String.Equals(target,SearchText(GetDlgItem(w,18)),StringComparison.OrdinalIgnoreCase),"Details target or filter changed");
+                    }
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
     public static void Profile(string exe,string baseline,int seconds,bool adaptive,bool compareIO,bool compareEco,bool compareNewest,bool compareMemory,bool compareManual,bool compareAlerts){
         // Reverse the foreground/background order in the second round.
         int rounds=String.IsNullOrEmpty(baseline)?1:2;
@@ -473,6 +522,33 @@ public static class PulseSmoke {
                 Check(different>20,"blank live control "+id);
             }
         }
+    }
+    // Read the live inspector before requesting a full repaint. Invalidate
+    // bugs would otherwise be hidden by PrintWindow or a second layout.
+    static int[] DetailPixels(IntPtr w){
+        int dpi=(int)GetDpiForWindow(w);
+        using(var b=Painted(w)){
+            int side=(ExpandedNav(w)?174:56)*dpi/96;
+            int step=(b.Width-side-32*dpi/96)/5;
+            var hashes=new int[5];
+            for(int i=0;i<5;i++){
+                int left=side+16*dpi/96+i*step;
+                int right=left+step-5*dpi/96;
+                for(int y=b.Height-125*dpi/96;y<b.Height-78*dpi/96;y++)
+                    for(int x=left;x<right;x++)
+                        hashes[i]=unchecked(hashes[i]*31+b.GetPixel(x,y).ToArgb());
+            }
+            return hashes;
+        }
+    }
+    static void CheckDetailCards(IntPtr w){
+        Thread.Sleep(180);
+        int age=DetailPixels(w)[4];
+        int[] live=null;
+        Wait(()=>{Thread.Sleep(85);live=DetailPixels(w);return live[4]!=age;},"live age never changed");
+        Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x181),"redraw Details");
+        Check(System.Linq.Enumerable.SequenceEqual(live,DetailPixels(w)),"live Details differ from full repaint");
+        Console.WriteLine("Live age advanced and all five Details cards matched a full redraw.");
     }
     static int PrivatePixels(IntPtr w){
         int dpi=(int)GetDpiForWindow(w);
@@ -1920,12 +1996,15 @@ public static class PulseSmoke {
                     Post(w,0x102,'c',1);
                     Wait(()=>SearchText(edit)=="company:"&&Count(list)==0,"company prefix");
                     search("company:ORCHID works",1);check(first);shot("");
+                    SetRate(w,1);
+                    CheckDetailCards(w);
                     search("company:Maple Works",1);check(second);
                     search("desc:Orchid Media",1);check(first);
                     search(@"path:maple studio\studiohost.exe",1);check(second);
                     SwitchTheme(w);
                     Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize Details");
                     shot("small");
+                    CheckDetailCards(w);
                     SetText(edit,12,0,"company:Orchid Works");
                     SetText(edit,12,0,"desc:Maple Media");
                     search("pid:"+a.Id,1);check(first);

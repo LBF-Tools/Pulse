@@ -17,6 +17,51 @@ fn median_us(repeats: usize, mut run: impl FnMut()) -> f64 {
 
 #[test]
 #[ignore = "release benchmark, see README"]
+fn profile_file_lookup() {
+    // Use simulated misses to isolate scheduling from disk access and UI paints.
+    for n in [500usize, 1_000, 5_000] {
+        let rows = (1..=n)
+            .map(|pid| Row {
+                key: Key {
+                    pid: pid as u32,
+                    born: 1,
+                },
+                ..Default::default()
+            })
+            .collect();
+        let mut view = View {
+            snap: Some(Snapshot {
+                rows,
+                at: Instant::now(),
+                cpu: None,
+                ram: None,
+                fallback: false,
+            }),
+            filter: "company:example".into(),
+            ..Default::default()
+        };
+        view.rebuild();
+        let cold = median_us(20_000 / n, || {
+            view.file_text.clear();
+            view.rebuild();
+            while let Some((field, keys)) = view.file_batch() {
+                black_box(view.accept_files(
+                    field,
+                    keys.into_iter().map(|k| (k, String::new())).collect(),
+                ));
+            }
+            assert_eq!(view.file_text.len(), n);
+        });
+        let warm = median_us(100_000 / n, || {
+            view.rebuild();
+            assert!(view.file_batch().is_none());
+        });
+        println!("{n} rows, simulated unmatched file search, {cold:.2} us cold, {warm:.2} us cached refresh");
+    }
+}
+
+#[test]
+#[ignore = "release benchmark, see README"]
 fn profile_alerts() {
     for n in [300usize, 1_000, 5_000] {
         let rows = (0..n)

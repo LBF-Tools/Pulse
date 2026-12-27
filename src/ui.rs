@@ -814,8 +814,8 @@ impl App {
             return;
         }
         let was_searching = self.searching_files();
-        let filtering = matches!(update, Update::Filter);
-        let reset_scroll = filtering || matches!(update, Update::Sort | Update::Mode(..));
+        let filtering = matches!(update, Update::Filter | Update::FileResults);
+        let reset_scroll = matches!(update, Update::Filter | Update::Sort | Update::Mode(..));
         let sample = matches!(update, Update::Sample(_));
         let switching = matches!(update, Update::Mode(..));
         let old = match &update {
@@ -928,8 +928,7 @@ impl App {
                 });
             }
         }
-        let same_footer = was_searching == self.searching_files()
-            && (overview_only || (filtering && !self.stale()))
+        let same_footer = (overview_only || (filtering && !self.stale()))
             && old == self.selected_id()
             && old_fallback == self.view.snap.as_ref().is_some_and(|s| s.fallback)
             && (count_before == 0) == (count == 0);
@@ -955,25 +954,44 @@ impl App {
                 bottom: self.px(OVERVIEW),
             };
             InvalidateRect(self.h, &overview, 0);
-            if sample && old_stats != self.selected_stats() {
-                let stats = RECT {
-                    left: self.nav_width() + self.px(16),
-                    top: self.height - self.footer_height() + self.px(56),
-                    right: self.width - self.px(20),
-                    bottom: self.height - self.footer_height() + self.px(105),
-                };
-                InvalidateRect(self.h, &stats, 0);
+            if was_searching != self.searching_files() {
+                self.invalidate_status();
+            }
+            if sample && self.expanded {
+                if let (Some(before), Some(after)) = (old_stats, self.selected_stats()) {
+                    for (i, (prior, current)) in before.iter().zip(&after).enumerate() {
+                        if prior != current {
+                            InvalidateRect(self.h, &self.detail_card(i), 0);
+                        }
+                    }
+                }
             }
         } else {
             self.sync();
         }
     }
-    unsafe fn selected_stats(&self) -> Option<([Option<u64>; 2], Option<crate::model::Details>)> {
+    unsafe fn invalidate_status(&self) {
+        let area = RECT {
+            left: 0,
+            top: self.height - self.px(STATUS),
+            right: self.width,
+            bottom: self.height,
+        };
+        InvalidateRect(self.h, &area, 0);
+    }
+    unsafe fn selected_stats(&self) -> Option<[Option<u64>; 5]> {
         if !self.expanded {
             return None;
         }
         let row = self.view.row(self.selected_position()?)?;
-        Some(([row.display_value(10), row.display_value(12)], row.details))
+        // Match the card order and precision used by Canvas::render.
+        Some([
+            row.display_value(10),
+            row.details.map(|d| d.private_bytes),
+            row.display_value(8),
+            row.details.map(|d| u64::from(d.session)),
+            row.display_value(12),
+        ])
     }
     fn badge_counts(&self) -> (usize, Option<usize>, usize) {
         (
@@ -1991,6 +2009,7 @@ impl App {
                 let mut changed = false;
                 while let Some(reply) = self.workers.reply() {
                     if let Reply::Lookup(field, data) = reply {
+                        let was_searching = self.searching_files();
                         self.lookup_pending = false;
                         if self.live_table() && !self.paused && self.view.accept_files(field, data)
                         {
@@ -2000,12 +2019,12 @@ impl App {
                             }
                         } else {
                             self.lookup_files();
-                            if !self.lookup_pending && self.live_table() {
-                                changed = true;
-                                if self.table_len() == 0 {
-                                    InvalidateRect(self.list, null(), 0);
-                                }
+                            if !self.lookup_pending && self.live_table() && self.table_len() == 0 {
+                                InvalidateRect(self.list, null(), 0);
                             }
+                        }
+                        if was_searching != self.searching_files() {
+                            self.invalidate_status();
                         }
                         continue;
                     }

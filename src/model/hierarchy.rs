@@ -175,7 +175,7 @@ impl Hierarchy {
         sorted: &[usize],
         out: &mut Vec<usize>,
         query: &str,
-        matches: impl Fn(usize) -> bool,
+        mut matches: impl FnMut(usize) -> bool,
     ) -> usize {
         if self.query != query {
             self.folded_matches.clear();
@@ -532,6 +532,41 @@ mod tests {
         v.refilter();
         assert!(!v.accept_files(Description, vec![(key, "reader".into())]));
         assert_eq!(v.matches, 1);
+    }
+
+    #[test]
+    fn file_search_retries_unanswered_keys_and_finds_new_rows_before_the_cursor() {
+        for mode in [Mode::List, Mode::Tree, Mode::Apps] {
+            let mut v = make(
+                mode,
+                (1..=68)
+                    .map(|p| entry(p, p - 1, p as u64, "app.exe"))
+                    .collect(),
+            );
+            v.filter = "company:tool".into();
+            v.refilter();
+            let (field, first) = v.file_batch().unwrap();
+            assert_eq!(v.file_batch().unwrap().1, first);
+            v.accept_files(
+                field,
+                first.iter().skip(1).map(|&k| (k, String::new())).collect(),
+            );
+            let next = v.file_batch().unwrap().1;
+            assert_eq!(next[0], first[0]);
+            v.accept_files(
+                field,
+                next.into_iter().map(|k| (k, String::new())).collect(),
+            );
+            assert_eq!(v.file_batch().unwrap().1.len(), 5);
+            v.snap.as_mut().unwrap().rows[0].key.born = 100;
+            v.rebuild();
+            let pending = v.file_batch().unwrap().1;
+            assert_eq!(pending.len(), 6);
+            assert_eq!(pending[0], Key { pid: 1, born: 100 });
+            v.filter = "desc:reader".into();
+            v.refilter();
+            assert_eq!(v.file_batch().unwrap().1.len(), 32);
+        }
     }
 
     #[test]

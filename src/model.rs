@@ -288,6 +288,7 @@ pub struct View {
     pub filter_kind: FilterKind,
     file_field: Option<FileField>,
     file_text: HashMap<Key, String>,
+    file_cursor: usize,
     pub sort: usize,
     pub desc: bool,
     pub frozen: bool,
@@ -311,6 +312,7 @@ impl Default for View {
             filter_kind: FilterKind::Standard,
             file_field: None,
             file_text: HashMap::new(),
+            file_cursor: 0,
             sort: 3,
             desc: true,
             frozen: false,
@@ -541,16 +543,25 @@ impl View {
     }
     // Only the active search field is indexed. Use the complete snapshot so
     // collapsed or initially hidden processes can also become matches.
-    pub fn file_batch(&self) -> Option<(FileField, Vec<Key>)> {
+    pub fn file_batch(&mut self) -> Option<(FileField, Vec<Key>)> {
         let field = self.file_field?;
         let rows = &self.snap.as_ref()?.rows;
-        let batch: Vec<_> = rows
+        // Only skip confirmed results. A paused or interrupted request may
+        // never reply, so retry its first unresolved row when we resume.
+        let mut missing = rows
+            .get(self.file_cursor..)?
             .iter()
-            .map(|r| r.key)
-            .filter(|k| k.born != 0 && !self.file_text.contains_key(k))
-            .take(32)
-            .collect();
-        (!batch.is_empty()).then_some((field, batch))
+            .enumerate()
+            .filter(|(_, row)| row.key.born != 0 && !self.file_text.contains_key(&row.key));
+        let Some((offset, first)) = missing.next() else {
+            self.file_cursor = rows.len();
+            return None;
+        };
+        self.file_cursor += offset;
+        let mut batch = Vec::with_capacity(32);
+        batch.push(first.key);
+        batch.extend(missing.take(31).map(|(_, row)| row.key));
+        Some((field, batch))
     }
 
     pub fn accept_files(&mut self, field: FileField, results: Vec<(Key, String)>) -> bool {
@@ -593,13 +604,19 @@ impl View {
             .comparison
             .as_deref()
             .filter(|_| self.filter_kind == FilterKind::Comparison);
-        let matches = |i: usize| {
+        // Both projections test all rows, even in collapsed branches. Record
+        // the first gap in snapshot order here to avoid a second cache pass.
+        self.file_cursor = snap.rows.len();
+        let mut matches = |i: usize| {
             snap.rows.get(i).is_some_and(|r| {
                 if let Query::File(_, needle) = query {
-                    return self
-                        .file_text
-                        .get(&r.key)
-                        .is_some_and(|s| s.contains(needle));
+                    if let Some(value) = self.file_text.get(&r.key) {
+                        return value.contains(needle);
+                    }
+                    if r.key.born != 0 {
+                        self.file_cursor = self.file_cursor.min(i);
+                    }
+                    return false;
                 }
                 query.matches_in(r, comparison.and_then(|c| c.changes_at(i)), self.limits)
             })

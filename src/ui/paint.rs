@@ -692,7 +692,7 @@ impl Canvas<'_> {
             );
         }
     }
-    unsafe fn render(&self, damage: RECT) {
+    unsafe fn render(&self, damage: RECT, screen: HDC) {
         let a = self.a;
         let t = a.theme;
         let (w, h) = (a.width, a.height);
@@ -716,41 +716,45 @@ impl Canvas<'_> {
         if damage.bottom <= p(OVERVIEW) {
             return;
         }
-        if a.review.is_some() {
-            self.label(
-                "Exited in the last minute",
-                a.nav_width() + p(20),
-                71,
-                p(240),
-                2,
-                t.muted,
+        // A graph and a single inspector card can share one WM_PAINT.
+        // rcPaint spans both, but the window DC retains the exact update region.
+        if RectVisible(screen, &rect(a.nav_width(), p(OVERVIEW), w, p(TABLE_Y))) != 0 {
+            if a.review.is_some() {
+                self.label(
+                    "Exited in the last minute",
+                    a.nav_width() + p(20),
+                    71,
+                    p(240),
+                    2,
+                    t.muted,
+                );
+            }
+            let focus = GetFocus() == a.edit;
+            let search_box = a.search_box();
+            rounded(
+                dc,
+                search_box,
+                p(14),
+                t.panel,
+                if focus { t.teal } else { t.edge },
             );
-        }
-        let focus = GetFocus() == a.edit;
-        let search_box = a.search_box();
-        rounded(
-            dc,
-            search_box,
-            p(14),
-            t.panel,
-            if focus { t.teal } else { t.edge },
-        );
-        if focus {
+            if focus {
+                self.fill(
+                    search_box.left + p(8),
+                    search_box.bottom - p(2),
+                    search_box.right - search_box.left - p(16),
+                    p(2),
+                    t.teal,
+                );
+            }
             self.fill(
-                search_box.left + p(8),
-                search_box.bottom - p(2),
-                search_box.right - search_box.left - p(16),
-                p(2),
-                t.teal,
+                a.nav_width() + p(16),
+                p(TABLE_Y) - 1,
+                w - a.nav_width() - p(32),
+                1,
+                t.line,
             );
         }
-        self.fill(
-            a.nav_width() + p(16),
-            p(TABLE_Y) - 1,
-            w - a.nav_width() - p(32),
-            1,
-            t.line,
-        );
         if damage.bottom <= p(TABLE_Y) {
             return;
         }
@@ -759,11 +763,11 @@ impl Canvas<'_> {
         let bottom = h - a.footer_height();
         // A compact backing bitmap stores the footer immediately after the header.
         if self.compact {
-            SetViewportOrgEx(self.dc, 0, p(TABLE_Y) - bottom, null_mut());
+            SetViewportOrgEx(self.dc, -damage.left, p(TABLE_Y) - bottom, null_mut());
         }
         let side = a.nav_width();
         self.fill(side + p(16), bottom, w - side - p(32), 1, t.line);
-        if a.expanded {
+        if a.expanded && RectVisible(screen, &rect(side, bottom, w, h - p(STATUS) + 1)) != 0 {
             let selected = a
                 .selected
                 .and_then(|key| a.view.locate(key))
@@ -771,83 +775,81 @@ impl Canvas<'_> {
             let x = side + p(24);
             let region = |left, right, y| rect(left, bottom + p(y), right, bottom + p(y + 24));
             if let Some(r) = selected {
-                let split = w - p(490);
-                let name_x = if let Some(icon) = a.icons.cached(r.key) {
-                    DrawIconEx(
+                if RectVisible(screen, &rect(side, bottom, w, bottom + p(56))) != 0 {
+                    let split = w - p(490);
+                    let name_x = if let Some(icon) = a.icons.cached(r.key) {
+                        DrawIconEx(
+                            dc,
+                            x,
+                            bottom + p(12),
+                            icon,
+                            p(32),
+                            p(32),
+                            0,
+                            null_mut(),
+                            DI_NORMAL,
+                        );
+                        x + p(44)
+                    } else {
+                        x
+                    };
+                    draw(
                         dc,
-                        x,
-                        bottom + p(12),
-                        icon,
-                        p(32),
-                        p(32),
-                        0,
-                        null_mut(),
-                        DI_NORMAL,
+                        &r.name,
+                        region(name_x, split - p(12), 5),
+                        a.fonts[2],
+                        t.text,
+                        DT_LEFT,
                     );
-                    x + p(44)
-                } else {
-                    x
-                };
-                draw(
-                    dc,
-                    &r.name,
-                    region(name_x, split - p(12), 5),
-                    a.fonts[2],
-                    t.text,
-                    DT_LEFT,
-                );
-                let identity = format!(
-                    "PID {}  ·  Parent PID {}  ·  Started {}",
-                    r.key.pid,
-                    r.parent,
-                    actions::started(r.key.born)
-                );
-                draw(
-                    dc,
-                    &identity,
-                    region(split, w - p(70), 5),
-                    a.fonts[0],
-                    t.muted,
-                    DT_RIGHT,
-                );
-                let summary = if !a.file_summary.is_empty() {
-                    a.file_summary.as_str()
-                } else if a.has_path {
-                    "File details unavailable    ·    Alt+Enter to inspect"
-                } else {
-                    "File information   ·   Alt+Enter"
-                };
-                draw(
-                    dc,
-                    summary,
-                    region(name_x, w - p(70), 26),
-                    a.fonts[0],
-                    t.muted,
-                    DT_LEFT,
-                );
+                    let identity = format!(
+                        "PID {}  ·  Parent PID {}  ·  Started {}",
+                        r.key.pid,
+                        r.parent,
+                        actions::started(r.key.born)
+                    );
+                    draw(
+                        dc,
+                        &identity,
+                        region(split, w - p(70), 5),
+                        a.fonts[0],
+                        t.muted,
+                        DT_RIGHT,
+                    );
+                    let summary = if !a.file_summary.is_empty() {
+                        a.file_summary.as_str()
+                    } else if a.has_path {
+                        "File details unavailable    ·    Alt+Enter to inspect"
+                    } else {
+                        "File information   ·   Alt+Enter"
+                    };
+                    draw(
+                        dc,
+                        summary,
+                        region(name_x, w - p(70), 26),
+                        a.fonts[0],
+                        t.muted,
+                        DT_LEFT,
+                    );
+                }
                 let d = r.details;
-                let values = [
-                    ("CPU time", Some(r.cpu_time()), t.teal),
-                    (
-                        "Private memory",
-                        d.map(|v| format!("{:.1} MiB", v.private_bytes as f64 / 1048576.)),
-                        t.blue,
-                    ),
-                    ("Handles", d.map(|v| v.handles.to_string()), t.text),
-                    ("Session", d.map(|v| v.session.to_string()), t.text),
-                    ("Age", r.age.map(crate::timing::age_label), t.teal),
-                ];
-                let step = (w - side - p(32)) / values.len() as i32;
-                for (i, (label, value, ink)) in values.iter().enumerate() {
-                    let left = side + p(16) + step * i as i32;
-                    let right = left + step - p(5);
-                    rounded(
-                        dc,
-                        rect(left, bottom + p(57), right, bottom + p(104)),
-                        p(12),
-                        t.panel,
-                        t.line,
-                    );
+                for i in 0..5 {
+                    let card = a.detail_card(i);
+                    if RectVisible(screen, &card) == 0 {
+                        continue;
+                    }
+                    let (label, value, ink) = match i {
+                        0 => ("CPU time", Some(r.cpu_time()), t.teal),
+                        1 => (
+                            "Private memory",
+                            d.map(|v| format!("{:.1} MiB", v.private_bytes as f64 / 1048576.)),
+                            t.blue,
+                        ),
+                        2 => ("Handles", d.map(|v| v.handles.to_string()), t.text),
+                        3 => ("Session", d.map(|v| v.session.to_string()), t.text),
+                        _ => ("Age", r.age.map(crate::timing::age_label), t.teal),
+                    };
+                    let (left, right) = (card.left, card.right);
+                    rounded(dc, card, p(12), t.panel, t.line);
                     draw(
                         dc,
                         label,
@@ -861,7 +863,7 @@ impl Canvas<'_> {
                         value.as_deref().unwrap_or("—"),
                         region(left + p(10), right - p(5), 78),
                         a.fonts[2],
-                        *ink,
+                        ink,
                         DT_LEFT,
                     );
                 }
@@ -876,6 +878,9 @@ impl Canvas<'_> {
                 );
             }
             self.fill(side + p(16), h - p(STATUS), w - side - p(32), 1, t.line);
+        }
+        if RectVisible(screen, &rect(0, h - p(STATUS), w, h)) == 0 {
+            return;
         }
         let (status, c) = if a.manual_table() && (a.error || snap.is_none()) {
             ("Refresh needed    ·    Press F5".into(), t.amber)
@@ -1233,6 +1238,18 @@ impl App {
     pub(super) fn metric_left(&self) -> i32 {
         self.width - self.px(46) - 2 * self.card_width()
     }
+    pub(super) fn detail_card(&self, index: usize) -> RECT {
+        let side = self.nav_width();
+        let bottom = self.height - self.footer_height();
+        let step = (self.width - side - self.px(32)) / 5;
+        let left = side + self.px(16) + step * index as i32;
+        rect(
+            left,
+            bottom + self.px(57),
+            left + step - self.px(5),
+            bottom + self.px(104),
+        )
+    }
     pub(super) unsafe fn paint(&self) {
         if self.watch.is_some() || self.panel.is_some() {
             self.paint_monitor(self.watch.as_ref());
@@ -1247,10 +1264,12 @@ impl App {
         // particular a search count fits between the sidebar and the graphs.
         let damage = ps.rcPaint;
         let header_only = damage.bottom <= header;
-        let (left, width, height) = if header_only {
-            (damage.left, damage.right - damage.left, damage.bottom)
+        let left = damage.left;
+        let width = damage.right - left;
+        let height = if header_only {
+            damage.bottom
         } else {
-            (0, self.width, header + footer)
+            header + footer
         };
         let mem = CreateCompatibleDC(screen);
         let bitmap = CreateCompatibleBitmap(screen, width, height);
@@ -1262,23 +1281,25 @@ impl App {
                 dc: mem,
                 compact: true,
             }
-            .render(damage);
+            .render(damage, screen);
             SetViewportOrgEx(mem, 0, 0, null_mut());
-            BitBlt(
-                screen,
-                left,
-                0,
-                width,
-                header.min(height),
-                mem,
-                0,
-                0,
-                SRCCOPY,
-            );
-            if !header_only {
+            if damage.top < header {
                 BitBlt(
-                    screen, 0, bottom, self.width, footer, mem, 0, header, SRCCOPY,
+                    screen,
+                    left,
+                    0,
+                    width,
+                    header.min(height),
+                    mem,
+                    0,
+                    0,
+                    SRCCOPY,
                 );
+            }
+            if damage.bottom > bottom {
+                BitBlt(screen, left, bottom, width, footer, mem, 0, header, SRCCOPY);
+            }
+            if !header_only && damage.top < bottom {
                 // The list view owns its pixels and paints them independently.
                 let margins = RECT {
                     left: 0,
@@ -1295,9 +1316,12 @@ impl App {
                 dc: screen,
                 compact: false,
             }
-            .render(damage);
+            .render(damage, screen);
         }
-        if !header_only {
+        if !header_only
+            && damage.left < self.nav_width()
+            && damage.top < self.height - self.px(STATUS)
+        {
             Canvas {
                 a: self,
                 dc: screen,
