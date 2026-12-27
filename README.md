@@ -1,4 +1,4 @@
-# Pulse 0.57
+# Pulse 0.58
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -105,8 +105,9 @@ For a small background meter, enable **… → Minimize to tray** and minimize P
 | Ctrl+M, the CPU value or the memory graph | Open System monitor |
 | Ctrl+Shift+U or … → Go to → Memory usage | Compare physical RAM with system commit. Repeat to return to the Performance overview |
 | Ctrl+G | Open logical processor charts from the list or switch between charts and overview |
+| Space in the processor grid or right-click → Group by physical core | Switch between logical CPU and physical core charts without restarting the history |
 | Right-click inside System monitor | Change chart mode or toggle kernel time in the processor view |
-| Click a CPU chart or use Left and Right in the grid | Follow a particular logical processor |
+| Click a CPU chart or use Left and Right in the grid | Follow a particular logical CPU or physical core |
 | Home or click the selected chart again | Follow the busiest processor |
 | Ctrl+M or Esc in System monitor | Return to the process list |
 | Ctrl+H or … → Go to → Recent exits | Review processes that disappeared during the last minute |
@@ -484,9 +485,15 @@ Pulse needs two valid readings for a rate. Dashes and gaps mark missing counters
 
 ### Logical processors
 
-Press **Ctrl+G** from the process list to see which logical CPUs are busy. From System monitor, click the CPU chart or the logical CPU count, or choose **… → Logical processors**. Run `./dist/Pulse.exe --processors` to open the grid without starting a process scan.
+Press **Ctrl+G** from the process list to see which logical CPUs are busy. From System monitor, click the CPU chart or the logical CPU count, or choose **… → Processor charts**. Run `./dist/Pulse.exe --processors` to open the grid without starting a process scan.
 
 The top bar shows overall CPU usage. Each chart uses a fixed 0–100% scale. CPU numbers start at zero and run left to right across each row. At smaller sizes, the charts give more room to the traces by hiding some labels. Click a chart to follow it in the footer, or use **Left** and **Right**. Press **Home** or click that chart again to follow the busiest CPU.
+
+Choose **Cores** in the switch above the grid to see one chart per physical core. Use **Space** with the chart focused or right-click and choose **Group by physical core** to switch modes. The grid keeps its history. Selecting a logical CPU and switching to Cores follows its physical core. Switch back to return to the same CPU. Selecting a new core starts with its lowest-numbered logical CPU when you return to the logical view.
+
+The core reading is the average busy percentage of its hardware threads. For example, 80% and 10% on two threads give 45% on their shared core. A core with one thread keeps that thread’s value. The average describes thread occupancy. It cannot tell you how much additional work a core could handle. Missing readings leave gaps. Select a chart to see its CPU or core IDs and readings in the footer.
+
+Pulse numbers cores from zero in order of their first logical CPU. It reads [processor relationships from Windows](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-system_logical_processor_information) when the charts open and rechecks them on **F5**, resume or a processor-count change. If it cannot verify a complete mapping, grouping is unavailable. The charts support a single Windows processor group of up to 64 logical CPUs. Wider windows show the processor name and socket count when available. The **Up** timer on the overview and processor charts shows [time since Windows started](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount64).
 
 Right-click and choose **Show kernel times** to see how much of each CPU's load comes from active kernel work. The amber line is included in the teal total. For example, 75% total and 20% kernel means 55% spent on user-mode work. Choose **Overview** or press **Ctrl+G** to return to CPU and memory. This discards the individual charts and stops the extra counter query.
 
@@ -659,6 +666,24 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Physical core charts in 0.58
+
+[Windows x64 build](artifacts/v0.58.0/Pulse.exe) · [Logical CPUs](artifacts/v0.58.0/logical.png) · [Physical cores](artifacts/v0.58.0/core.png) · [Minimum size](artifacts/v0.58.0/core-small.png) · [Overview](artifacts/v0.58.0/overview.png) · [Verification log](artifacts/v0.58.0/verification.txt) · [Source archive](artifacts/v0.58.0/source.zip)
+
+Press **Ctrl+G** and choose **Cores** to see how work is distributed across physical cores. The switch reuses the same one-second samples. Click a chart to see its hardware threads, or press **Space** to compare the two views. The overview and grid now show uptime, and wider grids show the CPU model and socket count when available. See [Logical processors](#logical-processors) for how Pulse calculates each reading.
+
+Windows reported 32 logical processors on 24 physical cores on this PC. Eight cores had two hardware threads each and 16 had one each. In the compact view, [core 0](artifacts/v0.58.0/core-small.png) maps to CPUs 0 and 1 while [core 23](artifacts/v0.58.0/core-last.png) maps to CPU 31. The tests also cover nonconsecutive sibling IDs and reject incomplete or overlapping maps.
+
+### Measurements on this PC
+
+With kernel times enabled, the standalone charts used 2.31 MiB of private memory in both modes. Over consecutive 12-second intervals, the logical CPU grid used 6.50 ms of CPU time per second and the physical core grid used 5.20 ms/s. The process table stayed empty. The grids had different tile counts and amounts of history during these measurements. Both readings exceeded the 5 ms/s target. The unsigned executable grew by 13 KiB to 925.5 KiB.
+
+The paired Auto tests ran with the processor grid closed and sent Home every seven seconds. With 576 visible rows, 0.58 used 7.44 ms/s and 0.57 used 10.40 ms/s. With 559 rows and the launch order reversed, 0.58 used 7.44 ms/s versus 5.95 ms/s. The results varied by run. Both versions loaded 31 modules in the startup check, with no optional libraries detected. Private memory at that checkpoint was 3.97 MiB for 0.58 and 4.03 MiB for 0.57.
+
+The first populated list took a median 211.5 ms in 0.58 versus 175.2 ms in 0.57 over 40 alternating warm launches per build. The 95th percentiles were 366.1 and 477.3 ms, respectively. Both builds had outliers over 1.4 seconds. In a second run measuring only startup, 24 launches per build yielded medians of 105.1 and 102.5 ms and 95th percentiles of 192.8 and 628.3 ms. Both comparisons had a slower median for 0.58. The size of that difference varied considerably with system load.
+
+All 191 regular Rust tests passed. The standard run skipped 15 optional tests and fixtures. Windows checks passed for grouped charts, keyboard and mouse controls, changing themes, restoring from minimize, overview, Memory, disk and network, all 13 sidebar pages, and 1,120 live resize comparisons. The resize script used its default test location because the pointer position was unavailable.
 
 ## Memory usage in 0.57
 

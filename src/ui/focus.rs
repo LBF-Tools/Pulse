@@ -182,6 +182,9 @@ impl App {
             ..
         }) = &mut self.watch
         {
+            if let Some(g) = history.processors.as_mut() {
+                g.reload = true;
+            }
             if history.traffic.is_some() && !*pending {
                 self.workers.request(Request::StopTraffic);
                 history.traffic = Some(Box::default());
@@ -195,7 +198,7 @@ impl App {
         token: u64,
         at: Instant,
         sample: crate::collect::SystemSample,
-        cores: Option<Vec<crate::watch::cpus::Times>>,
+        cores: Option<crate::watch::cpus::Batch>,
     ) {
         if token != self.watch_token || self.paused {
             return;
@@ -209,7 +212,7 @@ impl App {
             *pending = false;
             history.push(at, sample);
             if let Some(graphs) = &mut history.processors {
-                graphs.push(at, cores);
+                graphs.receive(at, cores);
             }
         }
     }
@@ -364,7 +367,10 @@ impl App {
                 } else {
                     (
                         history.points.last().map(|p| p.0),
-                        Request::System(self.watch_token, history.processors.is_some()),
+                        Request::System(
+                            self.watch_token,
+                            history.processors.as_ref().map(|g| g.cached_count()),
+                        ),
                     )
                 }
             }
@@ -396,7 +402,7 @@ impl App {
                             *m = Default::default();
                         }
                         if let Some(graphs) = history.processors.as_deref_mut() {
-                            *graphs = Default::default();
+                            graphs.reset();
                         }
                     }
                 }

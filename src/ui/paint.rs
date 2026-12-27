@@ -299,6 +299,17 @@ impl Canvas<'_> {
                 history.latest.is_some(),
             ),
         };
+        if system.is_some() {
+            let ticks = windows_sys::Win32::System::SystemInformation::GetTickCount64();
+            draw(
+                dc,
+                &processors::uptime(ticks),
+                rect(p(126), p(8), w - p(201), p(40)),
+                a.fonts[0],
+                t.muted,
+                DT_CENTER,
+            );
+        }
         let overall = system
             .filter(|_| grid)
             .and_then(|s| s.points.last()?.1)
@@ -333,20 +344,22 @@ impl Canvas<'_> {
                 DT_CENTER,
             );
         }
-        draw(
-            dc,
-            if grid {
-                "Logical processors"
-            } else if overview && w < p(495) {
-                "Overview"
-            } else {
-                &watch.name
-            },
-            rect(p(19), p(53), w - p(if overview { 275 } else { 165 }), p(94)),
-            a.fonts[1],
-            t.text,
-            DT_LEFT,
-        );
+        if let Some(graphs) = system.and_then(|s| s.processors.as_deref()) {
+            self.processor_header(graphs);
+        } else {
+            draw(
+                dc,
+                if overview && w < p(495) {
+                    "Overview"
+                } else {
+                    &watch.name
+                },
+                rect(p(19), p(53), w - p(if overview { 275 } else { 165 }), p(94)),
+                a.fonts[1],
+                t.text,
+                DT_LEFT,
+            );
+        }
         draw(
             dc,
             &detail,

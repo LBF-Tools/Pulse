@@ -13,7 +13,35 @@ fn columns(count: usize, width: i32, height: i32) -> usize {
         .unwrap_or(1)
 }
 
+pub(super) fn uptime(ticks: u64) -> String {
+    let seconds = ticks / 1000;
+    let days = seconds / 86400;
+    let time = format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60
+    );
+    if days == 0 {
+        format!("Up {time}")
+    } else {
+        format!("Up {days}d {time}")
+    }
+}
+
 impl App {
+    fn processor_segment(&self, cores: bool) -> RECT {
+        let p = |v| self.px(v);
+        let (x, right) = if cores { (146, 244) } else { (18, 146) };
+        rect(p(x), p(57), p(right), p(89))
+    }
+    pub(in crate::ui) fn processor_switch(&self, pt: POINT) -> bool {
+        let Some(charts) = self.system_history().and_then(|s| s.processors.as_ref()) else {
+            return false;
+        };
+        let r = self.processor_segment(!charts.physical());
+        charts.can_group() && (r.left..r.right).contains(&pt.x) && (r.top..r.bottom).contains(&pt.y)
+    }
     fn tiles(&self, count: usize) -> impl Iterator<Item = RECT> {
         let gap = self.px(4);
         let width = self.page_width() - self.px(36) + gap;
@@ -32,13 +60,71 @@ impl App {
 
     pub(in crate::ui) fn processor_at(&self, pt: POINT) -> Option<usize> {
         let charts = self.system_history()?.processors.as_ref()?;
-        let count = charts.frames.back()?.1.len();
+        let count = charts.count();
         self.tiles(count)
             .position(|r| (r.left..r.right).contains(&pt.x) && (r.top..r.bottom).contains(&pt.y))
     }
 }
 
 impl Canvas<'_> {
+    pub(super) unsafe fn processor_header(&self, g: &History) {
+        let a = self.a;
+        let (w, t, dc) = (a.page_width(), a.theme, self.dc);
+        let p = |v| a.px(v);
+        let Some(map) = g.topology.as_ref().filter(|_| g.can_group()) else {
+            draw(
+                dc,
+                "Logical processors",
+                rect(p(19), p(53), w - p(165), p(94)),
+                a.fonts[1],
+                t.text,
+                DT_LEFT,
+            );
+            return;
+        };
+        let panel = rect(p(18), p(57), p(244), p(89));
+        rounded(dc, panel, p(12), t.panel, t.line);
+        for physical in [false, true] {
+            let mut r = a.processor_segment(physical);
+            let active = physical == g.physical();
+            if active {
+                InflateRect(&mut r, -p(2), -p(2));
+                rounded(dc, r, p(10), t.selected, t.selected);
+            }
+            let label = if physical {
+                format!(
+                    "{} core{}",
+                    map.cores.len(),
+                    if map.cores.len() == 1 { "" } else { "s" }
+                )
+            } else {
+                format!(
+                    "{} logical CPU{}",
+                    map.logical,
+                    if map.logical == 1 { "" } else { "s" }
+                )
+            };
+            draw(
+                dc,
+                &label,
+                r,
+                a.fonts[2],
+                if active { t.teal } else { t.muted },
+                DT_CENTER,
+            );
+        }
+        if w >= p(580) {
+            draw(
+                dc,
+                &map.description,
+                rect(p(258), p(53), w - p(118), p(94)),
+                a.fonts[0],
+                t.muted,
+                DT_LEFT,
+            );
+        }
+    }
+
     pub(super) unsafe fn processor_grid(
         &self,
         graphs: &History,
@@ -68,17 +154,18 @@ impl Canvas<'_> {
             .saturating_duration_since(graphs.frames[0].0)
             .as_secs_f64()
             .clamp(5., 60.);
-        let peak = loads
-            .iter()
-            .enumerate()
-            .filter_map(|(i, l)| l.map(|v| (i, v.busy)))
+        let count = graphs.count();
+        let selection = graphs.selected_tile();
+        let peak = (0..count)
+            .filter_map(|i| graphs.load(i, loads).map(|v| (i, v.busy)))
             .reduce(|a, b| if a.1 >= b.1 { a } else { b });
         let mut points = Vec::with_capacity(graphs.frames.len() + 2);
         let mut value = String::with_capacity(12);
-        for (i, (load, tile)) in loads.iter().zip(a.tiles(loads.len())).enumerate() {
+        for (i, tile) in a.tiles(count).enumerate() {
+            let load = graphs.load(i, loads);
             let (l, r, u, b) = (tile.left, tile.right, tile.top, tile.bottom);
             let hot = peak.is_some_and(|(index, busy)| index == i && busy > 0.);
-            let border = match graphs.selected {
+            let border = match selection {
                 Some(index) if index == i => t.blue,
                 None if hot => t.teal,
                 _ => t.line,
@@ -162,7 +249,7 @@ impl Canvas<'_> {
                     points.clear();
                 };
                 for (at, values) in &graphs.frames {
-                    let Some(v) = values[i] else {
+                    let Some(v) = graphs.load(i, values) else {
                         flush(&mut points);
                         continue;
                     };
@@ -186,43 +273,57 @@ impl Canvas<'_> {
                 align,
             )
         };
-        footer("Total", p(19), p(59), t.teal, DT_LEFT);
-        if kernel {
-            footer("Kernel", p(66), p(116), t.amber, DT_LEFT);
-        }
-        footer(&format!("{span:.0} s"), p(125), p(177), t.muted, DT_LEFT);
-        let status = if let Some(i) = graphs.selected {
-            match loads[i] {
-                Some(v) if kernel => {
-                    format!("CPU {i}   ·   {:.1}%   ·   Kernel {:.1}%", v.busy, v.kernel)
-                }
-                Some(v) => format!("CPU {i}   ·   {:.1}%", v.busy),
-                None => format!("CPU {i}   ·   —"),
+        let unit = if graphs.physical() { "Core" } else { "CPU" };
+        if let Some(i) = selection {
+            let load = graphs.load(i, loads);
+            let total =
+                load.map_or_else(|| "Total  —".into(), |v| format!("Total  {:.1}%", v.busy));
+            footer(&total, p(19), p(118), t.teal, DT_LEFT);
+            if kernel {
+                let active = load.map_or_else(
+                    || "Kernel  —".into(),
+                    |v| format!("Kernel  {:.1}%", v.kernel),
+                );
+                footer(&active, p(122), p(233), t.amber, DT_LEFT);
             }
+            let x = if kernel { 238 } else { 122 };
+            footer(&format!("{span:.0} s"), p(x), p(x + 40), t.muted, DT_LEFT);
+            let mut s = format!("{unit} {i}");
+            if let Some(map) = graphs.topology.as_ref().filter(|_| graphs.can_group()) {
+                if graphs.physical() {
+                    let members = map.members(i);
+                    let label = if members.contains(',') { "CPUs" } else { "CPU" };
+                    s.push_str(&format!("  ·  {label} {members}"));
+                } else if let Some(core) = map.core_for(i) {
+                    s.push_str(&format!("  ·  Core {core}"));
+                }
+            }
+            footer(&s, p(x + 43), w - p(19), t.blue, DT_RIGHT);
         } else {
-            match peak {
-                Some((i, v)) if v > 0. => format!("Busiest   CPU {i}   ·   {v:.1}%"),
+            footer("Total", p(19), p(59), t.teal, DT_LEFT);
+            if kernel {
+                footer("Kernel", p(66), p(116), t.amber, DT_LEFT);
+            }
+            footer(&format!("{span:.0} s"), p(125), p(165), t.muted, DT_LEFT);
+            let status = match peak {
+                Some((i, v)) if v > 0. => format!("Busiest   {unit} {i}   ·   {v:.1}%"),
                 Some(_) => "All processors idle".into(),
                 None => "Waiting for a second reading…".into(),
-            }
-        };
-        footer(
-            &status,
-            p(165),
-            w - p(19),
-            if graphs.selected.is_some() {
-                t.blue
-            } else {
-                t.text
-            },
-            DT_RIGHT,
-        );
+            };
+            footer(&status, p(165), w - p(19), t.text, DT_RIGHT);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uptime_counts_full_days() {
+        assert_eq!(uptime(999), "Up 00:00:00");
+        assert_eq!(uptime(90_061_400), "Up 1d 01:01:01");
+        assert_eq!(uptime(8_640_000_000), "Up 100d 00:00:00");
+    }
     #[test]
     fn grid_fits_the_minimum_monitor() {
         for n in 1..=64 {

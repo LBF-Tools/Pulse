@@ -870,6 +870,10 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
                     h.kernel,
                     h.traffic.is_some(),
                     h.memory.is_some(),
+                    h.processors
+                        .as_ref()
+                        .filter(|g| g.can_group())
+                        .map(|g| g.physical()),
                 )
             }),
             app.panel.is_some(),
@@ -1211,7 +1215,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     }
-    if let Some((grid, kernel, traffic, memory)) = system {
+    if let Some((grid, kernel, traffic, memory, grouped)) = system {
         AppendMenuW(
             menu,
             if memory { MF_CHECKED } else { MF_STRING },
@@ -1228,9 +1232,19 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
             menu,
             if grid { MF_CHECKED } else { MF_STRING },
             PROCESSORS,
-            wide("Logical &processors\tCtrl+G").as_ptr(),
+            w!("&Processor charts\tCtrl+G"),
         );
         if grid {
+            AppendMenuW(
+                menu,
+                match grouped {
+                    Some(true) => MF_CHECKED,
+                    Some(false) => MF_STRING,
+                    None => MF_GRAYED,
+                },
+                GROUP_CORES,
+                w!("Group by physical &core\tSpace"),
+            );
             AppendMenuW(
                 menu,
                 if kernel { MF_CHECKED } else { MF_STRING },

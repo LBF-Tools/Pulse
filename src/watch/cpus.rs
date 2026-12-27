@@ -1,9 +1,11 @@
 //! On-demand SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION (winternl.h).
+mod topology;
 use std::{
     collections::VecDeque,
     mem::size_of_val,
     time::{Duration, Instant},
 };
+pub use topology::Topology;
 use windows_sys::{
     Wdk::System::SystemInformation::{
         NtQuerySystemInformation, SystemProcessorPerformanceInformation,
@@ -41,6 +43,18 @@ pub fn read(count: u32) -> Option<Vec<Times>> {
     (status >= 0 && used == bytes).then_some(times)
 }
 
+pub struct Batch {
+    times: Vec<Times>,
+    topology: Option<Box<Topology>>,
+}
+impl Batch {
+    pub fn read(count: u32, cached: u32) -> Option<Self> {
+        let times = read(count)?;
+        let topology = (count != cached).then(|| Box::new(Topology::read(count)));
+        Some(Self { times, topology })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Load {
     pub busy: f32,
@@ -67,13 +81,85 @@ fn delta(prev: Times, now: Times) -> Option<Load> {
 #[derive(Default)]
 pub struct History {
     previous: Vec<Times>,
+    // Selection always refers to a logical CPU, even in the grouped view.
     pub selected: Option<usize>,
+    pub topology: Option<Box<Topology>>,
+    pub grouped: bool,
+    pub reload: bool,
     pub frames: VecDeque<(Instant, Vec<Option<Load>>)>,
 }
 impl History {
-    pub fn push(&mut self, at: Instant, sample: Option<Vec<Times>>) {
+    pub fn cached_count(&self) -> u32 {
+        if self.reload {
+            0
+        } else {
+            self.topology.as_ref().map_or(0, |t| t.logical)
+        }
+    }
+    pub fn receive(&mut self, at: Instant, batch: Option<Batch>) {
+        if let Some(b) = batch {
+            if let Some(topology) = b.topology {
+                if self
+                    .topology
+                    .as_ref()
+                    .is_some_and(|t| t.cores != topology.cores)
+                {
+                    self.frames.clear();
+                    self.selected = None;
+                }
+                self.topology = Some(topology);
+                self.reload = false;
+            }
+            self.push(at, Some(b.times));
+        } else {
+            self.push(at, None);
+        }
+    }
+    pub fn can_group(&self) -> bool {
+        self.topology.as_ref().is_some_and(|t| !t.cores.is_empty())
+    }
+    pub fn physical(&self) -> bool {
+        self.grouped && self.can_group()
+    }
+    pub fn count(&self) -> usize {
+        if self.physical() {
+            self.topology.as_ref().unwrap().cores.len()
+        } else {
+            self.previous.len()
+        }
+    }
+    pub fn selected_tile(&self) -> Option<usize> {
+        if self.physical() {
+            self.topology.as_ref()?.core_for(self.selected?)
+        } else {
+            self.selected
+        }
+    }
+    pub fn select_tile(&mut self, index: Option<usize>) {
+        self.selected = index.and_then(|i| {
+            if self.physical() {
+                Some(self.topology.as_ref()?.cores.get(i)?.trailing_zeros() as usize)
+            } else {
+                (i < self.previous.len()).then_some(i)
+            }
+        });
+    }
+    pub fn load(&self, index: usize, values: &[Option<Load>]) -> Option<Load> {
+        if self.physical() {
+            topology::mean(*self.topology.as_ref()?.cores.get(index)?, values)
+        } else {
+            *values.get(index)?
+        }
+    }
+    pub fn reset(&mut self) {
+        *self = Self {
+            grouped: self.grouped,
+            ..Self::default()
+        };
+    }
+    fn push(&mut self, at: Instant, sample: Option<Vec<Times>>) {
         let Some(sample) = sample else {
-            *self = Self::default();
+            self.reset();
             return;
         };
         if sample.len() != self.previous.len() {
@@ -115,6 +201,39 @@ mod tests {
             user,
             ..Default::default()
         }
+    }
+    #[test]
+    fn switching_modes_preserves_frames_and_tracks_the_same_thread() {
+        let mut h = History::default();
+        let now = Instant::now();
+        let batch = |masks| Batch {
+            times: vec![Times::default(); 4],
+            topology: Some(Box::new(Topology {
+                logical: 4,
+                cores: masks,
+                ..Default::default()
+            })),
+        };
+        h.receive(now, Some(batch(vec![5, 2, 8])));
+        h.selected = Some(2);
+        h.grouped = true;
+        assert_eq!(h.selected_tile(), Some(0));
+        assert_eq!(h.count(), 3);
+        h.grouped = false;
+        assert_eq!(h.selected_tile(), Some(2));
+        h.grouped = true;
+        h.select_tile(Some(1));
+        assert_eq!(h.selected, Some(1));
+        assert_eq!(h.frames.len(), 1);
+        assert_eq!(h.cached_count(), 4);
+        h.reload = true;
+        assert_eq!(h.cached_count(), 0);
+        h.receive(now + Duration::from_secs(1), Some(batch(vec![3, 4, 8])));
+        assert_eq!(h.selected, None);
+        assert_eq!(h.frames.len(), 1);
+        h.reset();
+        assert_eq!(h.count(), 0);
+        assert!(h.grouped && !h.physical());
     }
     #[test]
     fn idle_is_excluded_from_both_traces() {

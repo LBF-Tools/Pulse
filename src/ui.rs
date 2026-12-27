@@ -77,6 +77,7 @@ const EXPORT: usize = 127;
 const FAMILY: usize = 128;
 const MINIMIZE_TRAY: usize = 129;
 const MEMORY_VIEW: usize = 2110;
+const GROUP_CORES: usize = 2111;
 const RATES: [&str; 5] = [
     "Auto refresh",
     "Every 1 s",
@@ -1320,6 +1321,7 @@ impl App {
                     | MEMORY_VIEW
                     | TRAFFIC
                     | KERNEL
+                    | GROUP_CORES
                     | TOP
                     | THEME
                     | SYSTEM_THEME
@@ -1372,6 +1374,11 @@ impl App {
             SPIKES => self.show_spikes(spikes::Hit::Peak),
             RECENT => self.show_exits(),
             MONITOR | PROCESSORS | TRAFFIC | MEMORY_VIEW => self.system_page(id),
+            GROUP_CORES => {
+                if let Some(charts) = self.processor_charts_mut().filter(|g| g.can_group()) {
+                    charts.grouped = !charts.grouped;
+                }
+            }
             KERNEL => {
                 if let Some(focus::Monitor {
                     target: focus::Target::System(history),
@@ -1706,7 +1713,12 @@ impl App {
         if history.traffic.is_some() || history.memory.is_some() {
             return false;
         }
-        ((self.page_width() - p(165)..self.page_width() - p(12)).contains(&pt.x)
+        let link_width = if history.processors.is_some() {
+            112
+        } else {
+            165
+        };
+        ((self.page_width() - p(link_width)..self.page_width() - p(12)).contains(&pt.x)
             && (p(53)..p(94)).contains(&pt.y))
             || (history.processors.is_none()
                 && (p(18)..self.page_width() / 2 - p(6)).contains(&pt.x)
@@ -1742,6 +1754,7 @@ impl App {
                         || self.over_memory_view(pt)
                         || self.over_traffic(pt)
                         || self.over_processors(pt)
+                        || self.processor_switch(pt)
                         || self.processor_at(pt).is_some())
                 {
                     SetCursor(LoadCursorW(null_mut(), IDC_HAND));
@@ -1799,9 +1812,12 @@ impl App {
                     self.command(TRAFFIC);
                 } else if self.over_processors(pt) {
                     self.command(PROCESSORS);
+                } else if self.processor_switch(pt) {
+                    self.command(GROUP_CORES);
                 } else if let Some(index) = self.processor_at(pt) {
                     if let Some(charts) = self.processor_charts_mut() {
-                        charts.selected = (charts.selected != Some(index)).then_some(index);
+                        charts
+                            .select_tile((charts.selected_tile() != Some(index)).then_some(index));
                         InvalidateRect(self.h, null(), 0);
                     }
                 } else if self.watch.is_none() && PtInRect(&self.search_box(), pt) != 0 {
@@ -2467,17 +2483,27 @@ impl App {
                 if msg.lParam & (1 << 30) == 0 {
                     self.refresh_monitor();
                 }
+            } else if key == VK_SPACE
+                && !ctrl
+                && self
+                    .system_history()
+                    .is_some_and(|s| s.processors.is_some())
+                && (focus == self.h || focus == self.c(BACK))
+            {
+                if msg.lParam & (1 << 30) == 0 {
+                    self.command(GROUP_CORES);
+                }
             } else if matches!(key, VK_LEFT | VK_RIGHT | VK_HOME) {
                 let Some(charts) = self.processor_charts_mut() else {
                     return false;
                 };
-                if let Some((_, loads)) = charts.frames.back() {
-                    let n = loads.len();
-                    charts.selected = match key {
-                        VK_LEFT => Some((charts.selected.unwrap_or(0) + n - 1) % n),
-                        VK_RIGHT => Some((charts.selected.unwrap_or(n - 1) + 1) % n),
+                let n = charts.count();
+                if n > 0 {
+                    charts.select_tile(match key {
+                        VK_LEFT => Some((charts.selected_tile().unwrap_or(0) + n - 1) % n),
+                        VK_RIGHT => Some((charts.selected_tile().unwrap_or(n - 1) + 1) % n),
                         _ => None,
-                    };
+                    });
                     InvalidateRect(self.h, null(), 0);
                 }
             } else {

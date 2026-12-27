@@ -777,6 +777,34 @@ public static class PulseSmoke {
                 Thread.Sleep(seconds*1000);
                 app.End("Logical processors + kernel 1s");
                 Capture(w,image);
+                var back=GetDlgItem(w,33);
+                Action<int> segment=x=>Send(w,0x201,1,(72*dpi/96<<16)|(x*dpi/96));
+                Action<string> shot=label=>{
+                    Thread.Sleep(125);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,label+".png"));
+                };
+                bool hasMap=(Options(w,2111)&3)==0;
+                if(hasMap){
+                    Check((Options(w,2111)&8)==0,"logical CPUs by default");
+                    segment(190);
+                    Check((Options(w,2111)&8)!=0,"physical core segment");
+                    app.Begin();
+                    Thread.Sleep(seconds*1000);
+                    app.End("Physical cores + kernel 1s");
+                    shot("cores");
+                    Send(w,0x201,1,(106*dpi/96<<16)|(31*dpi/96));
+                    shot("core");
+                    int highlight=TileEdge(w,dpi);
+                    segment(66);
+                    Check((Options(w,2111)&8)==0&&TileEdge(w,dpi)==highlight,"CPU 0 follows core selection");
+                    Post(back,0x100,0x20,1);
+                    Thread.Sleep(90);
+                    Check((Options(w,2111)&8)!=0&&TileEdge(w,dpi)==highlight,"Space regroups selected CPU");
+                    Options(w,2111,'c');
+                    Check((Options(w,2111)&8)==0,"restore logical CPU view by menu");
+                    Post(back,0x100,0x24,0);
+                    Wait(()=>TileEdge(w,dpi)!=highlight,"clear selection after regroup");
+                }
                 Check(SetWindowPos(w,IntPtr.Zero,0,0,485*dpi/96,340*dpi/96,0x16),"resize processor grid");
                 if((Options(w,29)&3)==0)SwitchTheme(w);
                 Thread.Sleep(150);
@@ -789,7 +817,31 @@ public static class PulseSmoke {
                     Wait(()=>TileEdge(w,dpi)!=edge,"select CPU 0");
                     int selected=TileEdge(w,dpi);
                     if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"selected.png"));
-                    var back=GetDlgItem(w,33);
+                    if(hasMap){
+                        segment(195);
+                        Check((Options(w,2111)&8)!=0,"group in minimum-size grid");
+                        shot("core-small");
+                        if(GetActiveProcessorCount(0xffff)>2){
+                            // Move through grouped tiles in both directions. The last
+                            // tile also exercises multi-digit labels in the narrow footer.
+                            Post(back,0x100,0x25,1);
+                            shot("core-last");
+                            Post(back,0x100,0x27,1);
+                            Wait(()=>TileEdge(w,dpi)==selected,"arrow keys wrap back to first core");
+                        }
+                        Check(Post(GetDlgItem(w,12),0xf5,0,0),"open processor menu");
+                        Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"processor menu");
+                        if(!String.IsNullOrEmpty(image)){
+                            Thread.Sleep(100);
+                            using(var b=Painted(MenuWindow(w)))b.Save(System.IO.Path.ChangeExtension(image,"core-menu.png"),System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                        Post(w,0x1f,0,0);
+                        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"close processor menu");
+                        Post(back,0x100,0x74,1);
+                        Thread.Sleep(220);
+                        Check((Options(w,2111)&8)!=0,"keep grouping across refresh");
+                        segment(66);
+                    }
                     Post(back,0x100,0x24,0);
                     Wait(()=>TileEdge(w,dpi)!=selected,"Home to track busiest");
                     Post(back,0x100,0x27,0);
@@ -801,11 +853,16 @@ public static class PulseSmoke {
                 Check((Options(w,47)&8)==0,"overview link");
                 Send(w,0x201,1,(140*dpi/96<<16)|(65*dpi/96));
                 Check((Options(w,47)&8)!=0 && (Options(w,48)&8)!=0,"CPU chart and overlay preference");
+                if(hasMap){
+                    Wait(()=>(Options(w,2111)&3)==0,"topology available again");
+                    segment(190);
+                }
                 Post(w,0x112,0xf020,0);
                 Wait(()=>IsIconic(w),"minimize processors");
                 Post(w,0x112,0xf120,0);
                 Wait(()=>!IsIconic(w),"restore processors");
                 Check((Options(w,47)&8)!=0 && (Options(w,48)&8)!=0,"restore grid and kernel mode");
+                if(hasMap)Wait(()=>(Options(w,2111)&8)!=0,"restore core grouping");
                 Check(PostContext(w,0x7b,w,100|(160<<16)),"open chart menu");
                 Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"chart menu");
                 Post(w,0x102,'p',1);
@@ -817,7 +874,7 @@ public static class PulseSmoke {
                 Wait(()=>IsWindowVisible(list)&&Count(list)>0,"return to live processes");
                 Send(w,0x111,47,0);
                 Check(!IsWindowVisible(list)&&(Options(w,47)&8)!=0,"processor command from list");
-                Console.WriteLine("Processor charts, modes, theme, resize, minimize and return passed.");
+                Console.WriteLine("Processor charts, modes, theme, resize, minimize and return passed. Physical core tests run = "+hasMap);
             }
         }finally{SetThreadDpiAwarenessContext(context);}
     }

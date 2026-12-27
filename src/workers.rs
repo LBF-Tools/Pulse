@@ -81,7 +81,8 @@ pub enum Request {
     Memory(u64),
     Traffic(u64),
     StopTraffic,
-    System(u64, bool),
+    // None for the overview, otherwise the cached logical processor count.
+    System(u64, Option<u32>),
     Watch(Key, u64),
     Path(std::sync::Weak<Key>),
     Lookup(crate::model::FileField, Vec<Key>),
@@ -113,7 +114,7 @@ pub enum Reply {
         u64,
         Instant,
         SystemSample,
-        Option<Vec<crate::watch::cpus::Times>>,
+        Option<crate::watch::cpus::Batch>,
     ),
     Watch(Key, u64, Result<crate::watch::Reading, &'static str>),
     Path(Key, Result<String, &'static str>, String),
@@ -567,11 +568,9 @@ impl ActionWorker {
                     Request::System(token, grid) => {
                         let at = Instant::now();
                         let sample = SystemSample::read();
-                        let cores = if grid {
-                            crate::watch::cpus::read(sample.cores)
-                        } else {
-                            None
-                        };
+                        let cores = grid.and_then(|cached| {
+                            crate::watch::cpus::Batch::read(sample.cores, cached)
+                        });
                         Reply::System(token, at, sample, cores)
                     }
                     Request::Watch(k, token) => Reply::Watch(k, token, crate::watch::read(k)),
