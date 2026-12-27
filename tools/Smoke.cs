@@ -260,7 +260,7 @@ public static class PulseSmoke {
             return hashes;
         }
     }
-    // Only the interval digit changes between 1 s and either slower cadence.
+    // Only the interval digit changes between 1 s and a slower cadence.
     enum Footer { Unknown, Fast, Slower }
     static Footer AutoFooter(IntPtr w,int[] fast){
         int[] current=StatusPixels(w);
@@ -277,7 +277,9 @@ public static class PulseSmoke {
     }
     // Each state has its own process. Test only the launched windows. A
     // session notification exercises Pulse's lock path without locking Windows.
-    public static void Endurance(string exe,int seconds){
+    [DllImport("kernel32")] static extern bool GetSystemTimes(out ulong idle,out ulong kernel,out ulong user);
+    public static void Endurance(string exe,int seconds,string baseline){
+        using(var reference=String.IsNullOrEmpty(baseline)?null:new Meter())
         using(var paused=new Meter())
         using(var locked=new Meter())
         using(var live=new Meter())
@@ -291,21 +293,39 @@ public static class PulseSmoke {
             live.Open(exe);
             Thread.Sleep(400);
             auto.Open(exe);
-            var meters=new[]{auto,live,paused,locked};
-            string[] labels={"Auto","Every 1 s","Minimized","Simulated lock"};
+            if(reference!=null){
+                Thread.Sleep(350);
+                reference.Open(baseline);
+                Console.WriteLine("Reference Auto build: "+baseline);
+            }
+            var meters=reference==null?new[]{auto,live,paused,locked}:new[]{auto,live,paused,locked,reference};
+            string[] labels={"Auto","Every 1 s","Minimized","Simulated lock","Reference Auto"};
             foreach(var m in meters){
                 Check(SetWindowPos(m.Window,new IntPtr(1),0,0,0,0,0x13),"lower fixture without activation");
+            }
+            if(reference!=null){
+                Send(reference.Window,6,1,0);
+                SetRate(reference.Window,0);
             }
             Send(auto.Window,6,1,0);
             SetRate(auto.Window,0);
             Thread.Sleep(6000);
             for(int i=0;i<meters.Length;i++)meters[i].Resources(labels[i]+" start");
+            ulong idle,kernel,user;
+            bool available=GetSystemTimes(out idle,out kernel,out user)&&GetActiveProcessorCount(0xffff)<=64;
             foreach(var m in meters)m.Begin();
             var timer=Stopwatch.StartNew();
             for(int until=Math.Min(60,seconds);;until=Math.Min(until+60,seconds)){
                 int delay=until*1000-(int)timer.ElapsedMilliseconds;
                 if(delay>0)Thread.Sleep(delay);
                 Console.WriteLine("Cumulative measurements at {0} s",until);
+                ulong idleNow,kernelNow,userNow;
+                if(available && GetSystemTimes(out idleNow,out kernelNow,out userNow)){
+                    double total=(kernelNow-kernel)+(userNow-user);
+                    if(total>0 && idleNow>=idle && idleNow-idle<=total)
+                        Console.WriteLine("Desktop CPU {0:F1}% over this interval",100*(1-(idleNow-idle)/total));
+                    idle=idleNow;kernel=kernelNow;user=userNow;
+                }
                 bool valid=true;
                 for(int i=0;i<meters.Length;i++){
                     valid&=meters[i].End(labels[i],false,meters[i]==paused,true);
@@ -361,7 +381,7 @@ public static class PulseSmoke {
                 }
                 app.End("Auto");
                 live.End("Fixed 1s");
-                Console.WriteLine("Slower footer (3 or 5 s) observed on {0} of {1} checks, {2} unrecognized.",slow,seconds,unknown);
+                Console.WriteLine("Slower footer (3, 5 or 7 s) observed on {0} of {1} checks, {2} unrecognized.",slow,seconds,unknown);
                 // Re-establish foreground policy if Windows switched focus
                 // during the measurement, then wait for a verified slow label.
                 Send(w,6,1,0);
@@ -4569,6 +4589,61 @@ public static class PulseSmoke {
         Send(w,0,0,0);
         return watch.Elapsed.TotalMilliseconds;
     }
+    // Drive only the fixture's controls. Time through the UI thread's
+    // completed paint, excluding Desktop Window Manager composition.
+    public static double[][] InteractionTimes(string exe,int samples,bool live){
+        var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                if(!live)SetRate(w,3);
+                var head=Send(list,0x101f,0,0);
+                Check(head!=IntPtr.Zero,"missing process header");
+                Action sort=()=>{
+                    int pt=(10<<16)|(Send(list,0x101d,0,0).ToInt32()+12);
+                    Send(head,0x201,1,pt);
+                    Send(head,0x202,0,pt);
+                };
+                Action finish=()=>{
+                    Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"finish interaction paint");
+                    Send(w,0,0,0);
+                };
+                var times=new[]{new double[samples],new double[samples],new double[samples]};
+                sort();
+                for(int i=-2;i<samples;i++){
+                    SetText(edit,12,0,"pid:4294967295");
+                    Check(Count(list)==0,"reset selection");
+                    SetText(edit,12,0,"");
+                    int all=Count(list);
+                    Check(all>4 && Selected(list)<0,"reset process filter");
+                    Send(list,0x1013,all/2,0);
+                    finish();
+                    var t=Stopwatch.StartNew();
+                    Check(Post(edit,0x102,'p',1),"post filter");
+                    while(SearchText(edit)!="p"||Count(list)>=all){
+                        Check(t.ElapsedMilliseconds<5000,"search did not settle");
+                        Thread.Yield();
+                    }
+                    finish();
+                    double filter=t.Elapsed.TotalMilliseconds;
+                    int count=Count(list);
+                    Check(count>3 && count<all,"expected matching processes");
+                    var select=FirstUse(w,edit,0x28,()=>Selected(list)==0 && IsWindowVisible(GetDlgItem(w,13)),exe);
+                    t.Restart();
+                    sort();
+                    finish();
+                    double reverse=t.Elapsed.TotalMilliseconds;
+                    // Reversing the PID order moves the same selected instance
+                    // to the opposite end. PID 0, if present, always sorts last.
+                    int position=Selected(list),total=Count(list);
+                    Check(position>=total-2 && position<total,"PID reversal lost selection at "+position+" of "+total);
+                    if(i>=0){times[0][i]=filter;times[1][i]=select;times[2][i]=reverse;}
+                }
+                return times;
+            }
+        }finally{SetThreadDpiAwarenessContext(old);}
+    }
     static void WithLaunchFilter(string exe,string query,bool stall,Action<Process,IntPtr,IntPtr,IntPtr,Stopwatch> inspect){
         using(var p=new Process()){
             p.StartInfo=new ProcessStartInfo(exe,"--search \""+query+"\""){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
@@ -4587,7 +4662,7 @@ public static class PulseSmoke {
             }
         }
     }
-    public static void CheckLaunchFilter(string exe,string trace,int runs,string image){
+    public static void CheckLaunchFilter(string exe,string trace,int runs,string image,bool showSamples){
         var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
             Action<IntPtr,string> shot=(w,name)=>{if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,name+".png"));};
@@ -4658,6 +4733,7 @@ public static class PulseSmoke {
                     }finally{stop.Set();busy.Join();}
                 }
             }
+            if(showSamples)Console.WriteLine("Busy PID samples (ms) "+String.Join(" ",Array.ConvertAll(timings,v=>v.ToString("F2"))));
             Array.Sort(timings);
             Console.WriteLine("Busy PID first positive CPU row | {0} launches | median {1:F1} ms | p95 {2:F1} ms | max {3:F1} ms",runs,(timings[(runs-1)/2]+timings[runs/2])/2,timings[(int)Math.Ceiling(runs*0.95)-1],timings[runs-1]);
         }finally{SetThreadDpiAwarenessContext(old);}

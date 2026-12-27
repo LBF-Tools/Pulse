@@ -1,6 +1,149 @@
 use super::*;
 use std::hint::black_box;
 
+// Advance a synthetic clock. This exercises the real model but does not
+// substitute for a wall-clock Windows handle and private-memory soak.
+#[test]
+#[ignore = "accelerated process churn, run with --release"]
+fn replay_churn() {
+    fn report(name: &str, mut values: Vec<Duration>) {
+        values.sort_unstable();
+        let us =
+            |percent: usize| values[(percent * values.len()).div_ceil(100) - 1].as_secs_f64() * 1e6;
+        println!(
+            "{name}: {} samples, median {:.2} us, p95 {:.2} us, max {:.2} us",
+            values.len(),
+            us(50),
+            us(95),
+            us(100)
+        );
+    }
+    let long = "long ".repeat(48);
+    let names = [
+        "host.exe",
+        "برنامه.exe",
+        "浏览器.exe",
+        "host.exe",
+        "editor.exe",
+        long.as_str(),
+    ];
+    for n in [300usize, 1000, 5000] {
+        let start = Instant::now();
+        let mut at = start;
+        let mut view = View::default();
+        let mut deltas = Deltas::default();
+        let mut exits = exits::ExitLog::default();
+        let mut sort = Vec::new();
+        let mut filter = Vec::new();
+        let mut select = Vec::new();
+        let mut rows: Vec<_> = (0..n)
+            .map(|i| Row {
+                name: names[i % names.len()].into(),
+                search: names[i % names.len()].into(),
+                key: Key {
+                    pid: 1000 + i as u32,
+                    born: 1,
+                },
+                ..Default::default()
+            })
+            .collect();
+        let mut recycled = rows.clone();
+        let mut elapsed = 0u64;
+        let mut step = 0;
+        while elapsed < 7200 {
+            let gap = match step % 600 {
+                599 => 8,
+                598 => 7,
+                _ => 1,
+            };
+            elapsed += gap;
+            at += Duration::from_secs(gap);
+            let slot = (step * 37) % n;
+            let lost = rows[slot].key;
+            rows[slot].key.born = 2 + step as u64;
+            for (i, row) in rows.iter_mut().enumerate() {
+                row.memory = Some((((i * 7919 + step) % 10007) as u64) << 12);
+                row.ticks = (i != n - 1).then_some(elapsed * (i as u64 + 1));
+                row.io = Some([elapsed, elapsed * 2]);
+            }
+            deltas.update(&mut rows, at, 4, None);
+            assert!(
+                rows[slot].cpu.is_none() && rows[slot].io.is_none() && rows[slot].peak.is_none()
+            );
+            assert!(rows[n - 1].cpu.is_none());
+            assert_eq!(deltas.old.len(), n - 1);
+            let stable = if slot == 0 { 1 } else { 0 };
+            assert_eq!(rows[stable].cpu.is_some(), step > 0 && gap < 8);
+            let kept = Identity::Process(rows[stable].key);
+            let next = Snapshot {
+                rows,
+                at,
+                cpu: None,
+                ram: None,
+                fallback: false,
+            };
+            exits.observe(view.snap.as_ref(), &next);
+            assert!(exits.len() <= 60);
+            assert_eq!(exits.len() == 0, step == 0 || gap >= 8);
+            if let Some(old) = view.snap.replace(next) {
+                recycled = old.rows;
+            }
+            view.sort = step % 4;
+            view.desc = step % 8 < 4;
+            let clock = Instant::now();
+            view.rebuild();
+            sort.push(clock.elapsed());
+            assert_eq!(view.order.len(), n);
+            // Independently check the whole projection, including ties and
+            // unavailable CPU values, outside the timed operations.
+            let snapshot = view.snap.as_ref().unwrap();
+            assert!(view.order.windows(2).all(|pair| {
+                let left = &snapshot.rows[pair[0]];
+                let right = &snapshot.rows[pair[1]];
+                let order = match view.sort {
+                    0 => left.name.cmp(&right.name),
+                    1 => left.key.pid.cmp(&right.key.pid),
+                    2 => match (left.cpu, right.cpu) {
+                        (Some(a), Some(b)) => a.total_cmp(&b),
+                        (Some(_), None) => return true,
+                        (None, Some(_)) => return false,
+                        (None, None) => Ordering::Equal,
+                    },
+                    _ => left.memory.cmp(&right.memory),
+                };
+                match order {
+                    Ordering::Less => !view.desc,
+                    Ordering::Greater => view.desc,
+                    Ordering::Equal => left.key < right.key,
+                }
+            }));
+            let clock = Instant::now();
+            let found = view.find(&kept).unwrap();
+            select.push(clock.elapsed());
+            assert_eq!(view.identity(found), Some(kept));
+            assert_eq!(view.find(&Identity::Process(lost)), None);
+            let term = names[step % 5];
+            view.filter.push_str(term);
+            let clock = Instant::now();
+            view.refilter();
+            filter.push(clock.elapsed());
+            let expected = (0..n).filter(|i| names[i % names.len()] == term).count();
+            assert_eq!(view.matches, expected);
+            assert!((0..expected).all(|i| view.row(i).unwrap().name == term));
+            view.filter.clear();
+            // The spare buffer is one tick behind. Carry over the replaced
+            // key so there is exactly one new process in the next snapshot.
+            recycled[slot].key = view.snap.as_ref().unwrap().rows[slot].key;
+            rows = std::mem::take(&mut recycled);
+            step += 1;
+        }
+        println!("{n} rows, {elapsed} simulated seconds, {step} replacements");
+        report("rebuild and sort", sort);
+        report("filter", filter);
+        report("locate selection", select);
+    }
+}
+
 fn median_us(repeats: usize, mut run: impl FnMut()) -> f64 {
     run();
     let mut samples = [0.; 7];

@@ -45,9 +45,22 @@ pub(super) unsafe fn draw(dc: HDC, s: &str, mut r: RECT, font: HFONT, c: u32, al
     }
     SelectObject(dc, font);
     SetTextColor(dc, c);
+    // UTF-8 byte length bounds the UTF-16 unit count. Keep the trailing
+    // zero for DrawTextW and allocate only for long names and paths.
+    let mut short = [0u16; 96];
+    let long;
+    let label = if s.len() < short.len() {
+        for (slot, unit) in short.iter_mut().zip(s.encode_utf16()) {
+            *slot = unit;
+        }
+        short.as_ptr()
+    } else {
+        long = wide(s);
+        long.as_ptr()
+    };
     DrawTextW(
         dc,
-        wide(s).as_ptr(),
+        label,
         -1,
         &mut r,
         DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | align,
@@ -1029,6 +1042,7 @@ impl Canvas<'_> {
                 "Compatibility mode"
             } else if a.pace == Pace::Auto && a.active_window {
                 match a.auto_seconds {
+                    7 => "Auto · 7 s refresh",
                     5 => "Auto · 5 s refresh",
                     3 => "Auto · 3 s refresh",
                     _ => "Auto · 1 s refresh",

@@ -1,0 +1,83 @@
+# Run from a normal Windows desktop using Windows PowerShell. Tests open
+# disposable windows, including a deliberately unresponsive child fixture.
+param(
+    [ValidateSet('All','Model','Desktop','Endurance')][string]$Suite = 'All',
+    [string]$Baseline,
+    [switch]$Quick
+)
+$ErrorActionPreference = 'Stop'
+if ($Baseline) { $Baseline = (Resolve-Path -LiteralPath $Baseline).Path }
+Push-Location (Split-Path -Parent $PSScriptRoot)
+try {
+    $folder = [IO.Directory]::CreateDirectory((Join-Path $PWD 'artifacts\acceptance'))
+    $log = Join-Path $folder.FullName ("{0}-{1}-{2}.txt" -f (Get-Date -Format 'yyyyMMdd-HHmmss'),$Suite,$PID)
+    $shell = (Get-Command powershell.exe -CommandType Application | Select-Object -First 1).Source
+    function Write-PulseResult([string]$Text) {
+        Add-Content -LiteralPath $log -Value $Text -Encoding UTF8
+        Write-Output $Text
+    }
+    function Invoke-PulseCheck([string]$Program,[string[]]$Arguments) {
+        Write-PulseResult ("`n> {0} {1}" -f [IO.Path]::GetFileName($Program),($Arguments -join ' '))
+        # Cargo reports build progress on stderr even on success. Use its
+        # exit status, preserving both streams for later inspection.
+        $previous = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & $Program @Arguments 2>&1 | ForEach-Object { Write-PulseResult $_.ToString() }
+            $status = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $previous }
+        Write-PulseResult "Exit $status"
+        if ($status -ne 0) { throw "Check failed. See $log" }
+    }
+    function Invoke-PulseDesktopCheck([string]$Name,[string[]]$Options) {
+        # Isolate Add-Type and the fixture definitions between checks.
+        Invoke-PulseCheck $shell (@('-NoProfile','-File',"tools\$Name.ps1",'-Exe',$exe) + $Options)
+    }
+    Write-PulseResult ("Pulse {0} checks | {1:o} | quick = {2} | {3} | {4} logical processors" -f $Suite,(Get-Date),$Quick.IsPresent,[Environment]::OSVersion.Version,[Environment]::ProcessorCount)
+    Write-PulseResult "Log file $log"
+    $cargo = (Get-Command cargo.exe -CommandType Application | Select-Object -First 1).Source
+    if ($Suite -in 'All','Model') {
+        Invoke-PulseCheck $cargo @('fmt','--check')
+        Invoke-PulseCheck $cargo @('clippy','--offline','--locked','--all-features','--all-targets','--','-D','warnings')
+        $test = @('test','--offline','--locked','--release')
+        Invoke-PulseCheck $cargo ($test + '--quiet')
+        foreach ($case in 'replay_churn','bracket_collectors') {
+            Invoke-PulseCheck $cargo ($test + @($case,'--','--ignored','--nocapture'))
+            if (!(Select-String -LiteralPath $log -SimpleMatch "::$case ... ok" -Quiet)) {
+                throw "No passing test found for $case. See $log"
+            }
+        }
+    }
+    if ($Suite -ne 'Model') {
+        $build = @('build','--release','--offline','--locked')
+        Invoke-PulseCheck $cargo $build
+        $exe = (Resolve-Path -LiteralPath 'target\release\pulse.exe').Path
+        $digest = (Get-FileHash -LiteralPath $exe).Hash
+        Write-PulseResult ("Pulse {0} | {1} bytes | SHA-256 {2}" -f (Get-Item $exe).VersionInfo.ProductVersion,(Get-Item $exe).Length,$digest)
+    }
+    if ($Suite -in 'All','Desktop') {
+        Invoke-PulseCheck $cargo ($build + @('--features','startup-trace','--target-dir','target\trace'))
+        $runs = if ($Quick) { '5' } else { '50' }
+        $samples = if ($Quick) { '10' } else { '100' }
+        Invoke-PulseDesktopCheck 'startup' @('-Runs',$runs,'-Search','-Modules','-ShowSamples')
+        Invoke-PulseDesktopCheck 'launch-filter' @('-Trace','target\trace\release\pulse.exe','-Runs',$runs,'-ShowSamples')
+        Invoke-PulseDesktopCheck 'interactions' @('-Samples',$samples,'-ShowSamples')
+        Invoke-PulseDesktopCheck 'interactions' @('-Samples',$samples,'-ShowSamples','-Live')
+        Invoke-PulseDesktopCheck 'startup-layout' @()
+        Invoke-PulseDesktopCheck 'smoke' @('-CheckPaint','-Seconds','1')
+        Invoke-PulseDesktopCheck 'resize' @('-SettleMs','0')
+        foreach ($name in 'menus','navigation','sampling','manual','identity','windows','responsiveness','spikes','exits','tray') {
+            Invoke-PulseDesktopCheck $name @()
+        }
+    }
+    if ($Suite -in 'All','Endurance') {
+        $seconds = if ($Quick) { '30' } else { '600' }
+        $options = @('-Seconds',$seconds)
+        if ($Baseline) { $options += @('-Baseline',$Baseline) }
+        Invoke-PulseDesktopCheck 'endurance' $options
+    }
+    if ($Suite -ne 'Model' -and (Get-FileHash -LiteralPath $exe).Hash -ne $digest) {
+        throw 'Release binary changed during the checks.'
+    }
+    Write-PulseResult "Completed $Suite checks. Compare measured timings with research.html on equivalent hardware."
+} finally { Pop-Location }

@@ -21,7 +21,9 @@ Recover a frozen window
 Keep the list steady
   Pause holds process rows while the two overview graphs continue.
   Press F5 for one fresh reading. Press Pause again to resume.
-  Auto reduces background sampling. Minimize to stop normal collection.
+  Auto can space out process scans by up to seven seconds when scans
+  are expensive. Choose Every 1 s to follow short-lived processes.
+  Minimize to stop normal collection.
   If you enable the tray meter, it keeps sampling system CPU and memory.
 
 Customize this session

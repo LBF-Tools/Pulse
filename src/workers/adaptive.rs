@@ -5,6 +5,9 @@ const SETTLE: Duration = Duration::from_secs(6);
 const QUIET_START: Duration = Duration::from_secs(3);
 const FOLLOW_UP: Duration = Duration::from_secs(2);
 const MAX_GAP: Duration = Duration::from_secs(5);
+// Leave one second of scheduling headroom before the 8 s delta cutoff.
+const EXTENDED: Duration = Duration::from_secs(7);
+const HEAVY: Duration = Duration::from_millis(15);
 const JUMP: f64 = 12.;
 // A wavering load must not keep an unattended window doing a full scan
 // every second. Allow an initial burst, then earn one scan per three seconds.
@@ -72,6 +75,13 @@ impl Adaptive {
         let [a, b, c] = self.costs;
         a.min(b).max(a.max(b).min(c))
     }
+    fn max_gap(&self) -> Duration {
+        if self.scan_cost() >= HEAVY {
+            EXTENDED
+        } else {
+            MAX_GAP
+        }
+    }
     // Keep fast readings during sustained input, but avoid paying for six
     // scans after an isolated click on a machine with costly process queries.
     // Never cut short an existing F5, startup or missing-counter grace period.
@@ -112,7 +122,8 @@ impl Adaptive {
             || before
                 .zip(self.load)
                 .is_some_and(|(a, b)| b - a >= 25. || (a < 85. && b >= 85.));
-        let gap = last.map_or(MAX_GAP, |t| now.saturating_duration_since(t));
+        let max_gap = self.max_gap();
+        let gap = last.map_or(max_gap, |t| now.saturating_duration_since(t));
         let announced = Duration::from_secs(self.seconds);
         // A quiet transition may have been suppressed by the budget on
         // the preceding probe. Publish by the promised deadline regardless.
@@ -121,7 +132,7 @@ impl Adaptive {
         }
         let cost = self.scan_cost();
         let costly = cost >= COSTLY;
-        let refill = if cost >= VERY_COSTLY { MAX_GAP } else { REFILL };
+        let refill = if cost >= VERY_COSTLY { max_gap } else { REFILL };
         // An unattended launch can finish warming up early. Explicit input,
         // missing data and F5 always get the full six seconds via wake().
         if let Some(at) = self.startup {
@@ -141,15 +152,15 @@ impl Adaptive {
             if self.credit < refill && !urgent && gap < refill.min(announced) {
                 return false;
             }
-            // A quiet five-second scan leaves credit for a sudden spike.
+            // A quiet full-interval scan leaves credit for a sudden spike.
             // Sustained pressure spends credit even at the longest interval.
-            if gap < MAX_GAP || (costly && !self.slow) {
+            if gap < max_gap || (costly && !self.slow) {
                 self.credit = self.credit.saturating_sub(refill);
             }
         }
         self.seconds = if self.slow {
-            MAX_GAP.as_secs()
-        } else if self.credit < refill {
+            max_gap.as_secs()
+        } else if now >= self.budget_at && self.credit < refill {
             refill.as_secs()
         } else {
             1
@@ -223,7 +234,9 @@ impl Adaptive {
         self.slow = now >= self.active_until;
         // Publish one complete reading on each transition, including the
         // very first slow tick. Thereafter skip only the intervening ones.
-        !self.slow || entering || last.is_none_or(|t| now.saturating_duration_since(t) >= MAX_GAP)
+        !self.slow
+            || entering
+            || last.is_none_or(|t| now.saturating_duration_since(t) >= self.max_gap())
     }
 }
 
@@ -278,7 +291,7 @@ mod tests {
                     scans.push(i);
                     last = Some(now);
                 }
-                assert!(now.duration_since(last.unwrap()) < MAX_GAP);
+                assert!(now.duration_since(last.unwrap()) < a.max_gap());
             }
             if case == 0 {
                 assert_eq!(scans, [0, 1, 2, 3, 8, 13]);
@@ -406,7 +419,7 @@ mod tests {
                 scans.push(i);
                 last = Some(now);
             }
-            assert!(now.duration_since(last.unwrap()) < MAX_GAP);
+            assert!(now.duration_since(last.unwrap()) < a.max_gap());
         }
         assert_eq!(
             scans,
@@ -646,7 +659,7 @@ mod tests {
     #[test]
     fn expensive_queries_back_off_only_when_unattended() {
         let start = Instant::now();
-        for (cost, target) in [(4, 1), (5, 3), (9, 3), (10, 5), (30, 5)] {
+        for (cost, target) in [(4, 1), (5, 3), (9, 3), (10, 5), (14, 5), (15, 7), (30, 7)] {
             let mut a = Adaptive::new(start);
             let mut last = None;
             let mut scans = Vec::new();
@@ -682,18 +695,49 @@ mod tests {
     }
 
     #[test]
+    fn heavy_scans_keep_deadlines_and_recover() {
+        let start = Instant::now();
+        let mut a = Adaptive::new(start);
+        let mut last = None;
+        let mut scans = Vec::new();
+        for i in 0..=27 {
+            let now = start + Duration::from_secs(i);
+            if a.sample(now, last, Some(sample(i))) {
+                last = Some(now);
+                scans.push(i);
+                a.record_scan(if (3..=13).contains(&i) {
+                    HEAVY
+                } else {
+                    VERY_COSTLY
+                });
+            }
+        }
+        // The second slow measurement cannot delay a promised 5 s scan.
+        // Two cheaper measurements retire the longer interval immediately.
+        assert_eq!(scans, [0, 1, 2, 3, 8, 13, 20, 27]);
+        assert_eq!(a.max_gap(), MAX_GAP);
+        a.record_scan(HEAVY);
+        a.record_scan(HEAVY);
+        a.interact(start + Duration::from_secs(28));
+        assert!(a.sample(start + Duration::from_secs(28), last, Some(sample(28))));
+        assert_eq!(a.seconds, 1);
+    }
+
+    #[test]
     fn expensive_budget_preserves_emergencies_and_missing_readings() {
         let start = Instant::now();
-        for case in 0..5 {
+        for case in 0..10 {
+            let cost = if case < 5 { VERY_COSTLY } else { HEAVY };
+            let case = case % 5;
             let mut a = Adaptive::new(start);
             let mut last = None;
             for i in 0..=3 {
                 let now = start + Duration::from_secs(i);
                 assert!(a.sample(now, last, Some(sample(i))));
-                a.record_scan(VERY_COSTLY);
+                a.record_scan(cost);
                 last = Some(now);
             }
-            assert_eq!(a.seconds, 5);
+            assert_eq!(a.seconds, a.max_gap().as_secs());
             let mut r = sample(4);
             match case {
                 0 => r.cpu.0 -= 25,
@@ -763,7 +807,7 @@ mod tests {
         let start = Instant::now();
         // Compare isolated navigation keys with the original six-second
         // wake on identical probes. Full scans include the initial reading.
-        for ms in [4, 5, 10] {
+        for ms in [4, 5, 10, 20] {
             let replay = |short: bool| {
                 let mut a = Adaptive::new(start);
                 let mut last = None;
@@ -785,7 +829,7 @@ mod tests {
                         a.record_scan(Duration::from_millis(ms));
                         last = Some(now);
                     }
-                    assert!(now.duration_since(last.unwrap()) < MAX_GAP);
+                    assert!(now.duration_since(last.unwrap()) < a.max_gap());
                 }
                 scans
             };
@@ -795,7 +839,7 @@ mod tests {
                 replay(true)
             );
         }
-        for scan_ms in [None, Some(0), Some(5), Some(10)] {
+        for scan_ms in [None, Some(0), Some(5), Some(10), Some(20)] {
             let mut a = Adaptive::new(start);
             let mut last = None;
             let mut scans = 0;
@@ -813,7 +857,7 @@ mod tests {
                     }
                     last = Some(now);
                 }
-                assert!(now.duration_since(last.unwrap()) < MAX_GAP);
+                assert!(now.duration_since(last.unwrap()) < a.max_gap());
             }
             eprintln!(
                 "simulated scan ms = {scan_ms:?}: {scans} scans across {} probes",

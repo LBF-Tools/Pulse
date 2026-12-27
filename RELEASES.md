@@ -80,6 +80,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.64.0 | Source | Disk response time | 988,672 | `c95eb916484b213b8aff38f1ec199ee4127374a31466fa24e6c568cbca2e2c91` |
 | 0.65.0 | Source | Disk active time | 992,256 | `b7a188a5523d4b4fa78aa442b6b1fae55c49ee8c06dd4d2e18024f2557363dbb` |
 | 0.66.0 | Source | Filtered launch and release checks | 994,304 | `a93398dd226ff937edd36c0d8ca2fc7b6df021a5c0b9c1df0f5e7f2746c7066b` |
+| 0.67.0 | Source | Adaptive refresh and milestone checks | 994,816 | `75a2e53f7e4fc38a5e1cdbfa3c878f80f87d1e06fd25bb0758278eebc049778c` |
 
 ## Earliest build evidence
 

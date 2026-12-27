@@ -1084,7 +1084,7 @@ impl App {
     fn interval(&self) -> Duration {
         match self.process_pace() {
             Pace::Auto => Duration::from_secs(self.auto_seconds),
-            // Give manual actions the same freshness limit as the slowest
+            // Give manual actions the same freshness limit as the five-second
             // automatic setting, even though no timer will trigger a scan.
             pace => pace.period().unwrap_or(Duration::from_secs(5)),
         }

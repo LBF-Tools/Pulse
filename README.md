@@ -1,10 +1,10 @@
-# Pulse 0.66
+# Pulse 0.67
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Extract the [portable ZIP](dist/Pulse-0.66.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+Extract the [portable ZIP](dist/Pulse-0.67.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
 
 To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
 
@@ -603,17 +603,18 @@ Shading highlights higher usage in the CPU, working set and peak CPU columns. Me
 
 **Auto refresh** takes a second reading after about 250 ms, then checks total CPU and available physical memory every second in the foreground. The footer shows the current interval between full process scans. Clicks, key presses and scrolling restore one-second scans for six seconds on fast systems. When the median of the last three scan times reaches 5 ms, ordinary input requests two seconds instead. Further input extends the fast period. F5 requests an immediate scan and keeps the full six seconds, even if you click again. While the window is inactive, Auto uses five-second scans.
 
-Without input, Pulse can slow down after three seconds when CPU stays below 15% with no pressure or when collecting the process table is expensive. Otherwise the initial fast period lasts at least six seconds. Quiet periods use five-second scans. When the load fluctuates, Pulse uses the median elapsed time of the last three successful Auto scans to decide how often to refresh the rows.
+Without input, Pulse can slow down after three seconds when CPU stays below 15% with no pressure or when collecting the process table is expensive. Otherwise the initial fast period lasts at least six seconds. Quiet periods use five-second scans, extending to seven seconds when the median scan takes at least 15 ms. When the load fluctuates, Pulse uses the median elapsed time of the last three successful Auto scans to decide how often to refresh the rows.
 
 | Recent collection time | How Auto handles repeated activity without input |
 | --- | --- |
 | Under 5 ms | Allow a burst of two scans, then earn one scan every three seconds |
 | 5 to under 10 ms | Allow one scan at a time, replenished every three seconds |
-| 10 ms or longer | Allow one scan at a time, replenished every five seconds |
+| 10 to under 15 ms | Allow one scan at a time, replenished every five seconds |
+| 15 ms or longer | Allow one scan at a time, replenished every seven seconds |
 
 A CPU rise of 12 percentage points, high CPU (60% or more) or a drop of 256 MiB in available memory requests faster scans. A CPU rise of 25 points, crossing into 85% CPU or losing at least 1 GiB of available memory triggers a full scan on that probe regardless of the interval. Missing counters restore one-second sampling. An isolated spike can settle after a follow-up when CPU drops back to within six points of the previous reading. High CPU can also settle after eight seconds within an eight-point range.
 
-In foreground Auto mode the two overview graphs update every second, even when the process list refreshes every three or five seconds. The header shows the latest system reading. Process rows still show averages between full scans. A graph update alone cannot refresh a process action or assign a spike to a particular process.
+In foreground Auto mode the two overview graphs update every second, even when the process list refreshes every three, five or seven seconds. The header shows the latest system reading. Process rows still show averages between full scans. A graph update alone cannot refresh a process action or assign a spike to a particular process.
 
 Choose **Every 1 s** to monitor short spikes or when pinning Pulse above another window. Auto can miss a short-lived process or average out an individual CPU spike that barely changes the system total. Choose **Every 5 s** for consistent lower overhead. The fixed modes bypass the extra checks. F5 requests a fresh sample in any mode. The refresh setting lasts until you exit.
 
@@ -621,7 +622,7 @@ Choose **Every 1 s** to monitor short spikes or when pinning Pulse above another
 
 | Refresh choice | Process rows | CPU and memory graphs |
 | --- | --- | --- |
-| Auto refresh | Every 1, 3 or 5 seconds | Every second in the foreground |
+| Auto refresh | Every 1, 3, 5 or 7 seconds | Every second in the foreground |
 | Every 1 s or Every 5 s | At the selected interval | At the selected interval |
 | Pause list | Held until refresh | Every second |
 | Manual · F5 | Held until refresh | Held until refresh |
@@ -705,6 +706,20 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\profile.ps1 -Interact -Baseline .\artifacts\v0.55.0\Pulse.exe -Seconds 21
 ```
 
+### Run the milestone checks
+
+Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project directory after fetching the locked dependencies. It runs the model tests, builds standard and diagnostic binaries, drives disposable Windows fixtures, then measures resource use for ten minutes. Keep the desktop available and leave the test windows open. The runner writes a timestamped log under `artifacts\acceptance`. It records benchmark values separately from functional pass or fail results.
+
+| Option | Scope |
+|---|---|
+| `-Suite Model` | Formatting, Clippy, release tests, accelerated churn and ten comparisons of native and Win32 counters |
+| `-Suite Desktop` | 50 warm launches, 50 busy-process launches, 100 trials per interaction with held and live rows, layout, navigation and recovery |
+| `-Suite Endurance` | Auto, fixed one-second refresh, minimized and simulated session lock in separate processes |
+| `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
+| `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
+
+The automated checks use a synthetic clock for two hours of process churn. A real two-hour soak requires a separate run. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
+
 The portable output is `target\release\pulse.exe`. The tests include a live snapshot cross-check and a force-end check against a disposable child of the test binary. The ignored sleeper is the child fixture. The optional collector microbenchmark runs with `cargo test --release --locked profile_collection -- --ignored --nocapture`.
 
 The smoke script needs an interactive Windows desktop and Windows PowerShell. It launches a test instance and a temporary family of three PulseFixture processes to check tree and group navigation. It checks theme switching and restoration when high contrast is off. It measures one-second and five-second refresh in List and samples both other views at one second, then checks minimize and restore. With `-CheckPaint`, keep the window unobstructed. A fixture touches 16 MiB of memory and the test checks that the working set column changes while the PID column stays stable. The fixture then starts standby threads in its children, moving them ahead of their selected parent in a thread-count sort. The test compares the live rows with a full repaint after each move and after keyboard selection changes.
@@ -743,6 +758,50 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Adaptive refresh and milestone checks in 0.67
+
+[Portable Windows x64 ZIP](dist/Pulse-0.67.0-win-x64.zip) · [Executable](artifacts/v0.67.0/Pulse.exe) · [Layout](artifacts/v0.67.0/layout.png) · [Verification log](artifacts/v0.67.0/verification.txt) · [Source archive](artifacts/v0.67.0/source.zip)
+
+Auto now allows seven seconds between unattended process scans when the median of the last three scans reaches 15 ms. The footer shows the interval. Input, F5 and urgent system changes still trigger faster updates. On a foreground process page, CPU and memory graphs keep their one-second probes. Use **Every 1 s** to catch more short-lived processes. Short labels also use stack storage during painting. Two rounds of repaint measurements were mixed, so there is no clear rendering speedup.
+
+### Results on this desktop
+
+Windows 11 Pro build 26100, Core i9-14900K, 32 logical processors, 31.7 GiB of usable RAM. These are local observations under changing desktop load. The [research plan](research.html#tests) also calls for controlled workloads and different hardware.
+
+| Check | Trials | Median | p95 |
+|---|---:|---:|---:|
+| Warm launch to visible filtered list after typing `p` | 50 | 116.0 ms | 218.6 ms |
+| Warm launch to first positive CPU result for a busy PID | 50 | 335.3 ms | 494.4 ms |
+| Filter during live refresh | 100 | 6.21 ms | 18.01 ms |
+| Select during live refresh | 100 | 3.98 ms | 9.29 ms |
+| Reverse PID sort during live refresh | 100 | 4.64 ms | 10.68 ms |
+
+The live interaction fixture scrolls the table, types a character, selects the first result and reverses the PID order. It checks where the selection lands and waits for Win32 paint completion. The timing excludes desktop composition. The table uses the second interaction run. At p95, the first live run took 15.86 ms to filter, 12.32 ms to select and 11.97 ms to sort. The repeat overlapped a Rust test build. Neither run attempted to hold desktop load constant.
+
+### Ten-minute resource use
+
+Five separate processes ran side by side. Both Auto windows used foreground policy. The lock fixture received a session notification while the physical desktop stayed unlocked.
+
+| Build and mode | CPU time per second | Final private memory | Final working set |
+|---|---:|---:|---:|
+| 0.67 Auto | 5.47 ms | 4.39 MiB | 17.36 MiB |
+| 0.66 Auto | 5.70 ms | 4.42 MiB | 17.37 MiB |
+| 0.67 Every 1 s | 18.15 ms | 4.41 MiB | 17.41 MiB |
+| 0.67 minimized | 0.00 ms | 3.65 MiB | 15.33 MiB |
+| 0.67 simulated lock | 0.00 ms | 3.65 MiB | 15.36 MiB |
+
+Auto used about 70% less CPU time than fixed one-second refresh and 4% less than the previous Auto build in this run. The latter difference needs more trials to establish a trend. Both visible modes exceeded 5 ms/s. The fixed rate spent 17.03 ms/s in kernel time. Private memory stayed well under 25 MiB. Visible instances gained three handles over the run. Both held lists excluded a later process until restore or simulated unlock. Their reported zeros reflect timer precision.
+
+### Correctness and coverage
+
+The reference check compared only matching PIDs and creation times in three consecutive snapshots. Across two ten-round runs, all 9,444 matched Win32 CPU and I/O totals fell inside the surrounding native readings. Three working sets fell outside the larger of 1 MiB or 5% tolerance. Memory can change in either direction between reads. The log includes both comparison runs.
+
+The accelerated replay covers 7,200 simulated seconds at each of 300, 1,000 and 5,000 rows. It replaces 7,057 process instances per size, exercises duplicate names, Persian and Chinese text, unavailable counters and sampling gaps, and checks sorting, filtering, selection, recent exits and CPU history across PID reuse. It uses no external processes and cannot measure Windows resource retention over two hours.
+
+All 216 regular Rust tests passed. Windows checks covered all 13 sidebar pages, 1,120 live resize comparisons, both themes, menu cancellation, a two-second collector stall, stalled-window recovery, sibling window survival, same-name processes, recent exits, CPU history, manual refresh and tray recovery. The unsigned executable is 994,816 bytes. The entire portable package is 999,903 bytes unpacked.
+
+Open validation includes the real two-hour churn run, other hardware and Windows versions, cold launches after reboot, physical lock and sleep, Remote Desktop, Narrator and full scaling and high-contrast coverage. A counterbalanced user study and a matched comparison with other task managers remain outstanding.
 
 ## Filtered launch and release checks in 0.66
 

@@ -217,6 +217,105 @@ fn thread_time() -> u64 {
     filetime(k) + filetime(u)
 }
 
+// Compare only identities present on both sides of the documented scan.
+// Emit aggregate counts so no process names or PIDs enter the test log.
+#[test]
+#[ignore = "ten one-second collector comparisons on the running desktop"]
+fn bracket_collectors() {
+    use std::collections::HashMap;
+    let mut c = Collector::default();
+    c.enable_io(true);
+    let mut counts = [0usize; 3];
+    let mut outside = [0usize; 3];
+    let mut totals = [0usize; 3];
+    let mut verified = [0usize; 3];
+    let mut elapsed = [Duration::ZERO; 3];
+    let start = Instant::now();
+    for tick in 0..10 {
+        std::thread::sleep(
+            (start + Duration::from_secs(tick)).saturating_duration_since(Instant::now()),
+        );
+        let t = Instant::now();
+        let before = c.native(Vec::new()).unwrap();
+        let mid = Instant::now();
+        let reference = documented_rows(true).unwrap();
+        let end = Instant::now();
+        let after = c.native(Vec::new()).unwrap();
+        elapsed[2] += end.elapsed();
+        elapsed[1] += end - mid;
+        elapsed[0] += mid - t;
+        let index =
+            |rows: Vec<Row>, i: usize, totals: &mut [usize; 3], verified: &mut [usize; 3]| {
+                totals[i] += rows.len();
+                let map: HashMap<_, _> = rows
+                    .into_iter()
+                    .filter(|r| r.key.born != 0)
+                    .map(|r| (r.key, r))
+                    .collect();
+                verified[i] += map.len();
+                map
+            };
+        let a = index(before, 0, &mut totals, &mut verified);
+        let b = index(reference, 1, &mut totals, &mut verified);
+        let z = index(after, 2, &mut totals, &mut verified);
+        let mut own = false;
+        for (key, row) in b {
+            let (Some(first), Some(last)) = (a.get(&key), z.get(&key)) else {
+                continue;
+            };
+            if let (Some(l), Some(v), Some(h)) = (first.ticks, row.ticks, last.ticks) {
+                counts[0] += 1;
+                outside[0] += usize::from(!(l..=h).contains(&v));
+                if key.pid == std::process::id() {
+                    own = true;
+                    assert!((l..=h).contains(&v));
+                }
+            }
+            if let (Some(l), Some(v), Some(h)) = (first.io, row.io, last.io) {
+                counts[1] += 1;
+                outside[1] += usize::from((0..2).any(|i| !(l[i]..=h[i]).contains(&v[i])));
+            }
+            if let (Some(l), Some(v), Some(h)) = (first.memory, row.memory, last.memory) {
+                // A working set may grow and shrink inside the bracket.
+                let tolerance = (l.max(h) / 20).max(1024 * 1024);
+                counts[2] += 1;
+                outside[2] += usize::from(
+                    !(l.min(h).saturating_sub(tolerance)..=l.max(h).saturating_add(tolerance))
+                        .contains(&v),
+                );
+            }
+        }
+        assert!(own);
+    }
+    for (i, label) in ["native before", "Win32", "native after"]
+        .iter()
+        .enumerate()
+    {
+        println!(
+            "{label}: {} verified / {} total rows, mean {:.2} ms wall per scan",
+            verified[i],
+            totals[i],
+            elapsed[i].as_secs_f64() * 100.
+        );
+    }
+    for (i, label) in [
+        "CPU time",
+        "transfer totals",
+        "working set (5% or 1 MiB tolerance)",
+    ]
+    .iter()
+    .enumerate()
+    {
+        println!(
+            "{label}: {} compared, {} outside bracket",
+            counts[i], outside[i]
+        );
+        assert!(counts[i] >= 10);
+    }
+    assert_eq!(outside[0], 0);
+    assert_eq!(outside[1], 0);
+}
+
 #[test]
 #[ignore]
 fn compare_collectors() {
