@@ -1,29 +1,48 @@
-# Pulse 0.40.0
+# Pulse 0.41.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Memory change filters in 0.40
+## Table redraws in 0.41
 
-**Ctrl+K** now offers **Private memory growth**, **RAM growth** and **New since baseline**. The first two use an editable 10 MiB threshold. Pulse compares signed byte counts before rounding. Filters use the same per-instance changes as the comparison columns. They add no new collection calls or timers. An unknown change and a process missing from the baseline both fail numeric comparisons, including equality to zero.
-
-Run `./tools/growth.ps1 -Capture` in Windows PowerShell to check typed activation, all three presets, live matching after a 16 MiB allocation, selection clearing on reset, switching to Recent exits and back, and a process launched after the baseline. The test saves [the initial prompt](artifacts/pulse.growth.start.png), [waiting for growth](artifacts/pulse.growth.watch.png), [a matching process](artifacts/pulse.growth.png) and [a new process at narrow width](artifacts/pulse.growth.new.png).
+Pulse checks which cells Windows needs before drawing a row. A rectangular update uses the clipping bounds directly. For scattered updates Pulse checks the individual cells inside those bounds, including columns that have moved or scrolled partly out of view. Row backgrounds, selection stripes and heat tints now use the same Windows drawing queue as the text. Recent exits also skips formatting and drawing clipped cells. Sampling intervals, search rules and history limits are unchanged.
 
 ### Local comparison on 2026-12-21
 
-| Measurement | 0.39 | 0.40 |
-| --- | ---: | ---: |
-| Median time to populated list | 80.4 ms | 81.3 ms |
-| 95th percentile time to populated list | 126.3 ms | 124.7 ms |
-| Median launch through first search | 97.8 ms | 96.7 ms |
-| 95th percentile launch through first search | 139.3 ms | 139.0 ms |
-| Median time from list ready to first search | 16.0 ms | 15.1 ms |
-| 95th percentile time from list ready to first search | 23.3 ms | 25.1 ms |
-| Executable size | 924.5 KiB | 926 KiB |
+Repeating the 0.40 versus 0.39 comparison with 476–477 processes gave nearly equal CPU times. In two 15-second rounds at one-second refresh, 0.40 used 13.53 and 10.41 ms/s versus 13.51 and 10.40 ms/s for 0.39. The earlier gap did not reproduce here. A separate collector test on 0.40 with 477 processes spent 6.04 ms of CPU time per Windows query and 0.008 ms parsing reused rows. These measurements do not establish the cause of the earlier difference.
 
-The startup probe alternated 35 warm launches per build and typed `p`. It stops when the filtered list responds and excludes desktop composition. These results are close and the sample is small for estimating tail latency. Both builds loaded 33 modules and none of the optional libraries checked.
+The table reports millions of UI thread cycles per operation. The repaint test used the median of four round medians with 65 frames each. Search used three rounds of 12 samples and included every prefix and clearing the field. Both tests alternated launch order.
 
-At one-second refresh, the unfiltered default view used more CPU time in all four paired runs with 555–577 processes. Two 15-second rounds averaged 13.54 ms/s for 0.40 and 11.45 ms/s for 0.39. Two 30-second rounds averaged 13.54 ms/s versus 11.71 ms/s. Private memory in the longer runs averaged 4.31 MiB versus 4.29 MiB. Launch order reversed within each pair. The cause of the CPU difference is unresolved. The default table had no active comparison or growth query.
+| Operation | 0.40 | 0.41 | Reduction |
+| --- | ---: | ---: | ---: |
+| Scattered cells | 1.266 | 1.116 | 12% |
+| Four numeric columns | 1.851 | 1.483 | 20% |
+| Full table body | 3.829 | 3.485 | 9% |
+| Search for `pulse.exe` and clear | 35.92 | 34.88 | 3% |
+| Search for `12345` and clear | 37.47 | 36.55 | 2% |
 
-For a separate measurement of just the new filter, run `cargo test --release --locked profile_view -- --ignored --nocapture`. The benchmark increases private commit by 16 MiB for one in four synthetic processes, then checks that `privatedelta>=10MiB` finds exactly those rows. The median time for one filtering pass was 1.79 µs at 300 rows, 5.98 µs at 1,000 and 33.75 µs at 5,000. These figures exclude collection, baseline capture, change calculation, sorting and painting.
+At fixed one-second refresh with 458–460 rows, the UI used fewer cycles in both 25-second rounds. The mean fell from 4.20 to 3.65 million cycles/s. Worker cycles were similar at 18.84 and 18.94 million/s. Total CPU changed direction between rounds. Pulse 0.41 used 6.87 and 5.00 ms/s versus 5.62 and 8.74 ms/s for 0.40. The average for 0.41 remains above the 5 ms/s goal at this rate.
 
-Formatting and Clippy passed. The Rust suite passed 137 tests with 11 ignored. All 1,120 immediate resize checks matched. An initial smoke test timed out waiting for a thread-count reorder. The fixture now accounts for different initial thread counts and acknowledges thread creation before Pulse refreshes. The updated smoke test passed on both the candidate and the packaged release.
+With Auto refresh and 459–463 rows, both builds stayed below the 5 ms/s goal in two 30-second rounds. Mean CPU time was 2.08 ms/s for 0.41 versus 1.82 ms/s for 0.40, a difference of one 15.6 ms CPU accounting tick across the two rounds. Mean private memory was 4.08 MiB versus 4.23 MiB. Auto responds to desktop activity. The coarse CPU timer can report zero user time even when the thread cycle counters show work.
+
+Warm launch results varied between runs. Times are medians in milliseconds. Each pair alternated builds. The first search measures the interval from a populated list to the response after typing `p`, excluding desktop presentation.
+
+| Launches per build | Populated list 0.40 | Populated list 0.41 | First search 0.40 | First search 0.41 |
+| --- | ---: | ---: | ---: | ---: |
+| 35 | 73.1 | 74.5 | 14.2 | 17.2 |
+| 70 | 82.3 | 87.7 | 16.3 | 14.9 |
+
+The median list appeared later in both runs. In the 70-launch test, the 95th percentile for the populated list rose from 136.9 to 148.6 ms. The 95th percentile from launch through the first search was close at 160.0 and 160.9 ms. The search interval alone changed direction between tests.
+
+The portable executable grew from 926 to 927 KiB. Both builds loaded 32 modules and none of the optional libraries checked. Run the comparisons from Windows PowerShell with a saved copy of the previous release.
+
+```powershell
+$previous = '.\artifacts\v0.40.0\Pulse.exe'
+.\tools\paint.ps1 -Baseline $previous -Frames 65 -Rounds 4
+.\tools\search.ps1 -Baseline $previous -Samples 12 -Rounds 3
+.\tools\startup.ps1 -Baseline $previous -Runs 35 -Search -Modules
+.\tools\startup.ps1 -Baseline $previous -Runs 70 -Search -Modules
+.\tools\profile.ps1 -Baseline $previous -Seconds 25
+.\tools\profile.ps1 -Baseline $previous -Adaptive -Seconds 30
+```
+
+Formatting and Clippy passed. The Rust suite passed 138 tests with 11 ignored. Tests cover clipping at cell boundaries, disjoint updates, reordered columns, a partially scrolled name, the empty right margin and 120 text and background pixel comparisons across four display scales. All 1,120 immediate resize checks matched. The Windows tests passed for live repainting, light and dark themes, selection, reordering, growth filters, column changes and Recent exits.
