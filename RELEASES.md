@@ -42,6 +42,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.26.0 | Record | Process GPU activity, suspension and executable details | 744,448 | `5ff6e3c0cb9bf6f86831a14d11b6be738094918c73f2ab3e2064dbab701cf015` |
 | 0.27.0 | Record | Disk and network monitoring and efficiency mode | 771,584 | `18aafd841835fee14878a86976f1836b1c3b63b14de2450c9f09f6efe180e59b` |
 | 0.28.0 | Record | Responsiveness and signature checks | 780,288 | `7a55d788d3d03f97586cf536eaa993da3c07b1704f2f2b13318a6fd69574b0c7` |
+| 0.29.0 | Record | Sessions, process arguments and catalog verification | 804,864 | `53eacb3de1c265ba1368961afbdc17bf5accc48e4c12ba296f82ba29bc5e2b4b` |
 
 ## Earliest build evidence
 
