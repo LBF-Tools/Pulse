@@ -1,4 +1,4 @@
-# Pulse 0.62
+# Pulse 0.63
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -690,14 +690,17 @@ Add `-Search` to measure both launch through first search and the time from the 
 
 Add `-Inspect` to include search and two more checkpoints. After the search probe, the script filters to the launched Pulse instance by PID, selects it with the Down arrow and opens Details with Enter. It measures each action separately, including pending paints, and verifies that the path matches the executable. The Details measurement includes the first path lookup.
 
+Run `./tools/startup-layout.ps1` to check the first window against the same window resized away and back. The test compares the bounds of 22 native controls and six column widths, checks that the table contains processes and verifies the active sidebar page. Add `-Capture` to save a post-check screenshot filtered to the test process.
+
 For a breakdown of launch time, build a separate diagnostic executable and run it in the standard light or dark theme.
 
 ```powershell
 cargo build --release --locked --features startup-trace --target-dir target/trace
 .\tools\startup-trace.ps1 -Runs 5
+.\tools\startup-trace.ps1 -Runs 24 -Summary
 ```
 
-The script prints microseconds since entry to Rust `main`. The collector records `scan` and `scanned`. The UI records `rows` when it applies the snapshot, `show` when Windows returns from showing the window and `paint` at the first nonempty list's custom post-paint callback. Recording stops at that callback, so some launches finish tracing before the other events. The diagnostic build writes only stage names and times to the temporary file supplied by the script. The standard build omits the tracing code.
+Raw output is in microseconds. The launcher measures `spawn` from the start request until Windows returns a process object, and `entry` from that same request until Pulse enters Rust `main`. These intervals overlap. All remaining event times are relative to `main`. The collector records `scan` and `scanned`. The UI records `rows` when it applies the snapshot, `show` when Windows returns from showing the window and `paint` at the first nonempty list's custom post-paint callback. Recording stops at that callback, so some launches finish tracing before the other events. The diagnostic build writes only stage names and times to the temporary file supplied by the script. With `-Summary`, the script reports median and 95th percentile durations in milliseconds. Use `-Baseline` with a second diagnostic build containing the same checkpoints to alternate the launch order. The first process scan runs concurrently with window creation and is included in elapsed time. The first populated paint measures the app’s drawing work up to the callback. Windows may present the frame later. The standard build omits the tracing code.
 
 Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refresh fixed at one second. The script reads kernel and user CPU time together and reports their sum as total CPU time. It also separates the UI thread's cycles from the rest of the process. The kernel and user figures include all threads. They cannot identify a specific Windows call or thread. Add `-Baseline` with another Pulse executable to run both together, twice, swapping launch order. The windows are staggered by 400 ms and warm up for at least three seconds. Keep both windows open and avoid interacting with them during the measurement. CPU cycles vary with processor frequency, so compare them on the same machine and report CPU time separately.
 
@@ -706,6 +709,39 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Faster initial window layout in 0.63
+
+[Windows x64 build](artifacts/v0.63.0/Pulse.exe) · [Layout check](artifacts/v0.63.0/layout.png) · [Verification log](artifacts/v0.63.0/verification.txt) · [Source archive](artifacts/v0.63.0/source.zip)
+
+Pulse now uses the same layout calculation at launch and on resize. It creates native controls at their intended positions and inserts the process columns at their calculated widths. It batches table changes until the header, fonts, row height and theme are ready. The refresh selector gets a final sizing pass after its font is set. This corrected a one-pixel difference found by the new layout check.
+
+### Where launch time went
+
+The initial trace showed the first process scan finishing while Windows was still creating controls. To measure layout separately, I built the 0.62 startup path and the revised version with matching timing checkpoints. The launcher alternated them for 24 launches each. These figures are medians in milliseconds. Each interval is measured within a launch. The worker runs in parallel, so the scan time overlaps the other rows.
+
+| Stage | 0.62 | 0.63 |
+| --- | ---: | ---: |
+| Launch request to entry into Pulse | 27.57 | 27.70 |
+| First process scan | 9.53 | 9.30 |
+| Main window created to layout complete | 45.55 | 38.08 |
+| Layout complete to populated table paint | 28.12 | 27.57 |
+| Launch request to populated table paint | 112.02 | 108.34 |
+
+Median time spent setting up the window after creation fell by 16%. The 95th percentile for the full launch to first populated paint rose from 166.01 to 233.88 ms. Time before entering Pulse also varied, with a 95th percentile of 46.03 ms for 0.62 and 105.35 ms for 0.63. Tracing is compiled out of the portable build.
+
+### Portable build comparison
+
+Each completed round alternated 40 warm launches per build. The test queries the first populated process list, filters it, selects Pulse by PID and verifies the path in Details. Times below are milliseconds from the launch request to the first nonempty list response.
+
+| Launch order at start of round | 0.62 median / p95 | 0.63 median / p95 |
+| --- | ---: | ---: |
+| Distribution build first | 106.5 / 134.3 | 103.1 / 152.1 |
+| Previous version first, both archived builds | 79.4 / 112.2 | 76.1 / 111.4 |
+
+The process list responded about 3 ms sooner at the median in both comparisons. The 95th percentile changed direction between rounds. Both versions ran much faster than during the 0.62 release measurements, including the identical archived 0.62 binary. The earlier slowdown remains unexplained. Two preliminary reverse-order attempts timed out during the first-use checks and are excluded. Added diagnostics identified the second timeout while opening Details in 0.62. The next run passed without changing the timing limit or readiness checks.
+
+The new unsigned executable is 962 KiB, up 0.5 KiB. Both builds loaded 33 modules on this desktop. The release passed 206 regular tests, a startup geometry check at 96 DPI, 1,120 live resize checks, all 13 sidebar pages, column changes, list repaint tests and standalone monitor checks.
 
 ## Physical disk activity in 0.62
 

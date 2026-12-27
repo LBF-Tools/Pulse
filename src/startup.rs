@@ -14,6 +14,14 @@ pub fn record(stage: &'static str) {
         return;
     }
     let us = START.get_or_init(Instant::now).elapsed().as_micros();
+    if stage == "main" {
+        // Match the launcher’s Stopwatch timestamp before any worker starts.
+        let mut ticks = 0;
+        unsafe {
+            windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut ticks);
+        }
+        EVENTS.lock().unwrap().push(("qpc", ticks as u128));
+    }
     let mut events = EVENTS.lock().unwrap();
     events.push((stage, us));
     if stage != "paint" {

@@ -585,6 +585,49 @@ public static class PulseSmoke {
     }
     [DllImport("user32")] static extern bool GetCursorPos(out Point pt);
     [DllImport("user32")] static extern int GetSystemMetrics(int index);
+    // Compare the initial geometry with the ordinary WM_SIZE path at the
+    // same client size. Catch a bad first frame even if resizing repairs it.
+    public static void StartupLayout(string exe,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;
+                var list=GetDlgItem(w,11);
+                Rectangle frame;
+                Check(GetWindowRect(w,out frame),"initial window bounds");
+                int width=frame.Width-frame.X,height=frame.Height-frame.Y;
+                var ids=new[]{10,11,12,19,20,21,22,36,99,100,101,102,103,104,105,106,107,108,109,110,111,112};
+                Func<int,Rectangle> bounds=id=>{
+                    var item=GetDlgItem(w,id);
+                    Rectangle b;
+                    Check(IsWindowVisible(item),"startup control hidden "+id);
+                    Check(GetWindowRect(item,out b)&&b.Width>b.X&&b.Height>b.Y,"startup control bounds "+id);
+                    return b;
+                };
+                var initial=Array.ConvertAll(ids,id=>bounds(id));
+                Func<int,int> column=i=>Send(list,0x101d,i,0).ToInt32();
+                var widths=Array.ConvertAll(new[]{0,1,2,3,4,5},i=>column(i));
+                Check(Array.TrueForAll(widths,v=>v>0)&&ActivePage(w,100),"initial columns and navigation");
+                Check(Send(list,0x1028,0,0).ToInt32()>0&&Count(list)>0,"initial table is populated");
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,width-44,height-17,0x16),"resize for startup check");
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,width,height,0x16),"restore initial size");
+                Send(w,0,0,0);
+                for(int n=0;n<ids.Length;n++){
+                    var after=bounds(ids[n]);
+                    Check(initial[n]==after,"startup control "+ids[n]+" changed from "+initial[n]+" to "+after);
+                }
+                for(int i=0;i<widths.Length;i++)Check(widths[i]==column(i),"initial column width "+i);
+                if(!String.IsNullOrEmpty(image)){
+                    SetText(GetDlgItem(w,10),12,0,"pid:"+app.Id);
+                    Wait(()=>Count(list)==1,"isolate test app");
+                    Thread.Sleep(150);
+                    Capture(w,image);
+                }
+                Console.WriteLine("PASS startup and resize agree for {0} controls and {1} columns at {2} x {3}, {4} dpi",ids.Length,widths.Length,width,height,GetDpiForWindow(w));
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
     public static void Resize(string exe,string output,int settleMs){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
@@ -4364,11 +4407,16 @@ public static class PulseSmoke {
     static extern IntPtr ReadText(IntPtr w,int msg,int capacity,System.Text.StringBuilder text);
     // Measure the first keyboard selection and the first opening of Details.
     // Wait for the controls and the verified path, then flush pending paints.
-    static double FirstUse(IntPtr w,IntPtr target,int key,Func<bool> ready){
+    static double FirstUse(IntPtr w,IntPtr target,int key,Func<bool> ready,string exe){
         var watch=Stopwatch.StartNew();
         Check(Post(target,0x100,key,1),"post first-use key");
         while(!ready()){
-            Check(watch.ElapsedMilliseconds<5000,"first-use control timeout");
+            if(watch.ElapsedMilliseconds>=5000){
+                var list=GetDlgItem(w,11);
+                throw new Exception(String.Format("{0} timed out for {1}. Rows {2}, selected {3}, path visible {4}, copy enabled {5}, expected path {6}",
+                    key==13?"Details":"Selection",exe,Count(list),Selected(list),IsWindowVisible(GetDlgItem(w,18)),IsWindowEnabled(GetDlgItem(w,17)),
+                    String.Equals(SearchText(GetDlgItem(w,18)),exe,StringComparison.OrdinalIgnoreCase)));
+            }
             if(watch.ElapsedMilliseconds<25)Thread.Yield();
             else Thread.Sleep(5);
         }
@@ -4408,13 +4456,13 @@ public static class PulseSmoke {
                 if(!inspect)return new[]{ready,filtered};
                 Check(SetText(edit,12,0,"pid:"+p.Id)!=IntPtr.Zero && Count(list)==1,"select Pulse by PID");
                 Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"paint PID filter");
-                var select=FirstUse(w,edit,0x28,()=>IsWindowVisible(GetDlgItem(w,13))&&IsWindowVisible(GetDlgItem(w,113)));
+                var select=FirstUse(w,edit,0x28,()=>IsWindowVisible(GetDlgItem(w,13))&&IsWindowVisible(GetDlgItem(w,113)),exe);
                 Check(Selected(list)==0,"first selection identity");
                 // The path arrives asynchronously. Wait for the expected identity
                 // inside the timed interval, then verify it again after painting.
                 Func<bool> pathReady=()=>IsWindowVisible(GetDlgItem(w,18))&&IsWindowEnabled(GetDlgItem(w,17))&&
                     String.Equals(SearchText(GetDlgItem(w,18)),exe,StringComparison.OrdinalIgnoreCase);
-                var details=FirstUse(w,list,13,pathReady);
+                var details=FirstUse(w,list,13,pathReady,exe);
                 Check(pathReady(),"first Details path changed after paint for "+exe);
                 return new[]{ready,filtered,select,details};
             }finally{

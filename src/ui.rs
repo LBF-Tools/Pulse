@@ -143,6 +143,7 @@ const PIN: usize = 114;
 const NAV_LAST: usize = 112;
 const THREADS: usize = 113;
 const CONTROL_COUNT: usize = FILTERS + 1 - SEARCH + THREADS + 1 - NAV;
+type ControlBounds = [Option<(i32, i32, i32, i32)>; CONTROL_COUNT];
 fn slot(id: usize) -> usize {
     if id >= NAV {
         FILTERS + 1 - SEARCH + id - NAV
@@ -238,7 +239,65 @@ struct App {
 impl App {
     unsafe fn new(h: HWND, workers: Workers) -> Self {
         workers.attach(h);
-        let mut controls = [null_mut(); CONTROL_COUNT];
+        let mut client = RECT::default();
+        GetClientRect(h, &mut client);
+        let mut a = Self {
+            h,
+            edit: null_mut(),
+            list: null_mut(),
+            controls: [null_mut(); CONTROL_COUNT],
+            tips: null_mut(),
+            theme: theme::preference(None),
+            override_dark: None,
+            active_menu: None,
+            tray_enabled: false,
+            tray: None,
+            watch: None,
+            watch_token: 0,
+            icons: icons::Icons::new(h),
+            columns: [RECT::default(); columns::COUNT],
+            live_columns: Columns::default(),
+            dpi: (GetDpiForWindow(h) as i32).max(96),
+            fonts: [null_mut(); 5],
+            nav_collapsed: false,
+            images: 0,
+            view: View::default(),
+            exits: Default::default(),
+            review: None,
+            app_log: None,
+            spikes: Default::default(),
+            panel: None,
+            workers,
+            selected: None,
+            highlighted: None,
+            expanded: false,
+            details_key: None,
+            file_summary: String::new(),
+            lookup_pending: false,
+            has_path: false,
+            busy: false,
+            export: None,
+            suspensions: Vec::new(),
+            locked: false,
+            paused: false,
+            active_window: true,
+            pace: Pace::Auto,
+            resume_rate: 0,
+            manual_expired: false,
+            auto_seconds: 1,
+            last_input: None,
+            error: false,
+            notice: None,
+            history: vec![],
+            preview_free: None,
+            width: client.right,
+            height: client.bottom,
+        };
+        // Use the resize layout for the first frame too. Creating zero-sized
+        // controls and moving them later repeats native size and layout work.
+        let positions = a.control_bounds();
+        let instance = GetModuleHandleW(null());
+        checkpoint!("bounds");
         for (id, class, title, style) in [
             (
                 FILTERS,
@@ -304,6 +363,7 @@ impl App {
             if id == NAV {
                 checkpoint!("nav_start");
             }
+            let (x, y, width, height) = positions[slot(id)].unwrap_or_default();
             let child = CreateWindowExW(
                 0,
                 class,
@@ -317,27 +377,37 @@ impl App {
                     } else {
                         WS_VISIBLE
                     },
-                0,
-                0,
-                0,
-                0,
+                x,
+                y,
+                width,
+                height,
                 h,
                 id as HMENU,
-                GetModuleHandleW(null()),
+                instance,
                 null(),
             );
             assert!(!child.is_null(), "Cannot create control {id}");
-            controls[slot(id)] = child;
+            a.controls[slot(id)] = child;
+            #[cfg(feature = "startup-trace")]
+            match id {
+                SEARCH => checkpoint!("search"),
+                TABLE => checkpoint!("table"),
+                RATE => checkpoint!("rate"),
+                _ => (),
+            }
         }
         checkpoint!("nav_ready");
-        send(controls[LIST - SEARCH], BM_SETCHECK, 1, 0);
-        let rate = controls[RATE - SEARCH];
+        send(a.c(LIST), BM_SETCHECK, 1, 0);
+        send(a.c(NAV_FIRST), BM_SETCHECK, 1, 0);
+        let rate = a.c(RATE);
         for label in RATES {
             send(rate, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
         }
         send(rate, CB_SETCURSEL, 0, 0);
-        let edit = controls[0];
-        let list = controls[1];
+        let edit = a.c(SEARCH);
+        let list = a.c(TABLE);
+        a.edit = edit;
+        a.list = list;
         send(
             edit,
             EM_SETCUEBANNER,
@@ -345,6 +415,8 @@ impl App {
             w!("Search name, PID or filter   ·   Ctrl+F") as isize,
         );
         send(edit, EM_SETLIMITTEXT, 512, 0);
+        // Batch header, font, row-height and theme changes before the first show.
+        send(list, WM_SETREDRAW, 0, 0);
         send(
             list,
             LVM_SETEXTENDEDLISTVIEWSTYLE,
@@ -352,77 +424,38 @@ impl App {
             (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP | LVS_EX_HEADERDRAGDROP)
                 as isize,
         );
-        let live_columns = Columns::default();
-        for (i, id) in live_columns.iter().enumerate() {
+        let widths = a.column_widths();
+        for (i, id) in a.live_columns.iter().enumerate() {
             let mut label = wide(HEADINGS[id]);
             let mut col = LVCOLUMNW {
                 mask: LVCF_TEXT | LVCF_FMT | LVCF_WIDTH,
                 fmt: if i == 0 { LVCFMT_LEFT } else { LVCFMT_RIGHT },
                 pszText: label.as_mut_ptr(),
-                cx: 100,
+                cx: widths[id],
                 ..Default::default()
             };
             send(list, LVM_INSERTCOLUMNW, i, ptr(&mut col));
         }
-        let mut a = Self {
-            h,
-            edit,
-            list,
-            controls,
-            tips: null_mut(),
-            theme: theme::preference(None),
-            override_dark: None,
-            active_menu: None,
-            tray_enabled: false,
-            tray: None,
-            watch: None,
-            watch_token: 0,
-            icons: icons::Icons::new(h),
-            columns: [RECT::default(); columns::COUNT],
-            live_columns,
-            dpi: 96,
-            fonts: [null_mut(); 5],
-            nav_collapsed: false,
-            images: 0,
-            view: View::default(),
-            exits: Default::default(),
-            review: None,
-            app_log: None,
-            spikes: Default::default(),
-            panel: None,
-            workers,
-            selected: None,
-            highlighted: None,
-            expanded: false,
-            details_key: None,
-            file_summary: String::new(),
-            lookup_pending: false,
-            has_path: false,
-            busy: false,
-            export: None,
-            suspensions: Vec::new(),
-            locked: false,
-            paused: false,
-            active_window: true,
-            pace: Pace::Auto,
-            resume_rate: 0,
-            manual_expired: false,
-            auto_seconds: 1,
-            last_input: None,
-            error: false,
-            notice: None,
-            history: vec![],
-            preview_free: None,
-            width: 0,
-            height: 0,
-        };
-        checkpoint!("controls");
-        a.scale(GetDpiForWindow(h) as i32);
+        checkpoint!("columns");
+        a.scale(a.dpi);
+        // The native combo computes its closed height from the font and
+        // CB_SETITEMHEIGHT. Reapply just its bounds once those are known.
+        if let Some((x, y, w, h)) = positions[slot(RATE)] {
+            SetWindowPos(
+                rate,
+                null_mut(),
+                x,
+                y,
+                w,
+                h,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+            );
+        }
+        checkpoint!("scale");
         a.install_visuals();
         checkpoint!("visuals");
         a.arrow();
-        a.layout();
-        a.sync();
+        send(list, WM_SETREDRAW, 1, 0);
         a
     }
     fn c(&self, id: usize) -> HWND {
@@ -460,8 +493,12 @@ impl App {
             );
         }
         self.update_control_style();
-        for h in self.controls.into_iter().filter(|h| !h.is_null()) {
-            send(h, WM_SETFONT, self.fonts[0] as usize, 0);
+        for (index, h) in self.controls.into_iter().enumerate() {
+            // Navigation is painted with the current DPI fonts from STYLE,
+            // including in high contrast. Native button fonts are unused.
+            if !h.is_null() && !(slot(NAV)..=slot(NAV_LAST)).contains(&index) {
+                send(h, WM_SETFONT, self.fonts[0] as usize, 0);
+            }
         }
         self.layout_command();
         for f in old {
@@ -564,12 +601,8 @@ impl App {
             bottom: self.px(101),
         }
     }
-    unsafe fn layout(&mut self) {
-        let mut rect = RECT::default();
-        GetClientRect(self.h, &mut rect);
-        let (w, h) = (rect.right, rect.bottom);
-        self.width = w;
-        self.height = h;
+    fn control_bounds(&self) -> ControlBounds {
+        let (w, h) = (self.width, self.height);
         let panel = self.watch.is_some() || self.panel.is_some();
         let p = |x| self.px(x);
         // Move siblings in a single transaction. A synchronous MoveWindow
@@ -639,6 +672,15 @@ impl App {
                 place(LOCATION, w - p(150), bottom + p(107), p(132), p(31));
             }
         }
+        positions
+    }
+    unsafe fn layout(&mut self) {
+        let mut rect = RECT::default();
+        GetClientRect(self.h, &mut rect);
+        self.width = rect.right;
+        self.height = rect.bottom;
+        let panel = self.watch.is_some() || self.panel.is_some();
+        let positions = self.control_bounds();
         let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS;
         let mut batch = BeginDeferWindowPos(self.controls.len() as i32);
         for (hwnd, pos) in self.controls.into_iter().zip(positions) {
@@ -690,12 +732,15 @@ impl App {
                 ..Default::default()
             };
             send(head, HDM_GETITEMW, i, ptr(&mut col));
+            let original = col.fmt;
             col.fmt &= !(HDF_SORTDOWN | HDF_SORTUP);
             let (sort, desc) = self.table_sort();
             if id == sort {
                 col.fmt |= if desc { HDF_SORTDOWN } else { HDF_SORTUP };
             }
-            send(head, HDM_SETITEMW, i, ptr(&mut col));
+            if col.fmt != original {
+                send(head, HDM_SETITEMW, i, ptr(&mut col));
+            }
         }
     }
     // Only the live table can resolve a selection to an actionable process.
@@ -2992,6 +3037,7 @@ pub unsafe fn run() {
     let dpi = GetDpiForSystem() as i32;
     // Set drop support at creation. DragAcceptFiles would load shell32
     // before first paint even for sessions that never receive a file.
+    checkpoint!("registered");
     let h = CreateWindowExW(
         WS_EX_CONTROLPARENT | WS_EX_ACCEPTFILES,
         class,
@@ -3048,6 +3094,7 @@ pub unsafe fn run() {
     // built. Never wait for the scan. A later result posts its own SAMPLE,
     // and an earlier queued notification simply finds an empty slot.
     send(h, SAMPLE, 0, 0);
+    checkpoint!("ready");
     ShowWindow(h, SW_SHOWNORMAL);
     checkpoint!("show");
     SetFocus(focus);

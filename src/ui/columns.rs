@@ -189,7 +189,7 @@ impl App {
         self.arrow();
         self.layout();
     }
-    pub(super) unsafe fn size_columns(&self) {
+    pub(super) unsafe fn column_widths(&self) -> [i32; COUNT] {
         let cols = self.table_columns();
         let compact = self.page_width() < self.px(734);
         let newest = compact && cols == Columns::from_mask(NEWEST_MASK);
@@ -231,12 +231,20 @@ impl App {
             - self.px(32)
             - GetSystemMetricsForDpi(SM_CXVSCROLL, self.dpi as u32)
             - 2;
-        for (i, id) in cols.iter().enumerate() {
-            let cx = if id == 0 {
+        let mut widths = [0; COUNT];
+        for id in cols.iter() {
+            widths[id] = if id == 0 {
                 (usable - other).max(self.px(150))
             } else {
                 width(id)
             };
+        }
+        widths
+    }
+    pub(super) unsafe fn size_columns(&self) {
+        let widths = self.column_widths();
+        for (i, id) in self.table_columns().iter().enumerate() {
+            let cx = widths[id];
             if send(self.list, LVM_GETCOLUMNWIDTH, i, 0) != cx as isize {
                 send(self.list, LVM_SETCOLUMNWIDTH, i, cx as isize);
             }

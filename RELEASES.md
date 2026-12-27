@@ -76,6 +76,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.60.0 | Source | Inspect disk and network activity together | 967,680 | `8b30f874a8f9d8352901808d8691dbac5fe7f2c2b6c886c499b2ee73a9a35304` |
 | 0.61.0 | Source | Network adapter history | 976,896 | `4658b17280a0a3931bcf08cced86e6c10df6156141474d4ebc1b611ce656d803` |
 | 0.62.0 | Source | Physical disk activity | 984,576 | `e06903a938956c9c19df13042c7e3cb34778641830c9143ddad9ea6a1bdaa807` |
+| 0.63.0 | Source | Faster initial window layout | 985,088 | `84d1b658c495effdf0ca1552f6f59eb2570704982a1ddd2dd84d19975f4511ad` |
 
 ## Earliest build evidence
 
