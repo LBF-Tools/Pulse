@@ -4,7 +4,6 @@ use std::sync::{
     mpsc::{self, Receiver, SyncSender},
     Arc, Weak,
 };
-use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 
 const LIMIT: usize = 256;
 const IN_FLIGHT: usize = 48;
@@ -26,20 +25,11 @@ pub(super) struct Icons {
     entries: HashMap<Key, Loaded>,
     order: VecDeque<Key>,
 }
-fn drive(path: &str) -> Option<[u16; 4]> {
-    let b = path.as_bytes();
-    if b.len() < 4 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
+fn extract(path: &str) -> Loaded {
+    if !actions::image::local(path) {
         return None;
     }
-    Some([b[0] as u16, 58, 92, 0])
-}
-fn extract(path: &str) -> Loaded {
-    let drive = drive(path)?;
     unsafe {
-        // DRIVE_FIXED. Do not query shell extensions, UNC paths or mapped drives.
-        if GetDriveTypeW(drive.as_ptr()) != 3 {
-            return None;
-        }
         let mut h = null_mut();
         let n = PrivateExtractIconsW(wide(path).as_ptr(), 0, 32, 32, &mut h, null_mut(), 1, 0);
         if n == 1 && !h.is_null() {
@@ -114,6 +104,9 @@ impl Icons {
         loaded.contains(&key)
             || (key.born != 0 && !self.entries.contains_key(&key) && !self.pending.contains(&key))
     }
+    pub fn cached(&self, key: Key) -> Option<HICON> {
+        self.entries.get(&key)?.as_ref().map(|v| v.0 as HICON)
+    }
     pub fn get(&mut self, key: Key, control: &mpsc::Sender<Control>) -> Option<HICON> {
         if let Some(value) = self.entries.get(&key) {
             return value.as_ref().map(|v| v.0 as HICON);
@@ -140,6 +133,9 @@ impl App {
         };
         if self.theme.contrast || self.review.is_some() || self.panel.is_some() {
             return;
+        }
+        if self.expanded && self.selected.is_some_and(|k| loaded.contains(&k)) {
+            InvalidateRect(self.h, null(), 0);
         }
         // Resolve positions against the current view. A search, sort or
         // grouping change can move the requester while extraction runs.
@@ -204,6 +200,7 @@ fn icon_replies_only_refresh_new_images_and_skipped_requests() {
 }
 #[test]
 fn rejects_remote_or_relative_paths() {
+    use actions::image::drive;
     assert!(drive(r"\\host\share\app.exe").is_none());
     assert!(drive(r"c:app.exe").is_none());
     assert!(drive(r"c:\apps\app.exe").is_some());

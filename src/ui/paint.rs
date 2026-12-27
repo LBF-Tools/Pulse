@@ -771,11 +771,27 @@ impl Canvas<'_> {
             let x = side + p(24);
             let region = |left, right, y| rect(left, bottom + p(y), right, bottom + p(y + 24));
             if let Some(r) = selected {
-                let split = w - p(512);
+                let split = w - p(490);
+                let name_x = if let Some(icon) = a.icons.cached(r.key) {
+                    DrawIconEx(
+                        dc,
+                        x,
+                        bottom + p(12),
+                        icon,
+                        p(32),
+                        p(32),
+                        0,
+                        null_mut(),
+                        DI_NORMAL,
+                    );
+                    x + p(44)
+                } else {
+                    x
+                };
                 draw(
                     dc,
                     &r.name,
-                    region(x, split - p(12), 8),
+                    region(name_x, split - p(12), 5),
                     a.fonts[2],
                     t.text,
                     DT_LEFT,
@@ -789,10 +805,25 @@ impl Canvas<'_> {
                 draw(
                     dc,
                     &identity,
-                    region(split, w - p(70), 8),
+                    region(split, w - p(70), 5),
                     a.fonts[0],
                     t.muted,
                     DT_RIGHT,
+                );
+                let summary = if !a.file_summary.is_empty() {
+                    a.file_summary.as_str()
+                } else if a.has_path {
+                    "File details unavailable    ·    Alt+Enter to inspect"
+                } else {
+                    "File information   ·   Alt+Enter"
+                };
+                draw(
+                    dc,
+                    summary,
+                    region(name_x, w - p(70), 26),
+                    a.fonts[0],
+                    t.muted,
+                    DT_LEFT,
                 );
                 let d = r.details;
                 let values = [
@@ -812,7 +843,7 @@ impl Canvas<'_> {
                     let right = left + step - p(5);
                     rounded(
                         dc,
-                        rect(left, bottom + p(37), right, bottom + p(84)),
+                        rect(left, bottom + p(57), right, bottom + p(104)),
                         p(12),
                         t.panel,
                         t.line,
@@ -820,7 +851,7 @@ impl Canvas<'_> {
                     draw(
                         dc,
                         label,
-                        region(left + p(10), right - p(5), 38),
+                        region(left + p(10), right - p(5), 58),
                         a.fonts[0],
                         t.muted,
                         DT_LEFT,
@@ -828,7 +859,7 @@ impl Canvas<'_> {
                     draw(
                         dc,
                         value.as_deref().unwrap_or("—"),
-                        region(left + p(10), right - p(5), 58),
+                        region(left + p(10), right - p(5), 78),
                         a.fonts[2],
                         *ink,
                         DT_LEFT,
@@ -861,6 +892,8 @@ impl Canvas<'_> {
             )
         } else if let Some((msg, _)) = &a.notice {
             (msg.clone(), t.text)
+        } else if a.searching_files() {
+            ("Searching process files…".into(), t.teal)
         } else if !a.suspensions.is_empty() {
             (
                 format!(
@@ -1283,6 +1316,22 @@ impl App {
             .as_ref()
             .map_or(self.view.filter_kind, |r| r.list.filter_kind);
         match kind {
+            FilterKind::File if self.review.is_some() => (
+                "File searches use live processes",
+                "Choose All processes to search executable files.",
+            ),
+            FilterKind::File if self.lookup_pending => (
+                "Searching process files…",
+                "Results appear as files are checked.",
+            ),
+            FilterKind::File if self.query().ends_with(':') => (
+                "Enter a search term",
+                "Try company:microsoft, desc:browser or path:program files",
+            ),
+            FilterKind::File => (
+                "No matching process files",
+                "Some process paths or file details may be unavailable.",
+            ),
             FilterKind::Invalid => (
                 "Check the filter",
                 "Try cpu>=5% or mem>500MiB   ·   Ctrl+K for filters",

@@ -50,7 +50,7 @@ use theme::Palette;
 const OVERVIEW: i32 = 62;
 const TABLE_Y: i32 = 114;
 const STATUS: i32 = 36;
-const INSPECTOR: i32 = 126;
+const INSPECTOR: i32 = 146;
 const SEARCH_LEFT: i32 = 282;
 const SEARCH_RIGHT: i32 = 226;
 const SEARCH: usize = 10;
@@ -166,6 +166,7 @@ thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 enum Update {
     Sample(Snapshot),
     Filter,
+    FileResults,
     Sort,
     Freeze,
     Mode(Mode, Option<Key>),
@@ -199,7 +200,9 @@ struct App {
     selected: Option<Key>,
     highlighted: Option<usize>,
     expanded: bool,
-    details_key: Option<Key>,
+    details_key: Option<std::sync::Arc<Key>>,
+    file_summary: String,
+    lookup_pending: bool,
     has_path: bool,
     busy: bool,
     export: Option<export::Job>,
@@ -376,6 +379,8 @@ impl App {
             highlighted: None,
             expanded: false,
             details_key: None,
+            file_summary: String::new(),
+            lookup_pending: false,
             has_path: false,
             busy: false,
             export: None,
@@ -606,9 +611,15 @@ impl App {
             }
             if self.expanded {
                 place(DETAILS, w - p(66), bottom + p(5), p(50), p(30));
-                place(PATH, side + p(24), bottom + p(93), w - side - p(302), p(23));
-                place(COPY, w - p(263), bottom + p(87), p(104), p(31));
-                place(LOCATION, w - p(150), bottom + p(87), p(132), p(31));
+                place(
+                    PATH,
+                    side + p(24),
+                    bottom + p(113),
+                    w - side - p(302),
+                    p(23),
+                );
+                place(COPY, w - p(263), bottom + p(107), p(104), p(31));
+                place(LOCATION, w - p(150), bottom + p(107), p(132), p(31));
             }
         }
         let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS;
@@ -746,6 +757,20 @@ impl App {
         }
         changed
     }
+    fn searching_files(&self) -> bool {
+        self.lookup_pending
+            && self.live_table()
+            && self.view.filter_kind == crate::model::FilterKind::File
+    }
+    fn lookup_files(&mut self) {
+        if self.lookup_pending || self.paused || !self.live_table() {
+            return;
+        }
+        if let Some((field, keys)) = self.view.file_batch() {
+            self.lookup_pending = true;
+            self.workers.request(Request::Lookup(field, keys));
+        }
+    }
     unsafe fn rebuild(&mut self, update: Update) {
         if self.panel.is_some() || self.watch.is_some() {
             if let Update::Sample(s) = update {
@@ -788,6 +813,7 @@ impl App {
             self.project_exits(selected, reset);
             return;
         }
+        let was_searching = self.searching_files();
         let filtering = matches!(update, Update::Filter);
         let reset_scroll = filtering || matches!(update, Update::Sort | Update::Mode(..));
         let sample = matches!(update, Update::Sample(_));
@@ -822,6 +848,9 @@ impl App {
                     return;
                 }
             }
+            Update::FileResults => {
+                self.view.refilter();
+            }
             Update::Toggle(pos) => self.view.toggle(pos),
             Update::Mode(mode, _) => {
                 self.view.mode = mode;
@@ -834,6 +863,7 @@ impl App {
             }
             Update::Freeze | Update::Sort => self.view.rebuild(),
         }
+        self.lookup_files();
         if (switching || sample) && self.view.mode != Mode::List {
             if let Some(Identity::Process(k)) = &old {
                 self.view.reveal(*k);
@@ -898,7 +928,8 @@ impl App {
                 });
             }
         }
-        let same_footer = (overview_only || (filtering && !self.stale()))
+        let same_footer = was_searching == self.searching_files()
+            && (overview_only || (filtering && !self.stale()))
             && old == self.selected_id()
             && old_fallback == self.view.snap.as_ref().is_some_and(|s| s.fallback)
             && (count_before == 0) == (count == 0);
@@ -927,9 +958,9 @@ impl App {
             if sample && old_stats != self.selected_stats() {
                 let stats = RECT {
                     left: self.nav_width() + self.px(16),
-                    top: self.height - self.footer_height() + self.px(36),
+                    top: self.height - self.footer_height() + self.px(56),
                     right: self.width - self.px(20),
-                    bottom: self.height - self.footer_height() + self.px(85),
+                    bottom: self.height - self.footer_height() + self.px(105),
                 };
                 InvalidateRect(self.h, &stats, 0);
             }
@@ -1036,8 +1067,9 @@ impl App {
             }
         }
         let detail = if self.expanded { key } else { None };
-        if detail != self.details_key {
-            self.details_key = detail;
+        if detail.as_ref() != self.details_key.as_deref() {
+            self.details_key = detail.map(std::sync::Arc::new);
+            self.file_summary.clear();
             self.has_path = false;
             SetWindowTextW(
                 self.c(PATH),
@@ -1047,8 +1079,9 @@ impl App {
                     w!("Select a process")
                 },
             );
-            if let Some(k) = detail {
-                self.workers.request(Request::Path(k));
+            if let Some(k) = &self.details_key {
+                self.workers
+                    .request(Request::Path(std::sync::Arc::downgrade(k)));
             }
         }
         let can_use_path = self.has_path && !self.busy && !self.stale();
@@ -1403,7 +1436,7 @@ impl App {
                 let Some(key) = self.active().filter(|k| k.born != 0) else {
                     return;
                 };
-                if id == COPY && self.has_path && self.details_key == Some(key) {
+                if id == COPY && self.has_path && self.details_key.as_deref() == Some(&key) {
                     self.copy(&text(self.c(PATH)), "Path copied.");
                 } else {
                     self.busy = true;
@@ -1957,6 +1990,25 @@ impl App {
             DONE => {
                 let mut changed = false;
                 while let Some(reply) = self.workers.reply() {
+                    if let Reply::Lookup(field, data) = reply {
+                        self.lookup_pending = false;
+                        if self.live_table() && !self.paused && self.view.accept_files(field, data)
+                        {
+                            self.rebuild(Update::FileResults);
+                            if self.table_len() == 0 {
+                                InvalidateRect(self.list, null(), 0);
+                            }
+                        } else {
+                            self.lookup_files();
+                            if !self.lookup_pending && self.live_table() {
+                                changed = true;
+                                if self.table_len() == 0 {
+                                    InvalidateRect(self.list, null(), 0);
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if let Reply::Windows(id, data) = reply {
                         changed |= self.windows_reply(id, data);
                         continue;
@@ -1999,7 +2051,10 @@ impl App {
                             self.system_reply(token, at, sample, cores)
                         }
                         Reply::Watch(k, token, result) => self.watch_reply(k, token, result),
-                        Reply::Path(k, result) if self.details_key == Some(k) => {
+                        Reply::Path(k, result, summary)
+                            if self.details_key.as_deref() == Some(&k) =>
+                        {
+                            self.file_summary = summary;
                             self.has_path = result.is_ok();
                             let path = result.as_deref().unwrap_or_else(|s| s);
                             SetWindowTextW(self.c(PATH), wide(path).as_ptr());

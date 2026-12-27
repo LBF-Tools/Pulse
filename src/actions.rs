@@ -34,10 +34,21 @@ pub(crate) fn verified(key: Key, rights: u32) -> Result<Handle> {
 }
 pub fn path(key: Key) -> Result<String> {
     let h = verified(key, 0)?;
-    let mut buf = vec![0u16; 32768];
+    // Most paths fit on the stack. Keep the full Windows limit for long paths.
+    let mut short = [0u16; 512];
+    let mut long;
+    let mut buf = &mut short[..];
     let mut n = buf.len() as u32;
     if unsafe { QueryFullProcessImageNameW(h.0, 0, buf.as_mut_ptr(), &mut n) } == 0 {
-        return Err("Path unavailable.");
+        if unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER {
+            return Err("Path unavailable.");
+        }
+        long = vec![0u16; 32768];
+        buf = &mut long;
+        n = buf.len() as u32;
+        if unsafe { QueryFullProcessImageNameW(h.0, 0, buf.as_mut_ptr(), &mut n) } == 0 {
+            return Err("Path unavailable.");
+        }
     }
     String::from_utf16(&buf[..n as usize]).map_err(|_| "Path unavailable.")
 }

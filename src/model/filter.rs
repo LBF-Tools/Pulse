@@ -5,6 +5,27 @@ pub enum FilterKind {
     Standard,
     Invalid,
     Comparison,
+    File,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FileField {
+    Company,
+    Description,
+    Path,
+}
+
+impl FileField {
+    pub fn parse(text: &str) -> Option<(Self, &str)> {
+        let (prefix, value) = text.split_once(':')?;
+        let field = match prefix {
+            "company" => Self::Company,
+            "desc" => Self::Description,
+            "path" => Self::Path,
+            _ => return None,
+        };
+        Some((field, value.trim()))
+    }
 }
 
 // The UI supplies trimmed lowercase text. Ordinary searches, including names
@@ -12,6 +33,7 @@ pub enum FilterKind {
 pub(super) enum Query<'a> {
     Plain(&'a str, bool),
     Executable(&'a str),
+    File(FileField, &'a str),
     Rules(Vec<Rule<'a>>),
     Invalid,
 }
@@ -57,6 +79,9 @@ pub(super) fn plain_match(row: &Row, text: &str, digits: bool) -> bool {
 
 impl<'a> Query<'a> {
     pub fn parse(text: &'a str) -> Self {
+        if let Some((field, needle)) = FileField::parse(text) {
+            return Self::File(field, needle);
+        }
         if let Some(name) = text.strip_prefix("exe:") {
             return if name.is_empty() {
                 Self::Invalid
@@ -81,6 +106,7 @@ impl<'a> Query<'a> {
     pub fn kind(&self) -> FilterKind {
         match self {
             Self::Invalid => FilterKind::Invalid,
+            Self::File(..) => FilterKind::File,
             Self::Rules(rules)
                 if rules.iter().any(|rule| {
                     matches!(
@@ -108,7 +134,7 @@ impl<'a> Query<'a> {
             Self::Plain(text, digits) => plain_match(row, text, *digits),
             Self::Executable(name) => row.search == *name,
             Self::Rules(rules) => rules.iter().all(|r| r.matches(row, changes, limits)),
-            Self::Invalid => false,
+            Self::Invalid | Self::File(..) => false,
         }
     }
 }

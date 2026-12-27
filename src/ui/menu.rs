@@ -451,6 +451,12 @@ pub(super) unsafe fn show(h: HWND, source: HWND, coords: isize) -> bool {
 
 const FIRST_PRESET: usize = 1000;
 const FIRST_COMPARISON: usize = 1100;
+const FIRST_FILE: usize = 1200;
+const FILE_FILTERS: [(&str, &str); 3] = [
+    ("&Company", "company:"),
+    ("&Description", "desc:"),
+    ("Executable &path", "path:"),
+];
 const COMPARISONS: [(&str, &str, Option<usize>); 3] = [
     (
         "Private memory &growth",
@@ -511,6 +517,15 @@ pub(super) unsafe fn filters(h: HWND) {
     }
     if live {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        let files = submenu(menu, w!("Search &file information"));
+        for (i, (name, rule)) in FILE_FILTERS.iter().enumerate() {
+            AppendMenuW(
+                files,
+                MF_STRING,
+                FIRST_FILE + i,
+                wide(&format!("{name}\t{rule}")).as_ptr(),
+            );
+        }
         for (i, &(name, rule, _)) in COMPARISONS.iter().enumerate() {
             add_filter(FIRST_COMPARISON + i, name, rule);
         }
@@ -548,6 +563,9 @@ pub(super) unsafe fn filters(h: HWND) {
             CLEAR => "",
             n if (FIRST_PRESET..FIRST_PRESET + presets.len()).contains(&n) => {
                 presets[n - FIRST_PRESET].1
+            }
+            n if live && (FIRST_FILE..FIRST_FILE + FILE_FILTERS.len()).contains(&n) => {
+                FILE_FILTERS[n - FIRST_FILE].1
             }
             n if live && (FIRST_COMPARISON..FIRST_COMPARISON + COMPARISONS.len()).contains(&n) => {
                 let (_, rule, column) = COMPARISONS[n - FIRST_COMPARISON];

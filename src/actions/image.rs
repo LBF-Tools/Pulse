@@ -73,6 +73,64 @@ impl Version {
         None
     }
 }
+pub(crate) fn drive(path: &str) -> Option<[u16; 4]> {
+    let b = path.as_bytes();
+    if b.len() < 4 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
+        return None;
+    }
+    Some([b[0] as u16, 58, 92, 0])
+}
+
+pub fn local(path: &str) -> bool {
+    drive(path).is_some_and(|d| unsafe { GetDriveTypeW(d.as_ptr()) == 3 })
+}
+
+// CompanyName is version text supplied by the file. Only File information
+// performs signature verification, and only on explicit request.
+pub fn summary(path: &str) -> String {
+    let Some(v) = local(path).then(|| Version::read(path)).flatten() else {
+        return String::new();
+    };
+    match (v.field("FileDescription"), v.field("CompanyName")) {
+        (Some(d), Some(c)) => format!("{d}    ·    Company: {c}"),
+        (None, Some(c)) => format!("Company: {c}"),
+        (d, None) => d.unwrap_or_default(),
+    }
+}
+
+pub fn lookup(field: crate::model::FileField, keys: Vec<Key>) -> Vec<(Key, String)> {
+    use crate::model::FileField::*;
+    // Limit both work and path sharing to one small batch. A path is
+    // resolved separately for each verified process instance.
+    let mut cache: Vec<(String, String)> = Vec::new();
+    keys.into_iter()
+        .map(|key| {
+            let value = path(key).ok().map(|path| {
+                if field == Path {
+                    return path.to_lowercase();
+                }
+                if let Some((_, value)) = cache.iter().find(|(p, _)| p == &path) {
+                    return value.clone();
+                }
+                let name = if field == Company {
+                    "CompanyName"
+                } else {
+                    "FileDescription"
+                };
+                let value = local(&path)
+                    .then(|| Version::read(&path))
+                    .flatten()
+                    .and_then(|v| v.field(name))
+                    .unwrap_or_default()
+                    .to_lowercase();
+                cache.push((path, value.clone()));
+                value
+            });
+            (key, value.unwrap_or_default())
+        })
+        .collect()
+}
+
 fn architecture(handle: &Handle) -> &'static str {
     let (mut guest, mut host) = (0, 0);
     if unsafe { IsWow64Process2(handle.0, &mut guest, &mut host) } == 0 {

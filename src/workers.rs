@@ -78,7 +78,8 @@ pub enum Request {
     StopTraffic,
     System(u64, bool),
     Watch(Key, u64),
-    Path(Key),
+    Path(std::sync::Weak<Key>),
+    Lookup(crate::model::FileField, Vec<Key>),
     CopyPath(Key),
     Reveal(Key),
     Launch(actions::launch::Launch, Sender<actions::launch::Outcome>),
@@ -109,7 +110,8 @@ pub enum Reply {
         Option<Vec<crate::watch::cpus::Times>>,
     ),
     Watch(Key, u64, Result<crate::watch::Reading, &'static str>),
-    Path(Key, Result<String, &'static str>),
+    Path(Key, Result<String, &'static str>, String),
+    Lookup(crate::model::FileField, Vec<(Key, String)>),
     CopyPath(Key, Result<String, &'static str>),
     Action(&'static str),
     EndTree(Result<String, &'static str>),
@@ -527,7 +529,20 @@ impl ActionWorker {
                         Reply::System(token, at, sample, cores)
                     }
                     Request::Watch(k, token) => Reply::Watch(k, token, crate::watch::read(k)),
-                    Request::Path(k) => Reply::Path(k, actions::path(k)),
+                    Request::Lookup(field, keys) => {
+                        Reply::Lookup(field, actions::image::lookup(field, keys))
+                    }
+                    Request::Path(selected) => {
+                        let Some(k) = selected.upgrade() else {
+                            continue;
+                        };
+                        let path = actions::path(*k);
+                        let summary = path
+                            .as_deref()
+                            .map(actions::image::summary)
+                            .unwrap_or_default();
+                        Reply::Path(*k, path, summary)
+                    }
                     Request::CopyPath(k) => Reply::CopyPath(k, actions::path(k)),
                     Request::Reveal(k) => Reply::Action(actions::reveal(k).unwrap_or_else(|e| e)),
                     Request::Close(window, title) => {

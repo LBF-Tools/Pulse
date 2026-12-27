@@ -1,4 +1,4 @@
-# Pulse 0.51
+# Pulse 0.52
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -112,7 +112,7 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | Space or click the triangle | Toggle a branch |
 | Ctrl+F or Alt+F | Focus search and select its contents |
 | Ctrl+Shift+A or … → Resource alerts | Choose CPU and RAM thresholds, show matches or turn alerts off |
-| Ctrl+K or the funnel in search | Choose a quick filter and edit its threshold |
+| Ctrl+K or the funnel in search | Choose a quick filter or search file information |
 | Type in search | Find a name, PID or combination of resource filters |
 | Down or Enter in search | Select the first match and focus the table |
 | F3 / Shift+F3 | Move to the next / previous visible match, wrapping at either end |
@@ -387,10 +387,15 @@ Open the funnel menu with **Ctrl+K**. Choose a preset to replace the current sea
 | `is:new mem>=100MiB` | Processes absent from the baseline that now use at least 100 MiB of working set |
 | `threads>=50 handles>1000` | Processes meeting both count thresholds |
 | `exe:my app.exe` | Exact executable name, including spaces. Use this filter on its own. |
+| `company:microsoft` | Live processes whose file lists a company containing “Microsoft” |
+| `desc:windows explorer` | Live processes whose file description contains “Windows Explorer” |
+| `path:\program files\` | Live processes with this folder in their executable path |
 | `pid:1234` | The exact process ID, excluding IDs such as 12340 |
 | `parent:1234 session:1` | Processes in session 1 reporting parent PID 1234 |
 
-Use `:` for equality and `>`, `>=`, `<` or `<=` for comparisons. Keep each condition together without spaces. Separate conditions with spaces to require all of them. Names and units are case-insensitive. Age accepts whole seconds by default or a single suffix (`s`, `m`, `h`, `d`). It uses the system clock at the last sample, so changing the clock can affect the result. Memory defaults to MiB and also accepts B, KiB and GiB. Only change thresholds accept a leading plus or minus sign. New processes have no numeric change until you reset the baseline. CPU and memory accept up to three decimal places. Filters compare the original counters before display rounding. Missing readings never satisfy a comparison, including equality to zero.
+**File searches** use the whole text after the prefix, including spaces, as one case-insensitive substring. Use each on its own. Results appear in batches. Wait for **Searching process files…** to finish before exporting a complete list. Windows can deny access to some processes. Company and description searches skip files outside fixed local drives and files that lack the requested field. Path search reads the process path without opening that file. These filters are unavailable in Recent exits.
+
+For numeric filters, use `:` for equality and `>`, `>=`, `<` or `<=` for comparisons. Keep each condition together without spaces. Separate conditions with spaces to require all of them. Names and units are case-insensitive. Age accepts whole seconds by default or a single suffix (`s`, `m`, `h`, `d`). It uses the system clock at the last sample, so changing the clock can affect the result. Memory defaults to MiB and also accepts B, KiB and GiB. Only change thresholds accept a leading plus or minus sign. New processes have no numeric change until you reset the baseline. CPU and memory accept up to three decimal places. Filters compare the original counters before display rounding. Missing readings never satisfy a comparison, including equality to zero.
 
 Plain text keeps its original substring behavior, including spaces in a name and partial PID digits. With a comparison present, ordinary words each match part of the executable name. In Tree and Apps, filters test individual processes and retain the ancestor or group rows needed for context. If a selected row drops out of the results, its actions become unavailable. It stays deselected if it returns.
 
@@ -426,7 +431,7 @@ Pulse follows the original PID and creation time. It includes a child only when 
 
 Choose **Details**, **Manage → Windows** or **End process** from the process menu. Close the details panel with its × or press Enter again on the selected process. A menu command is canceled if the selected process changes or disappears while the menu is open. An application group offers only expand or collapse. Select an individual member to inspect its file or manage its window.
 
-**Details** shows the executable name, PID, reported parent PID, local start time and executable path. Five readouts show cumulative CPU time, private memory, handle count, session ID and age. **Open location** asks File Explorer to select that file. Path lookup runs on a worker and checks the process creation time. Windows can deny access to protected processes. If a file has moved or been replaced, Explorer shows what is currently at the reported path.
+**Details** shows the executable name, PID, reported parent PID, local start time and executable path. When available, it also shows the executable icon, description and company. Press **Alt+Enter** to check the signer. Five readouts show cumulative CPU time, private memory, handle count, session ID and age. **Open location** asks File Explorer to select that file. Path lookup runs on a worker and checks the process creation time. Windows can deny access to protected processes. If a file has moved or been replaced, Explorer shows what is currently at the reported path.
 
 | Reading | Meaning |
 | --- | --- |
@@ -564,6 +569,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\family.ps1 -Capture
 .\tools\menus.ps1 -Capture
 .\tools\sampling.ps1
+.\tools\identity.ps1 -Capture
 .\tools\export.ps1
 .\tools\navigation.ps1 -Capture
 .\tools\users.ps1 -Capture
@@ -601,6 +607,30 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Process identification in 0.52
+
+[Details and icon](artifacts/pulse.identity.system.png) · [Company search](artifacts/pulse.identity.png) · [Narrow layout](artifacts/pulse.identity.small.png) · [Verification log](artifacts/v0.52.0/verification.txt)
+
+Press **Enter** on a process to see the file description and company alongside its executable name and icon when available. Choose **Ctrl+K → Search file information** to search by company, description or path. The company is supplied by the file author. Check the signature separately with **Alt+Enter**.
+
+A worker checks at most 32 process identities at a time and shares version reads for identical paths in each batch. Searches use the complete snapshot, including processes outside the viewport. The cache holds only the active field and keys it by PID and creation time. Changing the term reuses the values. Switching fields or clearing the search releases them. A batch that returns after a field change cannot overwrite the current results. The standard process sampler does no file searches.
+
+### Local verification on 2026-12-23
+
+Two temporary programs named `StudioHost.exe` ran from different directories with different file descriptions and companies. The executable-name filter found both. Each new filter isolated the intended process, verified by opening Details and checking its full path. The test also covered rapid edits, a process exit, Apps, Manual, both themes and a 770 × 530 window. Rust tests cover PID reuse, tree context, late replies, inaccessible processes and cache cleanup.
+
+The Windows build is 1,021.5 KiB, up 10.5 KiB. Formatting, Clippy and 170 Rust tests passed. Fourteen optional tests were skipped. The UI checks included both themes, all 13 sidebar pages, 1,120 live resize checks, search and selection, process actions, memory comparison and CSV export.
+
+Across 60 alternating warm launches per build, the packaged 0.52 reached a populated list in a median 70.3 ms versus 74.3 ms for 0.51. The 95th percentiles were 108.1 and 119.6 ms. First Details including the path took a median 13.1 and 12.7 ms. The earlier 40-launch run favored 0.51 for startup, with medians of 83.6 and 73.2 ms respectively. Both versions loaded 33 modules. None of the optional libraries checked by the script loaded at startup.
+
+Two 25-second Auto runs with 453–482 processes measured 3.12 ms/s of CPU time on 0.52 and averaged 4.37 ms/s on 0.51. Private memory ranged from 3.87 to 3.96 MiB in 0.52. These short measurements cannot establish a consistent overall speedup.
+
+On the packaged build the first company match appeared in 200–300 ms, and changing the term in the same field took 3 ms in both runs. These are times to the expected match count. A cold read can take longer. With a company filter and Details open, the 20-second run measured 7.81 ms/s of CPU time and 4.28 MiB of private memory for 169 matches. The 35-second run measured 5.35 ms/s and 4.33 MiB for 162 matches. Both exceeded the 5 ms/s idle target in this scenario. They include process sampling and UI updates, so the results do not isolate the cost of the filter.
+
+```powershell
+.\tools\identity.ps1 -Exe .\dist\Pulse.exe -Capture -Seconds 20
+```
 
 ## Live overview graphs in 0.51
 

@@ -7,8 +7,8 @@ mod filter;
 mod hierarchy;
 pub mod memory;
 pub mod spikes;
-pub use filter::FilterKind;
 use filter::Query;
+pub use filter::{FileField, FilterKind};
 pub(crate) use hierarchy::is_parent;
 pub use hierarchy::{Identity, Mode};
 use std::{
@@ -286,6 +286,8 @@ pub struct View {
     sorted: Vec<usize>,
     pub filter: String,
     pub filter_kind: FilterKind,
+    file_field: Option<FileField>,
+    file_text: HashMap<Key, String>,
     pub sort: usize,
     pub desc: bool,
     pub frozen: bool,
@@ -307,6 +309,8 @@ impl Default for View {
             sorted: vec![],
             filter: String::new(),
             filter_kind: FilterKind::Standard,
+            file_field: None,
+            file_text: HashMap::new(),
             sort: 3,
             desc: true,
             frozen: false,
@@ -535,6 +539,32 @@ impl View {
     pub fn update_alerts(&mut self) {
         self.alert_count = self.snap.as_ref().map_or(0, |s| self.limits.count(&s.rows));
     }
+    // Only the active search field is indexed. Use the complete snapshot so
+    // collapsed or initially hidden processes can also become matches.
+    pub fn file_batch(&self) -> Option<(FileField, Vec<Key>)> {
+        let field = self.file_field?;
+        let rows = &self.snap.as_ref()?.rows;
+        let batch: Vec<_> = rows
+            .iter()
+            .map(|r| r.key)
+            .filter(|k| k.born != 0 && !self.file_text.contains_key(k))
+            .take(32)
+            .collect();
+        (!batch.is_empty()).then_some((field, batch))
+    }
+
+    pub fn accept_files(&mut self, field: FileField, results: Vec<(Key, String)>) -> bool {
+        if self.file_field != Some(field) {
+            return false;
+        }
+        let Some((_, needle)) = FileField::parse(&self.filter) else {
+            return false;
+        };
+        let hit = results.iter().any(|(_, value)| value.contains(needle));
+        self.file_text.extend(results);
+        hit
+    }
+
     // Returns true only if the visible rows and match badge are known to be unchanged.
     pub fn refilter(&mut self) -> bool {
         let Some(snap) = &self.snap else {
@@ -545,6 +575,18 @@ impl View {
         };
         let query = Query::parse(&self.filter);
         self.filter_kind = query.kind();
+        let file_field = match query {
+            Query::File(field, text) if !text.is_empty() => Some(field),
+            _ => None,
+        };
+        if file_field != self.file_field {
+            self.file_field = file_field;
+            self.file_text = HashMap::new();
+        }
+        if self.file_text.len() > snap.rows.len() + 128 {
+            let live: HashSet<_> = snap.rows.iter().map(|r| r.key).collect();
+            self.file_text.retain(|key, _| live.contains(key));
+        }
         // Changes are indexed by snapshot position, never by the sorted or filtered
         // row number. Ordinary searches do not touch the comparison buffer.
         let comparison = self
@@ -553,6 +595,12 @@ impl View {
             .filter(|_| self.filter_kind == FilterKind::Comparison);
         let matches = |i: usize| {
             snap.rows.get(i).is_some_and(|r| {
+                if let Query::File(_, needle) = query {
+                    return self
+                        .file_text
+                        .get(&r.key)
+                        .is_some_and(|s| s.contains(needle));
+                }
                 query.matches_in(r, comparison.and_then(|c| c.changes_at(i)), self.limits)
             })
         };
@@ -562,7 +610,9 @@ impl View {
             let Query::Plain(text, digits) = query else {
                 self.previous_filter.clear();
                 self.order.clear();
-                if self.filter_kind == FilterKind::Standard || comparison.is_some() {
+                if matches!(self.filter_kind, FilterKind::Standard | FilterKind::File)
+                    || comparison.is_some()
+                {
                     self.order
                         .extend(self.sorted.iter().copied().filter(|&i| matches(i)));
                 }

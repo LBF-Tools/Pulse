@@ -1879,6 +1879,94 @@ public static class PulseSmoke {
             }
         }
     }
+    public static void TestIdentity(string exe,string first,string second,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            Func<string,Process> launch=path=>Process.Start(new ProcessStartInfo(path){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true
+            });
+            using(var a=launch(first))
+            using(var b=launch(second))
+            using(var app=new Meter()){
+                try{
+                    app.Open(exe);
+                    var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                    int dpi=(int)GetDpiForWindow(w);
+                    Action<string> shot=label=>{
+                        if(String.IsNullOrEmpty(image))return;
+                        Thread.Sleep(180);
+                        Capture(w,label==""?image:System.IO.Path.ChangeExtension(image,label+".png"));
+                    };
+                    Action<string,int> search=(q,n)=>{
+                        var t=Stopwatch.StartNew();
+                        SetText(edit,12,0,q);
+                        Wait(()=>Count(list)==n,"expected "+n+" matches for "+q+", got "+Count(list));
+                        Console.WriteLine("{0} -> {1} in {2} ms",q,n,t.ElapsedMilliseconds);
+                    };
+                    Action<string> check=path=>{
+                        Post(edit,0x100,0x28,1);
+                        Wait(()=>Selected(list)==0,"select search match");
+                        if(!IsWindowVisible(GetDlgItem(w,14)))Inspect(w);
+                        Wait(()=>String.Equals(SearchText(GetDlgItem(w,18)),path,StringComparison.OrdinalIgnoreCase),"verified path for "+path);
+                    };
+                    search("exe:StudioHost.exe",2);
+                    Post(GetDlgItem(w,36),0xf5,0,0);
+                    IntPtr m=IntPtr.Zero;
+                    Wait(()=>(m=ProcessMenu(w))!=IntPtr.Zero,"open filter menu");
+                    IntPtr sub=ContainingMenu(m,1200);
+                    Check(sub!=IntPtr.Zero&&sub!=m&&GetMenuItemCount(sub)==3,"file search submenu");
+                    Post(w,0x102,'f',1);
+                    Wait(()=>ProcessMenu(w)==sub,"open file search submenu");
+                    Post(w,0x102,'c',1);
+                    Wait(()=>SearchText(edit)=="company:"&&Count(list)==0,"company prefix");
+                    search("company:ORCHID works",1);check(first);shot("");
+                    search("company:Maple Works",1);check(second);
+                    search("desc:Orchid Media",1);check(first);
+                    search(@"path:maple studio\studiohost.exe",1);check(second);
+                    SwitchTheme(w);
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize Details");
+                    shot("small");
+                    SetText(edit,12,0,"company:Orchid Works");
+                    SetText(edit,12,0,"desc:Maple Media");
+                    search("pid:"+a.Id,1);check(first);
+                    Thread.Sleep(280);
+                    Check(Count(list)==1&&SearchText(edit)=="pid:"+a.Id,"late result changed selection");
+                    SetRate(w,3);
+                    search("company:Maple Works",1);check(second);
+                    Send(GetDlgItem(w,22),0xf5,0,0);
+                    Wait(()=>Count(list)==2,"one group and matching member only");
+                    Send(GetDlgItem(w,20),0xf5,0,0);
+                    search("path:StudioHost.exe",2);
+                    b.StandardInput.Close();
+                    Check(b.WaitForExit(3000),"worker exit");
+                    Post(edit,0x100,0x74,1);
+                    Wait(()=>Count(list)==1,"exited process still matched");
+                    check(first);
+                    SetRate(w,1);
+                    SetText(edit,12,0,"company:Microsoft Corporation");
+                    Wait(()=>Count(list)>2,"Microsoft file metadata");
+                    Thread.Sleep(350);
+                    Post(edit,0x100,0x28,1);
+                    Wait(()=>Selected(list)==0&&IsWindowEnabled(GetDlgItem(w,17)),"system file selected");
+                    if(seconds>0){
+                        Send(w,6,1,0);
+                        SetRate(w,0);
+                        Thread.Sleep(1500);
+                        app.Begin();
+                        Thread.Sleep(seconds*1000);
+                        app.End("Auto with company filter and Details");
+                        Check(Count(list)>2 && SearchText(edit)=="company:Microsoft Corporation","filter lost after automatic samples");
+                    }
+                    shot("system");
+                    Console.WriteLine("File search passed | same name | company | description | path | rapid editing | Manual | Apps | exit");
+                }finally{
+                    if(!a.HasExited)a.StandardInput.Close();
+                    if(!b.HasExited)b.StandardInput.Close();
+                    a.WaitForExit(3000);b.WaitForExit(3000);
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
     public static void TestMenus(string exe,string fixture,string image){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
@@ -3438,7 +3526,7 @@ public static class PulseSmoke {
         Post(filters,0xf5,0,0);
         IntPtr menu=IntPtr.Zero;
         Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"quick filter menu");
-        Check(GetMenuItemCount(menu)==15,"missing filter presets");
+        Check(GetMenuItemCount(menu)==16&&ContainingMenu(menu,1200)!=IntPtr.Zero,"missing filter presets");
         if(!String.IsNullOrEmpty(image)){
             Thread.Sleep(180);
             Capture(MenuWindow(w),System.IO.Path.ChangeExtension(image,"presets.png"));

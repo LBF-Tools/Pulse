@@ -464,6 +464,104 @@ mod tests {
         view
     }
     #[test]
+    fn file_filters_match_instances_and_keep_context() {
+        use crate::model::FileField::*;
+        let mut v = make(
+            Mode::List,
+            vec![
+                entry(1, 0, 1, "same.exe"),
+                entry(2, 1, 2, "same.exe"),
+                entry(3, 0, 0, "system.exe"),
+            ],
+        );
+        assert!(v.file_batch().is_none());
+        v.filter = "company:".into();
+        v.refilter();
+        assert!(v.order.is_empty() && v.file_batch().is_none());
+        v.filter = "company:  key works".into();
+        v.refilter();
+        let (_, batch) = v.file_batch().unwrap();
+        assert_eq!(batch.len(), 2);
+        let (a, b) = (batch[0], batch[1]);
+        assert!(v.accept_files(
+            Company,
+            vec![(a, "orchid".into()), (b, "key works inc.".into())]
+        ));
+        v.refilter();
+        assert_eq!(v.matches, 1);
+        assert_eq!(v.row(0).unwrap().key, b);
+        for mode in [Mode::Tree, Mode::Apps] {
+            v.mode = mode;
+            v.rebuild();
+            assert_eq!(v.matches, 1);
+            assert_eq!(v.order.len(), 2);
+            assert_eq!(v.first_match(), Some(1));
+            assert_eq!(v.row(1).unwrap().key, b);
+        }
+        v.filter = "company:orchid".into();
+        v.refilter();
+        assert!(v.file_batch().is_none());
+        assert_eq!(v.row(v.first_match().unwrap()).unwrap().key, a);
+        v.snap.as_mut().unwrap().rows[0].key.born = 90;
+        v.rebuild();
+        assert!(v.order.is_empty());
+        assert_eq!(v.file_batch().unwrap().1, [Key { pid: 1, born: 90 }]);
+        v.filter.clear();
+        v.refilter();
+        assert!(v.file_text.is_empty());
+    }
+
+    #[test]
+    fn delayed_file_results_never_cross_fields_or_override_a_new_search() {
+        use crate::model::FileField::*;
+        let mut v = make(Mode::List, vec![entry(7, 0, 2, "example.exe")]);
+        let key = v.row(0).unwrap().key;
+        v.filter = r"path:c:\program files".into();
+        v.refilter();
+        assert!(!v.accept_files(Description, vec![(key, r"c:\program files".into())]));
+        assert!(v.file_batch().is_some());
+        assert!(v.accept_files(Path, vec![(key, r"c:\program files\test\a.exe".into())]));
+        v.refilter();
+        assert_eq!(v.matches, 1);
+        v.filter = "desc:reader".into();
+        v.refilter();
+        assert_eq!(v.matches, 0);
+        assert!(!v.accept_files(Description, vec![(key, String::new())]));
+        assert!(v.file_batch().is_none());
+        v.filter = "pid:7".into();
+        v.refilter();
+        assert!(!v.accept_files(Description, vec![(key, "reader".into())]));
+        assert_eq!(v.matches, 1);
+    }
+
+    #[test]
+    fn file_search_limits_work_and_discards_departed_instances() {
+        let mut v = make(
+            Mode::List,
+            (1..=195)
+                .map(|p| entry(p, 0, p as u64, "app.exe"))
+                .collect(),
+        );
+        v.filter = "desc:tool".into();
+        v.refilter();
+        let mut n = 0;
+        while let Some((field, keys)) = v.file_batch() {
+            assert!(keys.len() <= 32);
+            n += keys.len();
+            assert!(n <= 195);
+            v.accept_files(
+                field,
+                keys.into_iter().map(|k| (k, "tool".into())).collect(),
+            );
+        }
+        assert_eq!(n, 195);
+        v.snap.as_mut().unwrap().rows.truncate(3);
+        v.rebuild();
+        assert_eq!(v.file_text.len(), 3);
+        assert_eq!(v.matches, 3);
+    }
+
+    #[test]
     fn alerts_filter_individual_processes_and_preserve_tree_context() {
         let mut child = entry(2, 1, 2, "demo");
         child.cpu = Some(5.);

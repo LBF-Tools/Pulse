@@ -90,6 +90,7 @@ impl App {
         if let Some(Identity::Process(key)) = &selection {
             self.view.reveal(*key);
         }
+        self.lookup_files();
         let selected = selection.as_ref().and_then(|id| self.view.find(id));
         let anchor = anchor.as_ref().and_then(|id| self.view.find(id));
         send(self.list, LVM_SETITEMCOUNT, self.view.order.len(), 0);
