@@ -1,37 +1,38 @@
-# Pulse 0.29.0
+# Pulse 0.30.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Sessions, process arguments and catalog verification in 0.29
+## Auto refresh and App history in 0.30
 
-The Users page combines the existing process snapshot with [Windows session enumeration](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumeratesessionsw) and [session account information](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsquerysessioninformationw). It refreshes names about every five seconds while open. Resource totals follow the chosen process refresh interval. No additional process scan runs for each account.
+On this desktop with 494 processes, the Windows process query took about 6.67 ms of CPU time per scan. Parsing with row reuse took about 0.008 ms. Pulse now reduces the number of full queries during prolonged fluctuations. It still checks system counters every second in foreground Auto and maintains separate baselines for graphs and process averages.
 
-The command-line worker verifies PID and creation time before requesting the current command line through [NtQueryInformationProcess](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess). This native interface can change. Pulse bounds the returned text to the allocated buffer and ignores late replies after the view closes. The command line never enters the process history.
+### Local verification on 2026-12-21
 
-For files without embedded signatures, Pulse asks Windows to [find a matching catalog](https://learn.microsoft.com/en-us/windows/win32/api/mscat/nf-mscat-cryptcatadminenumcatalogfromhash) and verifies the [catalog member](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/ns-wintrust-wintrust_catalog_info) with the same local trust policy and file handle. Catalog lookup errors are shown separately from absent signatures.
+Replaying the same recorded system counters through both scheduling policies gave the following full scan counts. This comparison holds desktop activity constant. Real CPU cost also depends on the number of processes and threads, and on how much the UI redraws.
 
-Run `./tools/users.ps1 -Exe ./dist/Pulse.exe -Capture` in Windows PowerShell to check session navigation and inspect a disposable process with quoted Unicode arguments. The Users captures include local account and process names. Omit `-Capture` to skip screenshots. Run `cargo test --locked signature:: -- --include-ignored --nocapture` to check a local embedded signature, a catalog-signed Windows binary and an unsigned test executable.
-
-### Local verification on 2026-12-20
-
-Pulse 0.28 and 0.29 each ran 50 warm launches in alternating order. Time to first search includes launch, entering **p**, filtering and paint. Both builds loaded 33 modules in the separate startup probe. None of the five optional DLLs monitored by the probe appeared in either default process list.
-
-| Measurement | 0.28 | 0.29 |
+| Trace | 0.29 | 0.30 |
 | --- | ---: | ---: |
-| Median time to populated list | 93.6 ms | 94.8 ms |
-| 95th percentile time to populated list | 138.2 ms | 145.2 ms |
-| Median launch through first search | 110.6 ms | 115.6 ms |
-| 95th percentile launch through first search | 169.0 ms | 159.8 ms |
-| Mean CPU time per second in Auto | 9.02 ms | 10.76 ms |
-| Mean private memory in Auto | 4.36 MiB | 4.52 MiB |
-| Executable size | 762 KiB | 786 KiB |
+| 91 probes over 90 seconds of fluctuating load | 75 | 37 |
+| 161 probes over 160 seconds of quieter activity | 42 | 40 |
 
-The new build was 1.2 ms slower at the median and 7.0 ms slower at the 95th percentile for the populated list. The 95th percentile time through the first search improved by 9.2 ms. The two versions were tested side by side on this desktop. Load changed between releases, so these numbers can differ from earlier comparisons.
+Use `./tools/record-load.ps1 -Seconds 90` to capture aggregate idle time, total time and available memory. Run `cargo test --locked replay_load -- --ignored --nocapture` to compare both policies. For a separate trace, pass `-OutputFile` and set `PULSE_LOAD_TRACE` to that path before replaying.
 
-Two paired 45-second Auto runs used the default List with 564–566 processes and reversed the launch order in the second round. The 0.29 CPU measurements were 9.37 and 12.15 ms/s, compared with 6.94 and 11.10 ms/s for 0.28. Both versions exceeded the 5 ms/s target on this workload. Auto reacts to changing desktop load. The new panels stayed closed throughout these runs.
+With the default list open and history off, 50 alternating warm launches per build produced these local timings. The list timer ends at the first successful row count. The search timer includes launch, entering **p** and painting the filtered list.
 
-A separate same-build comparison ran Auto alongside **Every 5 s** on 0.29 with 544 processes, reversing the launch order for a second 30-second round. Auto used 7.29 and 5.73 ms/s, averaging 6.51 ms/s. The fixed interval used 3.64 and 1.56 ms/s, averaging 2.60 ms/s. This reduced CPU time by about 60% on that workload. A five-second scan interval can miss brief spikes or short-lived processes. Repeat with `./tools/profile.ps1 -Exe ./dist/Pulse.exe -CompareEco -Seconds 30`.
+| Measurement | 0.29 | 0.30 |
+| --- | ---: | ---: |
+| Median time to populated list | 81.9 ms | 83.1 ms |
+| 95th percentile time to populated list | 132.8 ms | 153.3 ms |
+| Median launch through first search | 95.7 ms | 96.9 ms |
+| 95th percentile launch through first search | 151.8 ms | 173.3 ms |
+| Executable size | 786 KiB | 811 KiB |
 
-Formatting, Clippy and 103 Rust tests passed. Ten optional tests or fixtures were skipped by the standard suite. Separate tests verified the embedded signature on ntdll.dll, the catalog signature on Windows PowerShell and the unsigned fixture. The release passed session drill-down, top-process navigation, quoted Unicode command inspection, automatic hiding on minimize, late reply handling, process repaint, GPU activity, suspension, recovery and 1,904 immediate and settled resize comparisons. The pointer position was unavailable during resize testing, so the harness used its default window location. Both themes passed a comparison of the live minimum-size file panel with an explicit redraw.
+The packaged build was 1.2 ms slower at the median and 20.5 ms slower at the 95th percentile for the populated list. Launch times varied substantially with desktop load. The separate module probe found 33 modules in each build and none of the five optional DLLs it checks.
 
-[Users](artifacts/pulse.users.png) · [Minimum size](artifacts/pulse.users.small.png) · [Command line](artifacts/pulse.command.png) · [Windows catalog verification](artifacts/pulse.signature.png)
+Two paired 40-second foreground Auto runs with 492–502 processes reversed launch order in the second round. The packaged build used 4.69 and 3.12 ms of CPU time per second. Version 0.29 used 5.46 and 2.34 ms/s. Both builds averaged about 3.9 ms/s, below the 5 ms/s goal on this workload. Mean private memory was 4.27 MiB for 0.30 and 4.40 MiB for 0.29.
+
+An earlier pair with 492–518 processes and the same sampling policy averaged 7.23 ms/s for the development build and 8.01 ms/s for 0.29. Both exceeded the goal. The trace replay shows that the new policy can reduce scan counts substantially, while the live runs show how much results depend on workload. The App history panel was closed in all four rounds. Repeat with `./tools/profile.ps1 -Exe ./dist/Pulse.exe -Baseline ./artifacts/v0.29.0/Pulse.exe -Adaptive -Seconds 40` if you have the local baseline.
+
+With recording enabled, updating the App history totals took 18.44 µs at 500 synthetic process rows, 34.83 µs at 1,000 rows and 188.23 µs at 5,000 rows. Each case used 150 executable names. These are medians of seven batches of 200 updates after warmup. They exclude process collection, sorting and paint. Repeat with `cargo test --release --locked profile_app_history -- --ignored --nocapture`.
+
+The App history UI test starts three disposable processes sharing an executable name with spaces. It exercises search, navigation to the live group, exit, reset, minimize, restore and stop. The captured example showed a 16 MiB private memory increase and 343 ms of CPU time during a requested 16 MiB allocation and 350 ms of work. Screenshots include local process names. Omit `-Capture` to skip them.
