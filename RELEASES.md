@@ -1,0 +1,23 @@
+# Pulse release records
+
+Versions are listed in development order. Each row describes the original local Windows executable. The embedded application manifest was checked against the version folder. Digests use SHA-256. A new build may differ.
+
+**Record** means the executable survived locally and the commit documents the available evidence. No complete source snapshot was found for that version. The first four records use embedded UI labels or the original December 15 measurements. Later records use the corresponding section of the project README.
+
+**Source** means the commit includes every file from the version's source archive. The GitHub license and migration documentation are additional files. The archive digest is in the commit message. Commit dates reflect when this history was assembled.
+
+The original files are kept locally in `artifacts\v<version>\` and are excluded from Git. To check a build in PowerShell, replace the example version with the one you need.
+
+```powershell
+Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
+```
+
+| Version | Evidence | Focus | EXE bytes | EXE SHA-256 |
+| --- | --- | --- | ---: | --- |
+| 0.1.0 | Record | Process table and window actions | 357,376 | `1f3313eecc1c88d88c1a7d151ec90b9efc7037d6c2f01ef64af362ef5d3893c8` |
+
+## Earliest build evidence
+
+### 0.1.0
+
+The saved executable contains labels for process name, PID, CPU, working set and thread count. Its action labels include Freeze order, Always on top, Details, Close window and End process.
