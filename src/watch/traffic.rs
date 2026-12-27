@@ -1,70 +1,24 @@
 //! Physical disk and hardware network counters, only for the throughput view.
 use std::{
     collections::VecDeque,
-    ptr::{null, null_mut},
+    ptr::null_mut,
     time::{Duration, Instant},
 };
-use windows_sys::{
-    core::w,
-    Win32::{
-        NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
-        System::Performance::*,
-    },
-};
+use windows_sys::Win32::NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp};
 
-struct Disks {
-    query: PDH_HQUERY,
-    counters: [PDH_HCOUNTER; 2],
-}
-impl Drop for Disks {
-    fn drop(&mut self) {
-        unsafe {
-            PdhCloseQuery(self.query);
-        }
-    }
-}
-impl Disks {
-    fn open() -> Option<Self> {
-        let mut query = null_mut();
-        if unsafe { PdhOpenQueryW(null(), 0, &mut query) } != 0 {
-            return None;
-        }
-        let mut disk = Self {
-            query,
-            counters: [null_mut(); 2],
-        };
-        for (handle, name) in disk.counters.iter_mut().zip([
-            w!(r"\PhysicalDisk(_Total)\Disk Read Bytes/sec"),
-            w!(r"\PhysicalDisk(_Total)\Disk Write Bytes/sec"),
-        ]) {
-            if unsafe { PdhAddEnglishCounterW(query, name, 0, handle) } != 0 {
-                return None;
-            }
-        }
-        Some(disk)
-    }
-    fn read(&self) -> Option<[u64; 2]> {
-        if unsafe { PdhCollectQueryData(self.query) } != 0 {
-            return None;
-        }
-        let mut values = [0; 2];
-        for (value, handle) in values.iter_mut().zip(self.counters) {
-            let mut raw = PDH_RAW_COUNTER::default();
-            if unsafe { PdhGetRawCounterValue(handle, null_mut(), &mut raw) } != 0
-                || !matches!(raw.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA)
-            {
-                return None;
-            }
-            *value = u64::try_from(raw.FirstValue).ok()?;
-        }
-        Some(values)
-    }
-}
+mod disks;
+use disks::Disks;
 
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum DeviceId {
+    Disk(u32, String),
+    Adapter(u64),
+}
 #[derive(Debug)]
-struct Link {
-    id: u64,
+struct DeviceSample {
+    id: DeviceId,
     bytes: [u64; 2],
+    operations: Option<[u64; 2]>,
     name: String,
     speed: [u64; 2],
 }
@@ -76,7 +30,7 @@ impl Drop for Table {
         }
     }
 }
-fn network() -> Option<Vec<Link>> {
+fn network() -> Option<Vec<DeviceSample>> {
     let mut raw = null_mut();
     if unsafe { GetIfTable2Ex(MibIfTableRaw, &mut raw) } != 0 || raw.is_null() {
         return None;
@@ -104,15 +58,16 @@ fn network() -> Option<Vec<Link>> {
             } else {
                 String::from_utf16_lossy(&row.Alias[..len])
             };
-            links.push(Link {
-                id: unsafe { row.InterfaceLuid.Value },
+            links.push(DeviceSample {
+                id: DeviceId::Adapter(unsafe { row.InterfaceLuid.Value }),
+                operations: None,
                 bytes: [row.InOctets, row.OutOctets],
                 name,
                 speed: [row.ReceiveLinkSpeed, row.TransmitLinkSpeed],
             });
         }
     }
-    links.sort_unstable_by_key(|r| r.id);
+    links.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     Some(links)
 }
 
@@ -122,7 +77,8 @@ pub struct Source {
 pub struct Sample {
     pub at: Instant,
     disk: Option<[u64; 2]>,
-    links: Option<Vec<Link>>,
+    drives: Vec<DeviceSample>,
+    links: Option<Vec<DeviceSample>>,
 }
 impl Source {
     pub fn new() -> Self {
@@ -130,12 +86,13 @@ impl Source {
             disk: Disks::open(),
         }
     }
-    pub fn read(&self) -> Sample {
-        let disk = self.disk.as_ref().and_then(Disks::read);
+    pub fn read(&mut self) -> Sample {
+        let (disk, drives) = self.disk.as_mut().map(Disks::read).unwrap_or_default();
         let links = network();
         Sample {
             at: Instant::now(),
             disk,
+            drives,
             links,
         }
     }
@@ -146,7 +103,11 @@ fn delta(before: [u64; 2], after: [u64; 2]) -> Option<[u64; 2]> {
         after[1].checked_sub(before[1])?,
     ])
 }
-fn network_delta(before: &[Link], after: &[Link]) -> Option<[u64; 2]> {
+fn combined_delta(
+    before: &[DeviceSample],
+    after: &[DeviceSample],
+    operations: bool,
+) -> Option<[u64; 2]> {
     if before.is_empty() || before.len() != after.len() {
         return None;
     }
@@ -155,7 +116,11 @@ fn network_delta(before: &[Link], after: &[Link]) -> Option<[u64; 2]> {
         if a.id != b.id {
             return None;
         }
-        let change = delta(a.bytes, b.bytes)?;
+        let change = if operations {
+            delta(a.operations?, b.operations?)?
+        } else {
+            delta(a.bytes, b.bytes)?
+        };
         for j in 0..2 {
             total[j] = total[j].checked_add(change[j])?;
         }
@@ -174,7 +139,7 @@ fn measure(total: &mut Option<[u64; 2]>, change: Option<[u64; 2]>, seconds: f64)
 }
 
 // The newest element always corresponds to the newest chart sample, including
-// gaps. A shorter series means the adapter appeared after the chart was opened.
+// gaps. A shorter series means the device appeared after the chart was opened.
 #[derive(Default)]
 struct Series {
     rates: VecDeque<Pair>,
@@ -190,13 +155,144 @@ impl Series {
         rate
     }
 }
-pub struct Adapter {
-    pub id: u64,
+pub struct Device {
+    pub id: DeviceId,
     pub name: String,
     pub speed: [u64; 2],
     pub active: bool,
-    series: Series,
+    series: Tracks,
     last_seen: Instant,
+}
+
+#[derive(Default)]
+struct Tracks {
+    bytes: Series,
+    ops: Series,
+}
+impl Tracks {
+    fn get(&self, operations: bool) -> &Series {
+        if operations {
+            &self.ops
+        } else {
+            &self.bytes
+        }
+    }
+}
+
+#[derive(Default)]
+struct Group {
+    aggregate: Tracks,
+    devices: Vec<Device>,
+    chosen: Option<DeviceId>,
+}
+impl Group {
+    fn selected(&self) -> Option<&Device> {
+        let id = self.chosen.as_ref()?;
+        self.devices.iter().find(|a| &a.id == id)
+    }
+    fn series(&self, ops: bool) -> &Series {
+        self.selected()
+            .map_or(&self.aggregate, |a| &a.series)
+            .get(ops)
+    }
+    fn reset(&mut self) {
+        self.aggregate = Tracks::default();
+        self.devices.retain_mut(|a| {
+            a.series = Tracks::default();
+            a.active = false;
+            Some(&a.id) == self.chosen.as_ref()
+        });
+    }
+    fn push(
+        &mut self,
+        before: Option<&[DeviceSample]>,
+        after: &[DeviceSample],
+        tick: Tick,
+        disk_total: Option<[u64; 2]>,
+    ) {
+        let Tick {
+            at,
+            len,
+            seconds,
+            disk,
+        } = tick;
+        let aggregate = if disk {
+            // Keep the native total even when a provider only exposes the total.
+            // A new instance can bring a lifetime counter into that total.
+            before
+                .filter(|old| old.iter().map(|d| &d.id).eq(after.iter().map(|d| &d.id)))
+                .and(disk_total)
+        } else {
+            before.and_then(|b| combined_delta(b, after, false))
+        };
+        self.aggregate.bytes.push(aggregate, seconds, len);
+        if disk {
+            self.aggregate.ops.push(
+                before.and_then(|b| combined_delta(b, after, true)),
+                seconds,
+                len,
+            );
+        }
+        for a in &mut self.devices {
+            a.active = false;
+        }
+        for sample in after {
+            let i = self
+                .devices
+                .iter()
+                .position(|a| a.id == sample.id)
+                .unwrap_or_else(|| {
+                    self.devices.push(Device {
+                        id: sample.id.clone(),
+                        name: String::new(),
+                        speed: sample.speed,
+                        active: true,
+                        series: Tracks::default(),
+                        last_seen: at,
+                    });
+                    self.devices.len() - 1
+                });
+            let a = &mut self.devices[i];
+            if a.name != sample.name {
+                a.name.clone_from(&sample.name);
+            }
+            a.speed = sample.speed;
+            a.active = true;
+            a.last_seen = at;
+            let prior = before.and_then(|list| {
+                let i = list.binary_search_by(|l| l.id.cmp(&sample.id)).ok()?;
+                Some(&list[i])
+            });
+            a.series.bytes.push(
+                prior.and_then(|p| delta(p.bytes, sample.bytes)),
+                seconds,
+                len,
+            );
+            if disk {
+                a.series.ops.push(
+                    prior.and_then(|p| delta(p.operations?, sample.operations?)),
+                    seconds,
+                    len,
+                );
+            }
+        }
+        self.devices.retain_mut(|a| {
+            if !a.active {
+                a.series.bytes.push(None, seconds, len);
+                if disk {
+                    a.series.ops.push(None, seconds, len);
+                }
+            }
+            Some(&a.id) == self.chosen.as_ref()
+                || at.saturating_duration_since(a.last_seen) <= Duration::from_secs(60)
+        });
+    }
+}
+struct Tick {
+    at: Instant,
+    len: usize,
+    seconds: f64,
+    disk: bool,
 }
 
 pub type Rates = [Option<[f64; 2]>; 2];
@@ -206,9 +302,8 @@ pub struct History {
     pub marker: Option<Instant>,
     pub observed: [Option<[u64; 2]>; 2],
     previous: Option<Sample>,
-    aggregate: Series,
-    pub adapters: Vec<Adapter>,
-    chosen: Option<u64>,
+    groups: [Group; 2],
+    pub iops: bool,
     pub bits: bool,
 }
 impl History {
@@ -236,25 +331,33 @@ impl History {
             .map(|p| p.1)
             .unwrap_or_default()
     }
-    pub fn adapter(&self) -> Option<&Adapter> {
-        let id = self.chosen?;
-        self.adapters.iter().find(|a| a.id == id)
+    pub fn device(&self, group: usize) -> Option<&Device> {
+        self.groups[group].selected()
     }
-    pub fn choose(&mut self, id: Option<u64>) {
-        let series = match id {
-            Some(id) => {
-                let Some(a) = self.adapters.iter().find(|a| a.id == id) else {
-                    return;
-                };
-                &a.series
-            }
-            None => &self.aggregate,
-        };
-        self.chosen = id;
-        self.observed[1] = series.total;
+    pub fn devices(&self, group: usize) -> &[Device] {
+        &self.groups[group].devices
+    }
+    pub fn choose(&mut self, group: usize, id: Option<DeviceId>) {
+        let g = &mut self.groups[group];
+        if id
+            .as_ref()
+            .is_some_and(|id| !g.devices.iter().any(|a| &a.id == id))
+        {
+            return;
+        }
+        g.chosen = id;
+        self.project(group);
+    }
+    pub fn set_iops(&mut self, on: bool) {
+        self.iops = on;
+        self.project(0);
+    }
+    fn project(&mut self, group: usize) {
+        let series = self.groups[group].series(group == 0 && self.iops);
+        self.observed[group] = series.total;
         let mut rates = series.rates.iter().rev();
         for (_, frame) in self.points.iter_mut().rev() {
-            frame[1] = rates.next().copied().flatten();
+            frame[group] = rates.next().copied().flatten();
         }
     }
     pub fn reset(&mut self) {
@@ -262,18 +365,36 @@ impl History {
         self.previous = None;
         self.marker = None;
         self.observed = [None; 2];
-        self.aggregate = Series::default();
-        self.adapters.retain_mut(|a| {
-            a.series = Series::default();
-            a.active = false;
-            Some(a.id) == self.chosen
-        });
+        for g in &mut self.groups {
+            g.reset();
+        }
+    }
+    pub fn has_operations(&self) -> bool {
+        if self.groups[0]
+            .series(true)
+            .rates
+            .iter()
+            .any(Option::is_some)
+        {
+            return true;
+        }
+        let Some(s) = self.previous.as_ref() else {
+            return false;
+        };
+        if let Some(device) = self.device(0) {
+            s.drives
+                .iter()
+                .any(|d| d.id == device.id && d.operations.is_some())
+        } else {
+            !s.drives.is_empty() && s.drives.iter().all(|d| d.operations.is_some())
+        }
     }
     pub fn available(&self) -> [bool; 2] {
         self.previous.as_ref().map_or([false; 2], |s| {
             [
-                s.disk.is_some(),
-                self.adapter()
+                self.device(0)
+                    .map_or(s.disk.is_some() || !s.drives.is_empty(), |a| a.active),
+                self.device(1)
                     .map_or_else(|| self.links() > 0, |a| a.active),
             ]
         })
@@ -290,10 +411,11 @@ impl History {
             (Duration::from_millis(100)..Duration::from_secs(3)).contains(&dt)
         });
         let seconds = prev.map_or(0., |p| s.at.duration_since(p.at).as_secs_f64());
-        let disk = prev.and_then(|p| delta(p.disk?, s.disk?));
-        let before = prev.and_then(|p| p.links.as_deref());
-        let after = s.links.as_deref().unwrap_or_default();
-        let aggregate = before.and_then(|b| network_delta(b, after));
+        let disk = prev.and_then(|p| match (p.disk, s.disk) {
+            (Some(a), Some(b)) => delta(a, b),
+            (None, None) => combined_delta(&p.drives, &s.drives, false),
+            _ => None,
+        });
         while self.points.len() >= 64
             || self
                 .points
@@ -303,58 +425,30 @@ impl History {
             self.points.pop_front();
         }
         let len = self.points.len() + 1;
-        let read = measure(&mut self.observed[0], disk, seconds);
-        let all = self.aggregate.push(aggregate, seconds, len);
-        let mut net = if self.chosen.is_none() {
-            self.observed[1] = self.aggregate.total;
-            all
-        } else {
-            None
+        let tick = |disk| Tick {
+            at: s.at,
+            len,
+            seconds,
+            disk,
         };
-        for a in &mut self.adapters {
-            a.active = false;
-        }
-        for link in after {
-            let at = self
-                .adapters
-                .iter()
-                .position(|a| a.id == link.id)
-                .unwrap_or_else(|| {
-                    self.adapters.push(Adapter {
-                        id: link.id,
-                        name: String::new(),
-                        speed: link.speed,
-                        active: true,
-                        series: Series::default(),
-                        last_seen: s.at,
-                    });
-                    self.adapters.len() - 1
-                });
-            let a = &mut self.adapters[at];
-            if a.name != link.name {
-                a.name.clone_from(&link.name);
-            }
-            a.speed = link.speed;
-            a.active = true;
-            a.last_seen = s.at;
-            let change = before.and_then(|links| {
-                let i = links.binary_search_by_key(&link.id, |l| l.id).ok()?;
-                delta(links[i].bytes, link.bytes)
-            });
-            let rate = a.series.push(change, seconds, len);
-            if Some(a.id) == self.chosen {
-                net = rate;
-                self.observed[1] = a.series.total;
-            }
-        }
-        self.adapters.retain_mut(|a| {
-            if !a.active {
-                a.series.push(None, seconds, len);
-            }
-            Some(a.id) == self.chosen
-                || s.at.saturating_duration_since(a.last_seen) <= Duration::from_secs(60)
+        self.groups[0].push(
+            prev.map(|p| p.drives.as_slice()),
+            &s.drives,
+            tick(true),
+            disk,
+        );
+        self.groups[1].push(
+            prev.and_then(|p| p.links.as_deref()),
+            s.links.as_deref().unwrap_or_default(),
+            tick(false),
+            None,
+        );
+        let rates = std::array::from_fn(|i| {
+            let series = self.groups[i].series(i == 0 && self.iops);
+            self.observed[i] = series.total;
+            series.rates.back().copied().flatten()
         });
-        self.points.push_back((s.at, [read, net]));
+        self.points.push_back((s.at, rates));
         if self.marker.is_some_and(|at| at < self.points[0].0) {
             self.marker = None;
         }
@@ -364,10 +458,11 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn link(id: u64, bytes: [u64; 2]) -> Link {
-        Link {
-            id,
+    fn link(id: u64, bytes: [u64; 2]) -> DeviceSample {
+        DeviceSample {
+            id: DeviceId::Adapter(id),
             bytes,
+            operations: None,
             name: format!("Adapter {id}"),
             speed: [100_000_000; 2],
         }
@@ -376,15 +471,16 @@ mod tests {
     #[ignore]
     fn live_traffic() {
         let start = Instant::now();
-        let source = Source::new();
+        let mut source = Source::new();
         eprintln!("open {:?}", start.elapsed());
         let mut h = History::default();
         for _ in 0..3 {
             let now = Instant::now();
             let s = source.read();
             eprintln!(
-                "disk {:?}, links {:?} in {:?}",
+                "disk {:?}, instances {:?}, links {:?} in {:?}",
                 s.disk,
+                s.drives,
                 s.links,
                 now.elapsed()
             );
@@ -398,14 +494,82 @@ mod tests {
             std::thread::sleep(Duration::from_millis(500));
         }
     }
-    fn sample(start: Instant, t: u64, links: Vec<Link>) -> Sample {
+    fn sample(start: Instant, t: u64, links: Vec<DeviceSample>) -> Sample {
         Sample {
             at: start + Duration::from_secs(t),
             disk: Some([10 * t, 20 * t]),
+            drives: vec![],
             links: Some(links),
         }
     }
 
+    fn drive(number: u32, bytes: u64, operations: Option<u64>) -> DeviceSample {
+        let name = number.to_string();
+        DeviceSample {
+            id: DeviceId::Disk(number, name.clone()),
+            name,
+            bytes: [bytes, 2 * bytes],
+            operations: operations.map(|v| [v, v * 2]),
+            speed: [0; 2],
+        }
+    }
+    #[test]
+    fn switching_drive_and_metric_keeps_network_and_marker() {
+        let mut h = History::default();
+        let start = Instant::now();
+        for t in 0..=3 {
+            let mut s = sample(start, t, vec![link(0, [t, 2 * t])]);
+            s.disk = Some([110 * t, 220 * t]);
+            s.drives = vec![
+                drive(0, 100 * t, Some(3 * t)),
+                drive(1, 10 * t, Some(4 * t)),
+            ];
+            h.push(s);
+        }
+        let marker = Some(start + Duration::from_secs(2));
+        h.marker = marker;
+        assert_eq!(h.selected()[0], Some([110., 220.]));
+        h.set_iops(true);
+        assert!(h.has_operations());
+        assert_eq!(h.selected()[0], Some([7., 14.]));
+        h.choose(0, Some(DeviceId::Disk(1, "1".into())));
+        assert_eq!(h.observed[0], Some([12, 24]));
+        assert_eq!(h.selected(), [Some([4., 8.]), Some([1., 2.])]);
+        h.set_iops(false);
+        assert_eq!(h.selected()[0], Some([10., 20.]));
+        assert_eq!(h.observed[0], Some([30, 60]));
+        assert_eq!(h.marker, marker);
+        h.reset();
+        assert_eq!(h.device(0).unwrap().name, "1");
+        assert!(h.points.is_empty());
+    }
+    #[test]
+    fn disk_churn_and_operation_resets_do_not_corrupt_byte_rates() {
+        let mut h = History::default();
+        let start = Instant::now();
+        for t in 0..=4 {
+            let mut s = sample(start, t, vec![]);
+            s.drives = vec![drive(
+                1,
+                t * 10,
+                [Some(10), Some(14), Some(2), None, Some(80)][t as usize],
+            )];
+            if t == 1 {
+                s.drives.push(drive(2, 999999, Some(65535)));
+            }
+            h.push(s);
+        }
+        assert_eq!(h.points[1].1[0], None);
+        h.choose(0, Some(DeviceId::Disk(1, "1".into())));
+        assert_eq!(h.observed[0], Some([40, 80]));
+        h.set_iops(true);
+        assert_eq!(h.observed[0], Some([4, 8]));
+        assert_eq!(h.points[2].1[0], None);
+        assert_eq!(h.selected()[0], None);
+        h.choose(0, Some(DeviceId::Disk(2, "2".into())));
+        assert!(!h.device(0).unwrap().active);
+        assert!(h.peak(0, 0).is_none());
+    }
     #[test]
     fn adapter_selection_replays_the_same_instant_across_changes() {
         let mut h = History::default();
@@ -425,17 +589,17 @@ mod tests {
         let marker = Some(start + Duration::from_secs(1));
         h.marker = marker;
         assert_eq!(h.selected()[1], None);
-        h.choose(Some(10));
+        h.choose(1, Some(DeviceId::Adapter(10)));
         assert_eq!(h.selected(), [Some([10., 20.]), Some([10., 30.])]);
         assert_eq!(h.observed[1], Some([17, 36]));
-        h.choose(Some(20));
+        h.choose(1, Some(DeviceId::Adapter(20)));
         assert_eq!(h.selected()[1], None);
         assert_eq!(h.peak(1, 0), Some((start + Duration::from_secs(2), 9.)));
         assert_eq!(h.marker, marker);
         assert_eq!(h.observed[1], Some([9, 6]));
-        h.choose(Some(99));
-        assert_eq!(h.adapter().unwrap().id, 20);
-        h.choose(None);
+        h.choose(1, Some(DeviceId::Adapter(99)));
+        assert_eq!(h.device(1).unwrap().id, DeviceId::Adapter(20));
+        h.choose(1, None);
         assert_eq!(h.observed[1], Some([16, 12]));
         assert_eq!(h.selected()[1], None);
         h.marker = None;
@@ -447,26 +611,26 @@ mod tests {
         let mut h = History::default();
         let start = Instant::now();
         h.push(sample(start, 0, vec![link(1, [0, 0]), link(2, [1, 1])]));
-        h.choose(Some(2));
+        h.choose(1, Some(DeviceId::Adapter(2)));
         h.bits = true;
         h.push(sample(start, 1, vec![link(1, [1, 1])]));
-        assert!(!h.adapter().unwrap().active);
+        assert!(!h.device(1).unwrap().active);
         assert_eq!(h.selected()[1], None);
         h.push(sample(start, 2, vec![link(2, [9999, 9999])]));
         assert_eq!(h.selected()[1], None);
         let mut renamed = link(2, [10003, 10000]);
         renamed.name = "renamed".into();
         h.push(sample(start, 3, vec![renamed]));
-        assert_eq!(h.adapter().unwrap().name, "renamed");
+        assert_eq!(h.device(1).unwrap().name, "renamed");
         assert_eq!(h.selected()[1], Some([4., 1.]));
         h.push(sample(start, 4, vec![link(2, [0, 0])]));
         assert_eq!(h.observed[1], Some([4, 1]));
         assert_eq!(h.selected()[1], None);
         h.push(sample(start, 70, vec![]));
-        assert_eq!(h.adapters.len(), 1);
+        assert_eq!(h.devices(1).len(), 1);
         assert_eq!(h.peak(1, 0), None);
         h.reset();
-        assert_eq!(h.adapter().unwrap().id, 2);
+        assert_eq!(h.device(1).unwrap().id, DeviceId::Adapter(2));
         assert!(h.bits && h.points.is_empty());
         assert_eq!(h.observed, [None; 2]);
         h.push(sample(start, 71, vec![link(2, [100, 300])]));
@@ -484,11 +648,11 @@ mod tests {
                 vec![link(1, [t * t, t]), link(2, [5 * t, 2 * t])],
             ));
         }
-        h.choose(Some(1));
+        h.choose(1, Some(DeviceId::Adapter(1)));
         assert_eq!(h.points.len(), 61);
         assert_eq!(h.points[0].1[1], Some([59., 1.]));
         assert_eq!(h.observed[1], Some([8100, 90]));
-        h.choose(None);
+        h.choose(1, None);
         assert_eq!(h.selected()[1], Some([184., 3.]));
         assert_eq!(h.observed[1], Some([8550, 270]));
     }
@@ -508,6 +672,7 @@ mod tests {
             h.push(Sample {
                 at: at(t),
                 disk: Some([disk, t]),
+                drives: vec![],
                 links: Some(vec![link(interface, [received, 0])]),
             });
         }
@@ -530,6 +695,7 @@ mod tests {
         h.push(Sample {
             at: at(63),
             disk: Some([1000, 1000]),
+            drives: vec![],
             links: None,
         });
         assert_eq!(h.marker, None);
@@ -544,6 +710,7 @@ mod tests {
         h.push(Sample {
             at: Instant::now(),
             disk: None,
+            drives: vec![],
             links: None,
         });
         assert_eq!(h.near(1., 0), None);
@@ -561,6 +728,7 @@ mod tests {
             h.push(Sample {
                 at: start + Duration::from_millis(t),
                 disk,
+                drives: vec![],
                 links,
             });
             h.points.back().unwrap().1
@@ -588,9 +756,10 @@ mod tests {
         assert_eq!(add(66000, None, None), [None; 2]);
         assert_eq!(h.points.len(), 1);
         assert_eq!(
-            network_delta(
+            combined_delta(
                 &[link(0, [1, 1]), link(1, [2, 3])],
-                &[link(0, [4, 6]), link(1, [10, 9])]
+                &[link(0, [4, 6]), link(1, [10, 9])],
+                false
             ),
             Some([11, 11])
         );

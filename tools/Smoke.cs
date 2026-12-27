@@ -2824,6 +2824,33 @@ public static class PulseSmoke {
                     Wait(()=>ProcessMenu(w)==IntPtr.Zero,"choose adapter or units");
                     Send(w,0,0,0);
                 };
+                Send(w,0x201,1,((107*dpi/96)<<16)|(248*dpi/96));
+                var diskMenu=picker();
+                bool diskPresent=State(diskMenu,2130)!=uint.MaxValue;
+                bool multiple=State(diskMenu,2131)!=uint.MaxValue;
+                bool operations=(State(diskMenu,2125)&3)==0;
+                Check(State(diskMenu,2125)!=uint.MaxValue&&(State(diskMenu,2121)&8)!=0&&(State(diskMenu,2122)&8)!=0,"default physical disk and byte view");
+                if(!String.IsNullOrEmpty(image)){
+                    Thread.Sleep(180);
+                    using(var b=Painted(MenuWindow(w)))b.Save(System.IO.Path.ChangeExtension(image,"disk-menu.png"),System.Drawing.Imaging.ImageFormat.Png);
+                }
+                pick(diskPresent?'1':'a');
+                Post(back,0x100,0x44,1);
+                diskMenu=picker();
+                Check((State(diskMenu,diskPresent?2130u:2121u)&8)!=0,"disk shortcut and device choice");
+                pick(operations?'o':'b');
+                Check(TrafficStatus(w,dpi)!=live,"disk picker preserves chart marker");
+                shot("disk");
+                var diskPoint=new Point(x,step/2+95*dpi/96);
+                Check(ClientToScreen(w,ref diskPoint)&&PostContext(w,0x7b,w,(diskPoint.X&65535)|(diskPoint.Y<<16)),"disk chart context");
+                Check((State(picker(),operations?2125u:2122u)&8)!=0,"selected disk rate mode");
+                if(multiple){
+                    pick('2');
+                    shot("second-disk");
+                    Post(back,0x100,0x44,1);
+                    Check((State(picker(),2131)&8)!=0,"second physical disk");
+                    pick('1');
+                }else{pick(diskPresent?'1':'a');}
                 Send(w,0x201,1,((step+107*dpi/96)<<16)|(248*dpi/96));
                 var popupMenu=picker();
                 Check((State(popupMenu,2121)&8)!=0&&(State(popupMenu,2122)&8)!=0,"default aggregate and byte units");
@@ -2861,6 +2888,12 @@ public static class PulseSmoke {
                 Post(back,0x100,0x23,1);
                 Wait(()=>TrafficStatus(w,dpi)!=pinned,"unpin at minimum size");
                 shot("small");
+                Post(back,0x100,0x44,1);
+                Check((State(picker(),operations?2125u:2122u)&8)!=0,"disk mode at minimum size");
+                pick('a');
+                Post(back,0x100,0x44,1);
+                Check((State(picker(),2121)&8)!=0,"restore all disks");
+                pick('b');
                 Post(back,0x100,0x41,1);
                 picker();pick('a');
                 Post(back,0x100,0x41,1);
@@ -2903,12 +2936,25 @@ public static class PulseSmoke {
                 Post(w,0x100,0x41,1);
                 picker();pick('i');
                 shot("page-adapter");
+                Post(w,0x100,0x44,1);
+                diskMenu=picker();
+                diskPresent=State(diskMenu,2130)!=uint.MaxValue;
+                pick(diskPresent?'1':'a');
+                Post(w,0x100,0x44,1);
+                operations=(State(picker(),2125)&3)==0;
+                pick(operations?'o':'b');
+                shot("page-disk");
                 Post(w,0x100,0x74,1);
                 Wait(()=>TrafficStatus(w,dpi)==live,"F5 clears inspection and recovers live rates");
                 Post(w,0x100,0x41,1);
                 popupMenu=picker();
                 Check((State(popupMenu,2123)&8)!=0&&(State(popupMenu,hardware?2130u:2121u)&8)!=0,"F5 preserves adapter and units");
                 pick('a');
+                Post(w,0x100,0x44,1);
+                diskMenu=picker();
+                Check((State(diskMenu,operations?2125u:2122u)&8)!=0&&(State(diskMenu,diskPresent?2130u:2121u)&8)!=0,"F5 preserves disk and rate mode");
+                pick('a');
+                Console.WriteLine("PASS disk picker, right click, D, aggregate restore and F5. Physical disk = "+diskPresent+", second disk = "+multiple+", IOPS = "+operations);
                 Console.WriteLine("PASS adapter picker, right click, keyboard, units, aggregate restore, F5. Live hardware adapter selected = "+hardware);
                 Console.WriteLine("PASS throughput, shared marker, live link, stepping, peaks, End, F5, themes, resize, minimize, CPU charts, return and sidebar navigation");
             }
@@ -4364,8 +4410,12 @@ public static class PulseSmoke {
                 Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"paint PID filter");
                 var select=FirstUse(w,edit,0x28,()=>IsWindowVisible(GetDlgItem(w,13))&&IsWindowVisible(GetDlgItem(w,113)));
                 Check(Selected(list)==0,"first selection identity");
-                var details=FirstUse(w,list,13,()=>IsWindowVisible(GetDlgItem(w,18))&&IsWindowEnabled(GetDlgItem(w,17)));
-                Check(String.Equals(SearchText(GetDlgItem(w,18)),exe,StringComparison.OrdinalIgnoreCase),"first Details path");
+                // The path arrives asynchronously. Wait for the expected identity
+                // inside the timed interval, then verify it again after painting.
+                Func<bool> pathReady=()=>IsWindowVisible(GetDlgItem(w,18))&&IsWindowEnabled(GetDlgItem(w,17))&&
+                    String.Equals(SearchText(GetDlgItem(w,18)),exe,StringComparison.OrdinalIgnoreCase);
+                var details=FirstUse(w,list,13,pathReady);
+                Check(pathReady(),"first Details path changed after paint for "+exe);
                 return new[]{ready,filtered,select,details};
             }finally{
                 if(w!=IntPtr.Zero)Post(w,0x10,0,0);

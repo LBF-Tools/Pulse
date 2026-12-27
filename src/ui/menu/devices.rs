@@ -1,10 +1,19 @@
-//! Network scope and units on the throughput page.
+//! Disk and network scope and units on the throughput page.
 use super::*;
-pub(in crate::ui) const OPEN: usize = 2120;
+pub(in crate::ui) const DISK: usize = 2124;
+pub(in crate::ui) const NETWORK: usize = 2120;
+pub(in crate::ui) fn command(group: usize) -> usize {
+    if group == 0 {
+        DISK
+    } else {
+        NETWORK
+    }
+}
 pub(in crate::ui) const ALL: usize = 2121;
 const BYTES: usize = 2122;
 const BITS: usize = 2123;
 const FIRST: usize = 2130;
+const IOPS: usize = 2125;
 
 fn label(name: &str) -> String {
     let mut chars = name.chars();
@@ -19,7 +28,7 @@ fn label(name: &str) -> String {
     text.replace('&', "&&")
 }
 
-pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>) {
+pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>, group: usize) {
     let Some((menu, anchor, keys, token)) = APP.with(|slot| {
         let state = slot.try_borrow().ok()?;
         let a = state.as_ref()?;
@@ -30,7 +39,7 @@ pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>) {
         let anchor = if let Some(pt) = point {
             pt
         } else {
-            let mut pt = a.adapter_anchor();
+            let mut pt = a.device_anchor(group);
             if ClientToScreen(h, &mut pt) == 0 {
                 return None;
             }
@@ -48,35 +57,61 @@ pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>) {
                 wide(text).as_ptr(),
             );
         };
-        let chosen = history.adapter().map(|a| a.id);
-        item(ALL, "&All hardware adapters", chosen.is_none());
+        let chosen = history.device(group).map(|a| &a.id);
+        item(
+            ALL,
+            if group == 0 {
+                "&All physical disks"
+            } else {
+                "&All hardware adapters"
+            },
+            chosen.is_none(),
+        );
         let mut keys = Vec::new();
-        for adapter in &history.adapters {
+        for device in history.devices(group) {
             let n = keys.len() + 1;
             let prefix = if n <= 9 {
                 format!("&{n}   ")
             } else {
                 String::new()
             };
-            let status = if adapter.active { "" } else { "  (offline)" };
+            let status = if device.active { "" } else { "  (offline)" };
             item(
                 FIRST + keys.len(),
-                &format!("{prefix}{}{status}", label(&adapter.name)),
-                Some(adapter.id) == chosen,
+                &format!("{prefix}{}{status}", label(&device.name)),
+                Some(&device.id) == chosen,
             );
-            keys.push(adapter.id);
+            keys.push(device.id.clone());
         }
         if keys.is_empty() {
-            action_item(menu, 0, w!("No active hardware adapter"), false);
+            action_item(
+                menu,
+                0,
+                if group == 0 {
+                    w!("No individual disk counters")
+                } else {
+                    w!("No active hardware adapter")
+                },
+                false,
+            );
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        item(BYTES, "&Bytes per second\tKiB/s", !history.bits);
-        item(BITS, "B&its per second\tMbps", history.bits);
+        if group == 0 {
+            item(BYTES, "&Bytes per second\tMiB/s", !history.iops);
+            if history.iops || history.has_operations() {
+                item(IOPS, "&Operations per second\tIOPS", history.iops);
+            } else {
+                action_item(menu, IOPS, w!("Operations unavailable"), false);
+            }
+        } else {
+            item(BYTES, "&Bytes per second\tKiB/s", !history.bits);
+            item(BITS, "B&its per second\tMbps", history.bits);
+        }
         Some((menu, anchor, keys, a.watch_token))
     }) else {
         return;
     };
-    // The modal menu may span several samples. Apply by interface identity,
+    // The modal menu may span several samples. Apply by device identity,
     // never by the live index, and reject commands from a previous view.
     let cmd = track(h, menu, anchor, TPM_RIGHTBUTTON);
     DestroyMenu(menu);
@@ -88,10 +123,12 @@ pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>) {
         }
         let history = a.traffic_mut()?;
         match cmd {
-            ALL => history.choose(None),
+            ALL => history.choose(group, None),
+            BYTES if group == 0 => history.set_iops(false),
+            IOPS => history.set_iops(true),
             BYTES => history.bits = false,
             BITS => history.bits = true,
-            id => history.choose(Some(*keys.get(id.checked_sub(FIRST)?)?)),
+            id => history.choose(group, Some(keys.get(id.checked_sub(FIRST)?)?.clone())),
         }
         InvalidateRect(h, null(), 0);
         Some(())
@@ -99,7 +136,7 @@ pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>) {
 }
 
 #[test]
-fn adapter_names_cannot_create_menu_commands_or_columns() {
+fn device_names_cannot_create_menu_commands_or_columns() {
     assert_eq!(label("Wi&Fi\t2\n"), "Wi&&Fi 2 ");
     assert!(label(&"a".repeat(40)).ends_with('…'));
 }

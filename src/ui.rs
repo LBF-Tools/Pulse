@@ -1760,7 +1760,7 @@ impl App {
                         || self.spike_hit(pt).is_some()
                         || self.over_memory_view(pt)
                         || self.over_traffic(pt)
-                        || self.over_adapter(pt)
+                        || self.traffic_device_at(pt, true).is_some()
                         || self.traffic_marker(pt).is_some()
                         || self.over_processors(pt)
                         || self.processor_switch(pt)
@@ -1821,9 +1821,9 @@ impl App {
                     self.command(MEMORY_VIEW);
                 } else if self.over_traffic(pt) {
                     self.command(TRAFFIC);
-                } else if self.over_adapter(pt) {
+                } else if let Some(group) = self.traffic_device_at(pt, true) {
                     if m == WM_LBUTTONDOWN {
-                        PostMessageW(self.h, WM_COMMAND, menu::adapters::OPEN, 0);
+                        PostMessageW(self.h, WM_COMMAND, menu::devices::command(group), 0);
                     }
                 } else if let Some(marker) = self.traffic_marker(pt) {
                     if let Some(charts) = self.traffic_mut() {
@@ -2550,11 +2550,16 @@ impl App {
                     self.command(GROUP_CORES);
                 }
             } else if !ctrl
-                && key == VK_A
+                && matches!(key, VK_A | VK_D)
                 && self.system_history().is_some_and(|s| s.traffic.is_some())
             {
                 if msg.lParam & (1 << 30) == 0 {
-                    PostMessageW(self.h, WM_COMMAND, menu::adapters::OPEN, 0);
+                    PostMessageW(
+                        self.h,
+                        WM_COMMAND,
+                        menu::devices::command(usize::from(key == VK_A)),
+                        0,
+                    );
                 }
             } else if !ctrl
                 && matches!(key, VK_UP | VK_DOWN | VK_END | VK_1..=VK_4)
@@ -2798,8 +2803,8 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         window_list::confirm_close(h);
         return 0;
     }
-    if m == WM_COMMAND && w == menu::adapters::OPEN {
-        menu::adapters::show(h, None);
+    if m == WM_COMMAND && matches!(w, menu::devices::DISK | menu::devices::NETWORK) {
+        menu::devices::show(h, None, usize::from(w == menu::devices::NETWORK));
         return 0;
     }
     if m == WM_COMMAND && w == menu::leaders::OPEN {
@@ -2828,13 +2833,16 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         };
         let mut pt = point;
         if ScreenToClient(h, &mut pt) != 0 {
-            if APP.with(|slot| {
+            if let Some(group) = APP.with(|slot| {
                 let mut local = pt;
-                slot.borrow()
-                    .as_ref()
-                    .is_some_and(|a| a.page_point(&mut local) && a.over_network_tile(local))
+                let state = slot.try_borrow().ok()?;
+                let a = state.as_ref()?;
+                if !a.page_point(&mut local) {
+                    return None;
+                }
+                a.traffic_device_at(local, false)
             }) {
-                menu::adapters::show(h, Some(point));
+                menu::devices::show(h, Some(point), group);
                 return 0;
             }
             APP.with(|slot| {

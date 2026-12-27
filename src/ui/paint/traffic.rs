@@ -1,6 +1,21 @@
 use super::*;
 use crate::watch::traffic::History;
 
+fn operations(mut value: f64, rate: bool) -> String {
+    let suffix = if rate { "IOPS" } else { "ops" };
+    for prefix in ["", "k", "M", "G", "T", "P", "E"] {
+        if value < 1000. || prefix == "E" {
+            return if value >= 100. || value.fract() < 0.05 {
+                format!("{value:.0} {prefix}{suffix}")
+            } else {
+                format!("{value:.1} {prefix}{suffix}")
+            };
+        }
+        value /= 1000.;
+    }
+    unreachable!()
+}
+
 fn rate(bytes: f64) -> String {
     amount(bytes, "/s")
 }
@@ -21,17 +36,18 @@ fn bit_rate(mut bits: f64) -> String {
 
 // Keep geometry in bytes/s, even for decimal network scales.
 fn bit_scale(peak: f64) -> f64 {
-    let bps = peak * 8.;
-    let mut unit = 1000.;
+    decimal_scale(peak * 8., 1000.) / 8.
+}
+fn decimal_scale(bps: f64, mut unit: f64) -> f64 {
     while bps > unit * 5. {
         unit *= 10.;
     }
     if bps <= unit {
-        unit / 8.
+        unit
     } else if bps <= 2. * unit {
-        unit * 2. / 8.
+        unit * 2.
     } else {
-        unit * 5. / 8.
+        unit * 5.
     }
 }
 
@@ -124,8 +140,8 @@ impl App {
         }
     }
 
-    fn adapter_rect(&self) -> RECT {
-        let tile = self.traffic_tile(1);
+    fn device_rect(&self, group: usize) -> RECT {
+        let tile = self.traffic_tile(group);
         rect(
             tile.plot.left,
             tile.y,
@@ -133,27 +149,29 @@ impl App {
             tile.plot.top,
         )
     }
-    pub(in crate::ui) fn adapter_anchor(&self) -> POINT {
-        let r = self.adapter_rect();
+    pub(in crate::ui) fn device_anchor(&self, group: usize) -> POINT {
+        let r = self.device_rect(group);
         POINT {
             x: r.left + self.nav_width(),
             y: r.bottom,
         }
     }
-    pub(in crate::ui) fn over_adapter(&self, pt: POINT) -> bool {
-        if !self.system_history().is_some_and(|s| s.traffic.is_some()) {
-            return false;
-        }
-        let r = self.adapter_rect();
-        (r.left..r.right).contains(&pt.x) && (r.top..r.bottom).contains(&pt.y)
-    }
-    pub(in crate::ui) fn over_network_tile(&self, pt: POINT) -> bool {
-        if !self.system_history().is_some_and(|s| s.traffic.is_some()) {
-            return false;
-        }
-        let tile = self.traffic_tile(1);
-        (self.px(18)..self.page_width() - self.px(18)).contains(&pt.x)
-            && (tile.y..tile.bottom).contains(&pt.y)
+    pub(in crate::ui) fn traffic_device_at(&self, pt: POINT, header: bool) -> Option<usize> {
+        self.system_history()?.traffic.as_ref()?;
+        (0..2).find(|&group| {
+            let r = if header {
+                self.device_rect(group)
+            } else {
+                let tile = self.traffic_tile(group);
+                rect(
+                    self.px(18),
+                    tile.y,
+                    self.page_width() - self.px(18),
+                    tile.bottom,
+                )
+            };
+            (r.left..r.right).contains(&pt.x) && (r.top..r.bottom).contains(&pt.y)
+        })
     }
 
     pub(in crate::ui) fn traffic_marker(&self, pt: POINT) -> Option<Option<Instant>> {
@@ -300,19 +318,24 @@ impl Canvas<'_> {
                 t.line,
             );
             let bits = i == 1 && history.bits;
+            let iops = i == 0 && history.iops;
             let display = |bytes: f64| {
-                if bits {
+                if iops {
+                    operations(bytes, true)
+                } else if bits {
                     bit_rate(bytes * 8.)
                 } else {
                     rate(bytes)
                 }
             };
-            if i == 1 {
-                let r = a.adapter_rect();
+            {
+                let r = a.device_rect(i);
                 let caption = history
-                    .adapter()
-                    .map_or("All adapters", |dev| dev.name.as_str());
-                let color = if history.adapter().is_some_and(|dev| !dev.active) {
+                    .device(i)
+                    .map_or(if i == 0 { "All disks" } else { "All adapters" }, |dev| {
+                        dev.name.as_str()
+                    });
+                let color = if history.device(i).is_some_and(|dev| !dev.active) {
                     t.amber
                 } else {
                     t.teal
@@ -346,11 +369,17 @@ impl Canvas<'_> {
                     DT_LEFT,
                 );
             }
-            let title = if available[i] || history.points.is_empty() || selected[i].is_some() {
-                name
+            let title = if iops && !history.points.is_empty() && !history.has_operations() {
+                "IOPS unavailable"
+            } else if available[i] || history.points.is_empty() || selected[i].is_some() {
+                if iops {
+                    "Disk operations"
+                } else {
+                    name
+                }
             } else if i == 0 {
                 "Disk unavailable"
-            } else if history.adapter().is_some() {
+            } else if history.device(1).is_some() {
                 "Network offline"
             } else {
                 "No active interface"
@@ -367,7 +396,9 @@ impl Canvas<'_> {
             );
             let peaks = [history.peak(i, 0), history.peak(i, 1)];
             let peak = peaks.iter().flatten().map(|p| p.1).fold(0., f64::max);
-            let scale = if bits {
+            let scale = if iops {
+                decimal_scale(peak, 1.)
+            } else if bits {
                 bit_scale(peak)
             } else {
                 2f64.powf(peak.max(1024.).log2().ceil())
@@ -463,8 +494,16 @@ impl Canvas<'_> {
                     );
                 }
                 if tile.totals {
-                    let total =
-                        history.observed[i].map_or_else(|| "—".into(), |v| amount(v[j] as f64, ""));
+                    let total = history.observed[i].map_or_else(
+                        || "—".into(),
+                        |v| {
+                            if iops {
+                                operations(v[j] as f64, false)
+                            } else {
+                                amount(v[j] as f64, "")
+                            }
+                        },
+                    );
                     text(
                         "Observed",
                         p(47),
@@ -530,15 +569,16 @@ impl Canvas<'_> {
         }
         let count = history.links();
         let suffix = if count == 1 { "adapter" } else { "adapters" };
-        let scope = if let Some(dev) = history.adapter() {
+        let disk = history.device(0).map_or("All disks", |d| d.name.as_str());
+        let scope = if let Some(dev) = history.device(1) {
             let status = if dev.active {
                 link_speed(dev.speed)
             } else {
                 "Offline".into()
             };
-            format!("All disks   ·   {status}")
+            format!("{disk}   ·   {status}")
         } else {
-            format!("All disks   ·   {count} hardware {suffix}")
+            format!("{disk}   ·   {count} hardware {suffix}")
         };
         let full_hint = a.traffic_tile(0).details && w >= p(530);
         let edge = if full_hint { w - p(209) } else { w - p(100) };
@@ -557,6 +597,9 @@ impl Canvas<'_> {
 }
 #[test]
 fn decimal_scale_encloses_the_peak() {
+    assert_eq!(operations(0., true), "0 IOPS");
+    assert_eq!(operations(1250., true), "1.2 kIOPS");
+    assert_eq!(operations(4_000., false), "4 kops");
     for (bps, limit) in [
         (0., 1000.),
         (1001., 2000.),

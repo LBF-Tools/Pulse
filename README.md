@@ -1,4 +1,4 @@
-# Pulse 0.61
+# Pulse 0.62
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -62,6 +62,7 @@ For a small background meter, enable **… → Minimize to tray** and minimize P
 | Left / Right, Page Up / Page Down in GPU monitor | Switch adapters or page through engines |
 | Space or F5 in GPU monitor | Pause or resume sampling, or rescan adapters |
 | Ctrl+Shift+M or … → Go to → Disk and network | Monitor disk and network transfer rates, or return to the overview |
+| D or right-click the disk chart | Choose a physical disk or switch between throughput and operations per second |
 | A or right-click the network chart | Choose an adapter or change network rate units |
 | Click a chart or press ↑ / ↓ in Disk and network | Inspect the same moment on both charts or move one sample earlier or later |
 | Click a rate or press 1 / 2 / 3 / 4 in Disk and network | Jump to the highest read, write, receive or send rate in view |
@@ -488,6 +489,14 @@ Press **Ctrl+Shift+M**, choose **… → Go to → Disk and network**, or click 
 
 The two charts share a time range that starts at five seconds and grows to one minute. Each chart scales independently. Read and receive are teal, write and send are blue. The upper right shows the vertical scale. Both charts start in bytes per second with binary prefixes such as KiB and MiB.
 
+Click **All disks**, right-click the disk panel or press **D**. Pick a physical disk to see its own readings, peaks and observed totals. The menu shows Windows disk numbers and any drive letters reported for each disk. A disk with several letters has one combined graph. **All physical disks** restores the aggregate.
+
+Choose **Operations per second** in that menu to see read and write counts per second (IOPS). **Observed** then counts completed operations over valid intervals. A small **k** denotes thousands. To investigate a burst, mark a point, then switch between **Bytes per second** and **Operations per second**. High throughput with few operations suggests large transfers. Many operations with little throughput suggests small transfers. Neither reading measures response time.
+
+Disk selection and measurement changes reuse the existing timeline. The selected time and network chart stay in place. **F5**, minimizing and locking Windows clear samples and preserve the device and unit choices. Leaving the page restores the defaults.
+
+Pulse reads [physical disk counter arrays](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetrawcounterarrayw) in the existing one-second query. If Windows only supplies the combined byte counters, **All disks** still works and operations may be unavailable. A missing disk or changed instance label starts a new baseline. Disk numbers and drive letters are Windows counter labels, so they cannot identify a device permanently.
+
 Click **All adapters** above the network chart, right-click the network panel or press **A**. Pick an adapter by name or use its number in the menu. Switching adapters changes the network trace, peaks and observed totals while preserving the marked time and disk chart. Choose **All hardware adapters** to return to the combined view.
 
 **Bits per second** changes the network chart to decimal rates such as Mbps. Disk rates and observed byte totals keep their original units. When one adapter is selected, the footer shows its latest [Windows link speed](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_if_row2). Separate down and up arrows indicate different receive and transmit speeds. This is the speed of the local connection. The graph shows actual traffic, which may be much lower.
@@ -498,7 +507,7 @@ To check what happened during a burst, click either chart. Both markers follow t
 
 Click a rate to jump to its highest value in view. **1** selects read, **2** write, **3** receive and **4** send. Pulse selects the most recent occurrence of a tied peak. Make the window taller to see each **Peak** alongside the current or selected reading.
 
-**Observed** shows the bytes transferred during valid intervals since this view opened, including intervals that have scrolled off the graph. These totals continue to update while a sample is selected. They exclude gaps and reset on **F5**, leaving the view, minimizing or locking Windows. Compact windows hide totals to keep the charts readable.
+**Observed** shows bytes transferred, or operations in IOPS mode, during valid intervals since this view opened, including intervals that have scrolled off the graph. These totals continue to update while a sample is selected. They exclude gaps and reset on **F5**, leaving the view, minimizing or locking Windows. Compact windows hide totals to keep the charts readable.
 
 Only active hardware interfaces contribute to the network total. Loopback, filter drivers and virtual interfaces are excluded, so virtual machines may show no active interface. Traffic on the selected interfaces includes every process. Use the process I/O columns for an individual process’s file, device and other transfers.
 
@@ -640,7 +649,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\catalog.ps1 -Seconds 15 -Capture
 .\tools\performance.ps1 -Seconds 20 -Capture
 .\tools\throughput.ps1 -Seconds 20 -Capture
-.\tools\grid-cost.ps1 -Throughput -Baseline .\artifacts\v0.60.0\Pulse.exe -Seconds 30 -Frames 80
+.\tools\grid-cost.ps1 -Throughput -Baseline .\artifacts\v0.61.0\Pulse.exe -Seconds 30 -Frames 80
 .\tools\memory-view.ps1 -Seconds 15 -Capture
 .\tools\activity.ps1 -Seconds 15 -Capture
 .\tools\responsiveness.ps1 -Capture
@@ -697,6 +706,38 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Physical disk activity in 0.62
+
+[Windows x64 build](artifacts/v0.62.0/Pulse.exe) · [Disk picker](artifacts/v0.62.0/disk-menu.png) · [IOPS and Ethernet](artifacts/v0.62.0/page-disk.png) · [Second disk](artifacts/v0.62.0/second-disk.png) · [Minimum size](artifacts/v0.62.0/small.png) · [Verification log](artifacts/v0.62.0/verification.txt) · [Source archive](artifacts/v0.62.0/source.zip)
+
+Press **Ctrl+Shift+M**, then **D**. Choose a disk, mark a burst and switch to **Operations per second**. The disk readings, peaks and observed counts update for that selection. Press **A** to inspect a network adapter at the same time. See [Disk and network](#disk-and-network) for details.
+
+Pulse adds four per-instance counters to the same one-second disk query. It reuses one buffer for the Windows counter arrays and keeps up to a minute of samples per device. The default combined byte view still uses the Windows total when available. If individual counters disappear, Pulse leaves a gap in that device’s graph.
+
+The unsigned executable grew by 7.5 KiB to 961.5 KiB. The build passed 206 regular tests and a separate live counter test. The Windows fixture switched between two physical disks and one Ethernet adapter. It exercised the device menus, keyboard shortcuts, rates, F5, compact mode and the full page. Synthetic tests covered missing operation counters, counter resets and changes to the set of connected disks.
+
+### Measurements on this PC
+
+Both standalone monitors ran together for 30 seconds in the default combined byte view. Neither populated the process table. A separate redraw test alternated which build painted first across 80 measured frames per window.
+
+| Disk and network | 0.61 | 0.62 |
+| --- | ---: | ---: |
+| CPU time, ms per second | 3.63 | 2.60 |
+| Private memory, MiB | 6.87 | 7.22 |
+| Median redraw, million UI thread cycles | 3.858 | 3.786 |
+| 95th percentile redraw, million UI thread cycles | 5.571 | 5.621 |
+
+Private memory rose by 0.35 MiB in this comparison. Redraw costs were close. The CPU timing is too coarse to establish a speedup. A separate ten-second run of 0.62 measured 6.24 ms/s and 6.83 MiB.
+
+The first startup test stopped at the Details path check. The test now waits for the exact executable path within the timed interval and verifies it again after painting. Both builds completed the two comparisons below. Each row gives the median and 95th percentile time to the first populated process list.
+
+| Warm launches per build | 0.61 median / p95, ms | 0.62 median / p95, ms |
+| --- | ---: | ---: |
+| 40, distribution build first | 424.3 / 1064.9 | 480.9 / 1280.2 |
+| 24, both version folders, previous build first | 350.1 / 1673.6 | 518.6 / 889.1 |
+
+Median startup was slower in both runs. The 95th percentile varied in both directions. Both versions loaded 31 modules during normal startup. The physical disk counters open only in Disk and network. The reason for the slower startup remains unresolved.
 
 ## Network adapter history in 0.61
 
