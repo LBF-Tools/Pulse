@@ -1,6 +1,574 @@
-# Pulse 0.43.0
+# Pulse 0.44
 
-This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
+A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, stores no process history on disk and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
+
+## Run
+
+Open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. If you have a source checkout, follow the build instructions below.
+
+The sidebar stays visible on all 13 main pages. Select **Windows** to find a document by title, **Not responding** to see processes with stalled windows or **All processes** to clear the filter. Click the menu icon at the top or press **F6** to switch between labels and icons. Hover over an icon for its name. Narrow windows use icons automatically and **F6** opens a menu with labels. Widening the window restores your choice.
+
+Choose another page directly from the sidebar. Page shortcuts also work across the main views. For example, press **Ctrl+I** in Performance to inspect a CPU spike or **Ctrl+S** in Users to jump directly to Services. **Esc** returns to the previous process list and restores its search and selection when available. On a page with a search field, **Esc** clears that field first. Contextual inspectors and standalone compact monitors retain a return button.
+
+Choose **List**, **Tree** or **Apps** above the table. The **…** menu beside the refresh rate holds theme and window settings. Right-click a row or select it and open **Actions** in the status bar. Double-click a process to see details. Choose **Inspect threads** for a snapshot of its activity and dependencies.
+
+To flag high CPU or working set, press **Ctrl+Shift+A** on the process table. Choose a limit and click the bell beside the process count to see the matches. [How resource alerts work](#resource-alerts-in-044)
+
+For a still view, open **Auto refresh** and choose **Manual · F5**. Search and sort the snapshot, then press **F5** or choose **… → Refresh now** for a new reading. **Freeze order** keeps the rows in place while readings continue to update.
+
+| Input | Action |
+| --- | --- |
+| Ctrl+R or … → Run new task | Start a program from any main page and optionally select the new process |
+| F6 | Switch between labels and icons or open the menu in narrow windows |
+| Up / Down, Home / End with sidebar focus | Move between destinations. Enter or Space opens the focused page. |
+| Ctrl+P on a process | Pin or unpin this process instance |
+| Ctrl+W on a process | Open Threads and waits |
+| Ctrl+Shift+W on a process | Show windows belonging to this process instance |
+| Ctrl+W on the Windows page | Review a request to close the selected window |
+| Space in Threads and waits | Switch between all inspected threads and waiting threads |
+| Up / Down, Home / End, Page Up / Page Down | Navigate the thread list |
+| Left / Right in Threads and waits | Move through longer wait chains |
+| F5 in Threads and waits | Take a fresh snapshot of the same process |
+| Esc or Ctrl+W in Threads and waits | Return to the live process list |
+| Ctrl+D | Switch between light and dark for this session |
+| Alt+Enter or right-click a live process → File information | Check the digital signature and read the executable’s version, company, path, size, architecture and timestamps |
+| Ctrl+C, Ctrl+L or F5 in File information | Copy path, open the containing folder or refresh file information |
+| Ctrl+J on a main page | Open Windows, or return to processes if Windows is already open |
+| Enter or double-click in Windows | Restore and switch to the selected window |
+| Ctrl+T in Windows | Show its owner in the process tree |
+| F5 in Windows | Refresh titles and request a new process snapshot |
+| Ctrl+J in File information | Reveal the process command line or return to file details |
+| Ctrl+A / Ctrl+C in the command text | Select all / copy the selection |
+| Ctrl+Shift+H or … → App history | Start or revisit in-memory usage totals by executable |
+| Enter in App history | Show running processes with the selected executable name |
+| Ctrl+U or … → Users | Show Windows sessions, resource totals and top processes |
+| ↑ / ↓, Home / End, Page Up / Page Down or mouse wheel in Users | Select a session |
+| Enter or › in Users | Show processes in the chosen session |
+| F5 in Users | Refresh the process snapshot and session names |
+| Right-click a live process → GPU activity | Inspect just that process on the selected adapter |
+| Right-click → Suspend process | Confirm a temporary suspension |
+| Right-click → Resume process or … → Resume all suspended | Release one or all suspensions held by this instance of Pulse |
+| Ctrl+Shift+G or … → GPU monitor | Show graphics engines and memory |
+| Left / Right, Page Up / Page Down in GPU monitor | Switch adapters or page through engines |
+| Space or F5 in GPU monitor | Pause or resume sampling, or rescan adapters |
+| Ctrl+Shift+M or … → Disk and network | Monitor disk and network transfer rates, or return to the overview |
+| F5 in Disk and network | Reopen counters and start a fresh measurement |
+| Ctrl+Shift+P or right-click a live process → CPU scheduling | Inspect and edit priority, efficiency mode and CPU affinity |
+| E in CPU scheduling | Stage an efficiency mode change |
+| 1–5, arrow keys and Space in CPU scheduling | Pick a priority class, move between logical processors and toggle a processor |
+| Ctrl+Enter in CPU scheduling | Review changes, then press again to apply |
+| F5 in CPU scheduling | Discard edits and reload the current settings |
+| Esc in either panel | Return to the table |
+| Ctrl+N or right-click a live process → Network | Inspect the process’s TCP connections, listeners and UDP endpoints |
+| Left, Right or 1–4 in Network | Switch between All, Connections, Listening and UDP |
+| Up, Down, Page Up, Page Down, Home, End or mouse wheel in Network | Select an endpoint |
+| Space or F5 in Network | Pause or resume automatic checks, or take one fresh snapshot with F5 |
+| Ctrl+C in Network | Copy the selected protocol, local address, peer and state, separated by tabs |
+| Esc or Ctrl+N in Network | Return to the live list |
+| Ctrl+S or … → Services | Inspect running, stopped and transitional Windows services |
+| Right-click a live process → Services for this PID | Open Services filtered to the selected PID |
+| Ctrl+B or … → Startup apps | Inspect classic sign-in entries for your account and all users |
+| Ctrl+F in Services or Startup apps | Search this view without changing the live process search |
+| Down, Up, Home, End, Page Up or Page Down | Navigate the results. Down moves from search into the results |
+| Left or Right in the results | Change the status or account filter |
+| Enter in Services | Verify the selected service host and show it in Tree |
+| Enter on a Startup folder item | Select that item in File Explorer |
+| Ctrl+Shift+C in either view | Copy the selected entry as tab-separated text |
+| Space in the Services results | Pause or resume automatic checks |
+| F5 in either view | Refresh the current list, even when automatic service checks are paused |
+| Esc in either view | Clear this search, then return to the process list |
+| Ctrl+Shift+B on the live list | Compare memory usage against a baseline and sort by private memory growth |
+| Ctrl+Shift+R on the live list | Show start times and ages, newest processes first |
+| Right-click a live column heading, Ctrl+Shift+L or … → Choose columns | Toggle a metric, choose a layout or restore the defaults |
+| Ctrl+O, … → Find file users or drop one file onto the live list | Check which apps are using a file |
+| F5 in File users | Check the same file again |
+| Up, Down, Page Up, Page Down, Home or End in File users | Navigate the results |
+| Enter or click a live result | Show that process in Tree |
+| Esc in File users | Restore the previous view, selection and search |
+| Click the CPU trace above the live list | Inspect that moment in CPU history |
+| Ctrl+I, History or … → CPU history | Open the highest recent CPU reading |
+| Left and Right in CPU history | Step through readings |
+| Home or End in CPU history | Jump to the peak or follow the latest reading |
+| 1–5 or Show in tree | Reveal a ranked process in Tree if it is still running |
+| Esc or Ctrl+I in CPU history | Return to the live process list |
+| Ctrl+M, the CPU value or the memory graph | Open System monitor |
+| Ctrl+G | Open logical processor charts from the list or switch between charts and overview |
+| Right-click inside System monitor | Change chart mode or toggle kernel time in the processor view |
+| Click a CPU chart or use Left and Right in the grid | Follow a particular logical processor |
+| Home or click the selected chart again | Follow the busiest processor |
+| Ctrl+M or Esc in System monitor | Return to the process list |
+| Ctrl+H or … → Recent exits | Review processes that disappeared during the last minute |
+| Ctrl+C or Ctrl+Shift+C in Recent exits | Copy the selected exit summary or its PID |
+| Ctrl+H or Esc in Recent exits | Restore the live view, search, selection and details |
+| … → Use system theme | Resume following Windows theme changes |
+| Ctrl+Tab or Ctrl+Shift+Tab | Cycle through List, Tree and Apps |
+| Left or Right on a row | Collapse or expand a branch, or move to its parent or first child |
+| Space or click the triangle | Toggle a branch |
+| Ctrl+F or Alt+F | Focus search and select its contents |
+| Ctrl+Shift+A or … → Resource alerts | Choose CPU and RAM thresholds, show matches or turn alerts off |
+| Ctrl+K or the funnel in search | Choose a quick filter and edit its threshold |
+| Type in search | Find a name, PID or combination of resource filters |
+| Down or Enter in search | Select the first match and focus the table |
+| F3 / Shift+F3 | Move to the next / previous visible match, wrapping at either end |
+| Enter on a row or double-click | Inspect a process or expand and collapse an application group |
+| Right-click a process or press Shift+F10 on the selected row | Open the process menu |
+| Ctrl+T on a process | Clear search and show that process in Tree |
+| Ctrl+Up on a process | Clear search and select its verified parent in Tree |
+| Ctrl+Enter on a process | Watch that process in a compact window |
+| Esc in Watch or the Processes arrow | Return to the previous list and window layout |
+| Ctrl+L on a process | Open File Explorer and select the executable |
+| Ctrl+C on a process | Copy the executable path, even with Details closed |
+| Ctrl+Shift+C on a process | Copy the numeric process ID |
+| Escape in the list or × in search | Clear the filter and return to search |
+| Click a column heading | Sort, click again to reverse. Sorting also releases frozen order |
+| Ctrl+1 through Ctrl+6 | Sort by the corresponding column in its original order. Ctrl+6 sorts by peak CPU |
+| F5 or … → Refresh now | Request a fresh table sample without changing the refresh setting |
+| … → Freeze order | Update readings in place, remove exited processes and append new arrivals |
+| … → Always on top | Keep the window above other windows while it is open |
+| Delete on a selected row | Open the force-end confirmation. No is the default |
+
+**Manage windows** opens the Windows page filtered to the selected process. Right-click a window and choose **Close window** or press **Ctrl+W**. Check the title, executable and PID in the confirmation. **Cancel** is the default. Save your work first. Pulse sends a normal close request to the selected window. The application can prompt, refuse, close other documents or exit. Pulse never escalates a failed request to termination.
+
+**End process** can discard unsaved work. Pulse checks the selected PID and creation time, rejects itself and critical or unverifiable targets, and uses the verified handle for termination. Pulse may lack access to elevated or protected processes. It does not request administrator rights.
+
+## Running a new task
+
+Press **Ctrl+R** on any main page or choose **… → Run new task**. Enter a Windows tool name like `notepad` or browse to an `.exe` file. Pulse accepts quoted or unquoted full paths. It looks up short names only in the Windows system and Windows directories. Choose **Browse** for other applications.
+
+Put options and files in **Arguments**. For example, enter `notepad` under **Program** and `"C:\My notes\Project plan.txt"` under **Arguments**. Set **Start in** to an absolute folder path or leave it empty to use the program folder. Pulse hands the argument text to the executable directly. The program determines how to interpret it. Avoid putting secrets in arguments because other tools can read process command lines.
+
+Press **Enter** or choose **Run**. Pulse starts the program with its current permissions. It never requests elevation. **Select the new process in Pulse** clears the current process filter and reveals the matching instance in List, Tree or Apps. Clear this checkbox to stay on your current page. If a program exits quickly or hands off to an existing instance, Pulse may find no live match.
+
+**Esc** cancels before submission. After you request a launch, **Dismiss** closes the dialog while the request continues. Pulse keeps no launch history. Windows and the launched application may keep their own records.
+
+## Finding a window by title
+
+Open **Windows** in the sidebar or press **Ctrl+J**. Type part of a document title, an executable name or a PID. Combine words to narrow the results. For example, `budget excel` looks for both words across the window title, executable and PID. Each titled window gets its own row, even when several share a process. Select **Minimized** to find a hidden document or **Not responding** to isolate a stalled window.
+
+To start from a process, right-click an individual process and choose **Manage windows** or press **Ctrl+Shift+W**. The filter uses its PID and creation time, so a restarted app cannot inherit it. Click the process label at the top or choose **… → Clear process filter** to see all windows again. The selected row’s CPU and working set belong to the entire process and can be shared by several windows.
+
+Double-click a row or press **Enter** to switch to it. Windows can deny a focus request. If that happens, check the taskbar. For a stalled window, use **Show in tree** or **Ctrl+T** to select the owning process, then **Ctrl+W** to inspect its threads. Closing or ending the process can affect all its windows.
+
+Use **Ctrl+F** to return to search and **Down** to focus the results. With the results focused, **Left / Right** switch categories and **Page Up / Page Down** move through results. **Esc** clears a search, then returns to the previous process view.
+
+Pulse checks visible, titled top-level windows about every three seconds while this page is open. It excludes its own windows, cloaked windows and most tool palettes. A dash in the Process column means the process snapshot has no verified name yet. Pulse checks the window handle, thread, PID and process creation time before acting. If the selected window disappears during a refresh, select another explicitly. Window titles stay in memory and the page drops the list when you leave it, minimize Pulse or lock Windows.
+
+## Investigating a frozen window
+
+1. Choose **Not responding**. Pulse checks visible windows at the process refresh interval. Windows can take several seconds to classify a stalled window.
+2. Select the affected process and choose **Inspect threads** in the status bar. The same command is available from the process context menu and **Ctrl+W**. In Apps or Tree, select an individual process.
+3. Check the first few rows. Pulse puts detected cycles and unresponsive window threads first, then prioritizes waits with a known dependency. The table shows thread IDs, names or resources when available, base priorities, lifetime CPU times and wait states.
+4. Select a row to read the chain below the table. For example, **Thread 42 → Mutex → Thread 57** means thread 42 is waiting for a lock owned by thread 57. A thread in another process includes the PID. **Space** filters to waiting threads. Use **Left** and **Right** for longer chains.
+5. Press **F5** to check again. A brief wait is normal. If a cycle or the same dependency persists, investigate the owning application before considering any action that could lose work.
+
+This view is a read-only snapshot. **No wait found** means Windows did not report a supported wait. A thread doing CPU work can still block a window. Some waits have no identified owner. Missing access, protected processes and threads exiting during inspection can leave partial results. The page shows how many threads were checked. It inspects at most 256 threads and stops starting new queries after three seconds. A Windows call already in progress may take longer.
+
+## Reading GPU activity
+
+Open **… → GPU monitor**. The chart tracks the busiest engine at each reading over the last minute. For example, 40% on 3D and 25% on Copy gives a headline of 40%. Engines can work in parallel. The two memory bars compare resident bytes with the dedicated and shared capacities reported by the driver. Shared memory comes from system RAM.
+
+The engine numbers are local to the selected adapter. A generic **Engine** label means the driver did not supply a more specific name. A dash means Pulse has no valid reading, including during the first sample after resuming. Use **F5** after a driver change or attaching an external GPU. For a single process, right-click its row and choose **GPU activity**. The header shows the PID and name. The chart and engine bars now represent that process on the selected adapter. Use Left and Right to switch adapters, or **F5** to rescan. Per-process memory is the committed amount compared with the adapter’s capacity. The adapter overview reports resident memory. Allocations can be shared, so the two views need not add up.
+
+Windows may have no counters for apps without a graphics context. Permission failures and exited processes stop sampling. A refresh checks the original PID and start time again. Returning to the table stops GPU queries.
+
+## Comparing app usage over time
+
+Open **… → App history** or press **Ctrl+Shift+H** in the process list. To investigate memory growth, choose **Reset**, repeat the action you suspect, then select **Private Δ**. The detail strip shows the first and latest private memory readings. A larger value can reflect additional processes in the group. It doesn't establish a leak.
+
+| Column | What it measures |
+| --- | --- |
+| CPU time | Combined processor time between consecutive observations of each process, in minutes, seconds and milliseconds. Parallel threads can accumulate more time than the clock on the wall. |
+| Private Δ | Change in combined private committed memory since the executable first appeared. Shown only for live groups with both readings. |
+| Peak RAM | Largest sampled sum of working sets for the group. Shared pages may count more than once. |
+| Live / seen | Current process count and total instances observed since recording began, including those present at the start. Sorts by total seen. |
+
+Select a numeric heading to rank the largest values first. Use **Ctrl+F** to search and **Down** to focus the table. Use **Left** and **Right** to change the ranking, and **Page Up** or **Page Down** to move through results. Select a row to follow it as the rankings change. **Enter** or the row chevron opens List with an exact executable filter. Exited groups keep their last-seen time and totals until cleared.
+
+Grouping uses the executable name across folders and sessions, ignoring case. Internally, CPU accounting also checks the PID and creation time. Processes without verified creation times are skipped. The first reading establishes a baseline. A dash means no valid measurement. Short-lived processes and work before the first or after the final observation can be missed. Compact monitors suspend process sampling. Pulse skips CPU deltas across interrupted sampling and gaps of eight seconds or more.
+
+Recording is off at launch. Switching pages keeps the recording active. **Esc** clears a search first and then restores the previous process list. **Reset** starts fresh and **Stop & clear** discards the totals and ends recording. Minimizing or locking clears the data. A fresh recording starts on restore only if App history was open. Pulse keeps up to 1,024 executable names in memory and shows a notice if the limit is reached.
+
+## Comparing Windows sessions
+
+Press **Ctrl+U** or select **… → Users**. The table shows each session's account, connection state, process count, CPU and total working set. The same account can appear more than once. Windows groups processes by session ID. This can include processes running under a different account in that session. Session 0 contains system services.
+
+Select a session to see the processes with the highest measured CPU usage and largest working set. Click either process to locate it in Tree. **Enter** or the arrow at the right of a session opens List with a `session:` filter. **Esc** returns to the previous table, selection and search.
+
+Working set totals can count shared pages more than once. **≥** marks a partial CPU reading when some processes lack a previous sample. A dash means no reading. Processes without session IDs are excluded and counted in the footer. If Windows withholds a name, you can still inspect the session by ID.
+
+## Inspecting an executable
+
+Press **Alt+Enter** on a process to open **File information**. Pulse checks the file currently at the executable path. The file may have changed since launch. The signer beside **Verified** comes from the signing certificate. The author supplies the company, description and version fields separately.
+
+Pulse checks the embedded signature first. If none is present, it checks the first matching local Windows SHA-256 catalog. A failed embedded signature stays visible. Legacy catalogs and revocation checks are outside this check. A trusted signature alone cannot establish that an app is safe. Press **F5** to check again.
+
+Choose **Command line** or press **Ctrl+J** to read the selected process's arguments. The process can change its own command line. Protected processes may deny access. Select text and use **Ctrl+C** to copy it. Arguments can include sensitive information. Pulse only requests this text when you reveal it and discards the view when you hide it, refresh, minimize, lock Windows or close the panel. Anything you copy can remain in the Windows clipboard.
+
+## Temporarily suspending a process
+
+Right-click a process and choose **Suspend process**. Check the name and PID before confirming. A suspended process stops doing work but can still hold locks, files and memory. Other apps may stop responding while they wait for it.
+
+Pulse marks processes it suspended with an amber pause symbol. Right-click the row to resume it. If the row is filtered out, open **… → Resume all suspended**. Closing this instance of Pulse releases its suspensions. A suspension held by a different tool or Pulse instance remains in effect.
+
+Pulse restricts suspension to the current sign-in session. It checks creation time and critical status and refuses to suspend itself. The action requires Windows 11 process state change support and can fail if Windows denies access.
+
+## Changing CPU scheduling
+
+Right-click a process and choose **CPU scheduling**. Priority determines how Windows schedules competing work. Affinity limits which logical processors a process can use. Selecting fewer CPUs can slow an app down. High priority can make other apps less responsive.
+
+Choose **Efficiency mode** or press **E** to stage Low priority and EcoQoS together. This can help background work use less power and can make that process slower. Turning off an applied efficiency mode stages Normal priority and returns execution speed to Windows. If you want another priority, select it before applying. **EcoQoS · Custom** means the process uses EcoQoS with a priority other than Low. Pulse preserves the separate timer-resolution policy.
+
+Choose the priority and processors, then select **Review**. Check the process name, PID and proposed changes before selecting **Apply**. Editing again cancels review. **Reload** discards your edits. Pulse makes no persistent rules for future launches.
+
+Pulse checks process identity, critical status and existing settings again before writing. It refuses to modify itself, protected or unverifiable targets and real-time processes. Windows can deny a change. Pulse verifies the result and tries to restore the previous affinity if the priority change fails. On systems with multiple processor groups or no readable affinity mask, the affinity grid is unavailable. Pulse disables the efficiency control if Windows cannot report the existing power policy.
+
+## Checking a process’s network activity
+
+Right-click a process and choose **Network**, or select it and press **Ctrl+N**. In Apps, expand a group and choose an individual process first. Click a row to see the full local and remote addresses below the table. Use **Listening** to see which TCP ports are accepting connections. **Connections** includes established and transitional TCP states. **UDP** shows local bindings. Windows does not provide a UDP peer in this table.
+
+Pulse reads numeric IPv4 and IPv6 endpoints from Windows. It sends no probes, performs no DNS lookups, and stores no connection history. The view reports socket state. It cannot tell you how many bytes crossed a connection. A listener bound to all interfaces can still be blocked by a firewall. Short-lived connections can disappear between checks.
+
+The page refreshes about every two seconds. Press **Space** to hold a snapshot and **F5** for a single update, even while paused. The frozen snapshot can outlive the process. Closing the page discards its rows. If Pulse cannot verify the process or read any table, live checks stop until you retry. A partial result names the unavailable tables in the footer.
+
+While Network is open, the hidden process list samples every five seconds. Returning restores the chosen refresh setting, requests a fresh process snapshot and restores the search and selection if the process is still present. Minimizing Pulse or locking Windows suspends both samplers.
+
+## Finding a service and its host
+
+Press **Ctrl+S** or choose **… → Services**. Search by display name, internal service name, state, or an exact PID. For example, enter `RpcSs` to find Remote Procedure Call. Choose **Running**, **Stopped** or **Other** to narrow the results. The counts reflect the current search. Other includes paused services and state transitions.
+
+Select a running service and press **Enter** or click **Show process**. Pulse checks the service's current PID and verifies that the same process instance survives a fresh process scan. A successful jump clears the live filter and selects the host in Tree. To see which services share that process, right-click the host and choose **Services for this PID**. This command applies an editable PID filter.
+
+The list refreshes about every five seconds while open. Pause it for inspection or press **F5** for an immediate snapshot. Windows can omit services the current account cannot query. The list excludes drivers. Monitoring is read-only and requires no elevation. Shared hosts can run several services, so their CPU and memory figures belong to the entire process.
+
+## Managing startup apps
+
+Press **Ctrl+B** or choose **… → Startup apps**. Filter by **My account** or **All users**. Search by name, source, or part of the command or path. The selected row shows the stored command or Startup folder path. **Copy** includes its full value, which can contain private arguments. Pulse never executes these command strings.
+
+Click **Settings ↗** to check or change [Windows startup switches](https://support.microsoft.com/en-gb/windows/experience/startup-boot/configure-startup-applications-in-windows). For a Startup folder item, choose **Show in folder** to select it in Explorer. Press **F5** after making changes. The list shows registrations. A disabled entry can remain registered. Pulse leaves the switches, files and registry values untouched.
+
+This view covers the current account and machine [Run keys](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys), including the machine's 32-bit view, plus the two local Startup folders. It skips RunOnce, scheduled tasks, drivers, packaged-app declarations and remote Startup folders. The [StartupTask API](https://learn.microsoft.com/en-us/uwp/api/windows.applicationmodel.startuptask) only exposes tasks for the calling package. Windows Settings may therefore show additional items.
+
+Both views keep the process search and selection separate. Press **Esc** with an empty search to return without following a service. Pulse restores the previous view, selection if still available and refresh rate. While either page is open the hidden process list samples every five seconds. Minimizing Pulse or locking the desktop suspends monitoring.
+
+## Finding a process that keeps growing
+
+1. On the live process table, press **Ctrl+Shift+B** or right-click a column heading and choose **Compare memory**. Pulse takes the latest sample as a baseline for every process, including those outside the current search. The footer shows the baseline time.
+2. Repeat the work that caused the slowdown. The largest increases in private commit rise to the top. Click **RAM Δ** to sort by change in working set instead. Press **F5** for an immediate reading.
+3. Right-click a heading and choose **Reset memory baseline** to start a fresh comparison. Choose **Default columns** to finish.
+
+| Column | Meaning |
+| --- | --- |
+| **RAM Δ** | Change in the working set, including shared pages currently resident in physical memory |
+| **Private Δ** | Change in committed memory private to the process, including pages that may be outside its working set |
+| **New** | This process instance was absent from the baseline. A restarted process counts as new even if it reused a PID. |
+| **—** | Missing reading, unknown creation time or an Apps summary. Expand a group to compare individual processes. |
+
+Positive changes appear in amber and decreases in teal. The signs remain visible without color. A growing working set can come from shared or cached pages. Repeated private growth can help identify a process worth investigating, but a single increase cannot establish a leak.
+
+You can also turn on **Working set change** or **Private commit change** individually. The first change column captures the baseline. Changing the search, reselecting the layout, switching pages and pausing sampling preserve it. After a pause, the comparison includes the net change while Pulse was away. Hiding both change columns releases it. The comparison lasts only for this Pulse session.
+
+### Watching for changes
+
+Choose **Ctrl+K → Private memory growth** before repeating the task you want to investigate. Pulse sets a baseline if needed, then shows processes whose private commit has grown by at least 10 MiB. Edit the threshold in search. **RAM growth** applies the same threshold to working set. **New since baseline** finds live process instances absent from the baseline. Unlike `age<5m`, this uses a fixed starting point.
+
+For a custom threshold, type a change filter directly. If there is no baseline, press **Enter** in search or **Ctrl+Shift+B** to set one. Typing alone leaves the layout unchanged. The presets show the relevant change column and reuse any active baseline. No matches immediately after capture is normal for a growth filter.
+
+**Esc** clears the search and keeps the baseline. **Reset memory baseline** keeps the filter and immediately evaluates it against the new readings. Hiding both change columns ends comparison. If a change filter remains in search, Pulse explains how to start again.
+
+## Choosing process columns
+
+To see what just launched, press **Ctrl+Shift+R** or right-click a live heading and choose **Newest first**. The layout adds **Started** (local date and time) and **Age** alongside name, PID, CPU and working set. It releases Freeze order and sorts by creation time, even when two rows show the same second. Pinned processes keep priority. Tree keeps families together and Apps keeps its groups. Expand a group to see individual start times and ages.
+
+To narrow the results without changing columns, use **Ctrl+K → Started in last 5 min**. Combine the two shortcuts to watch recent launches in order.
+
+Right-click a heading and choose **I/O layout** to find processes moving the most data. Click **Write I/O** or **Read I/O** to put the busiest processes first. The preset keeps process name, PID, CPU and working set. Choose **Default columns** to bring back Threads and Peak CPU. Choosing any preset resets the column order.
+
+You can also toggle individual columns. **Handles** counts open handles, **Private commit** shows committed private memory in MiB, and **CPU time** adds user and kernel time across threads for the lifetime of the process. Process name stays in the table. Drag headings to reorder them and scroll horizontally if the table is wider than the window. Hiding the active sort column switches to ascending process name and releases Freeze order.
+
+List, Tree and Apps share the layout for this session. Recent exits uses its own columns and restores the live layout when you return.
+
+Read and write rates are changes in [Windows process I/O counters](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters) divided by actual time between scans. File, network and device activity can all contribute. Use **Every 1 s** to see short bursts. A dash means Pulse needs two valid samples for the same process, or Windows could not provide that reading. **0 B/s** means a valid interval with no measured throughput.
+
+## Finding applications that use a file
+
+If Windows says a file is in use, press **Ctrl+O**, choose **… → Find file users**, or drag one file onto Pulse. You can also run `./dist/Pulse.exe --file "C:\Work\report.pdf"`. The file picker accepts files opened with exclusive sharing. Folders and multiple selections are unsupported.
+
+Pulse asks [Windows Restart Manager](https://learn.microsoft.com/en-us/windows/win32/api/restartmanager/nf-restartmanager-rmgetlist) about the selected path. Results are a snapshot. An application can release a file and keep running. Press **F5** to check again or **Ctrl+O** to choose another file. Windows can miss file users, and an open file does not necessarily block a rename or deletion. A failed check is displayed separately from an empty result.
+
+The lookup is read-only. Pulse never asks Restart Manager to shut down or restart anything. **Show in tree** is available only when the PID and creation time still match a fresh live process. This action clears the live search. Press **Esc** instead to return to the original search and selection. The lookup has no background polling and Pulse does not maintain a recent-files list.
+
+## Keeping processes in sight
+
+Right-click a live process and select **Pin process**, or select it in the table and press **Ctrl+P**. The **Pinned** sidebar entry shows how many are still running. In List, pinned processes come first and follow the current sort within their section. Tree keeps the parent chain intact. Apps marks a group when it contains a pinned process. Expand the group to pin an individual member.
+
+Choose **Pinned** in the sidebar to focus on those processes, or use **Ctrl+K → Pinned processes**. Combine the filter with a threshold such as `is:pinned cpu>=1%`. Choose **All processes** to clear the filter. To unpin a process, press **Ctrl+P** again or right-click and choose **Remove pin**.
+
+Pins are held only in this Pulse session. They use both PID and creation time, disappear when the process leaves a successful snapshot, and never transfer to a restarted app. Processes with an unknown start time cannot be pinned. In **Recent exits**, `is:pinned` finds processes that were pinned at their last observation, subject to the same 60-second history limit.
+
+## Investigating a CPU spike
+
+Click a spike in the small CPU trace above the live list, or press **Ctrl+I** to go straight to the highest system reading in the last minute. Select a point on the larger chart to see up to five processes ranked by their CPU usage. The chart and ranking cover all processes regardless of the live search. The working set and PID are from the selected sample.
+
+Ticks below the chart mark full process scans. The table shows each process's average CPU share over the interval ending at the tick. In Auto mode, the system graph can include shorter readings between full scans. These points are labeled **System reading only**. Use **Left** and **Right** to compare surrounding samples. A busy process during a long scan interval may have been idle during a shorter spike. Short-lived processes, inaccessible counters and work between scans can also leave part of the load unexplained.
+
+Pulse keeps collecting while you review a sample. **Peak** selects the highest reading currently shown. **Live** follows new samples. When the selected reading ages out, the view returns to Live. Press **Esc** to restore the previous search, mode and selection if that instance is still present. **Show in tree** clears the search and jumps to a process only if both its PID and creation time match the current snapshot.
+
+The timeline stays in memory for up to 60 seconds. Choose **… → Clear chart history** to clear the CPU and memory graphs and their process rankings. This leaves the separate Peak CPU column and Recent exits log intact. Minimizing, locking, switching to a compact monitor or a failed process scan also resets the timeline.
+
+## Investigating a process that disappeared
+
+Press **Ctrl+H** or choose **… → Recent exits**. The table shows up to 256 recently departed processes, newest observation first. **Last seen** is the age of the final sample that contained the process. The exact exit time and reason are unknown. Working set and CPU are the last sampled values. Peak CPU is the highest measured CPU share in the minute ending at that last observation. A process seen only once may have no CPU reading.
+
+Select an exit to see its **Age at last sighting** in the status bar. This age stays fixed while **Last seen** advances. Choose **Ctrl+K → Age under 30 sec** to find processes that were young when last sampled. They may have kept running until the next scan. Pulse can miss a process that starts and exits entirely between scans.
+
+Sort any column, search by name or PID, or try `peak>=5%` to investigate a spike. Filters compare the retained readings. The three filters that depend on a memory baseline are available only in the live process table. The graphs above the table still show current system totals. Select a row and press **Ctrl+C** for a text summary or **Ctrl+Shift+C** for the PID. Historical rows are read-only and cannot control a process, even if Windows reuses its PID.
+
+**Esc** clears a nonempty search first. Press it again or press **Ctrl+H** to return. The live list keeps sampling while you review exits. Pulse restores the earlier selection only if the same process instance or group is still visible.
+
+Records stay in memory for up to 60 seconds from the last sighting. Choose **… → Clear exit history** in Recent exits to remove them sooner. Minimizing, locking, switching to a compact monitor, a failed scan or an eight-second sampling gap clears history. Tracking requires native snapshots and a known process creation time. Pulse skips gaps and compatibility samples and drops a record if the same instance reappears.
+
+Pulse infers exits by comparing snapshots. It can miss processes that start and exit between scans. Use **Every 1 s** for the best available coverage. A process may disappear between scans even while the list is filtered. The filter only changes which rows you see.
+
+## Finding resource usage
+
+Open the funnel menu with **Ctrl+K**. Choose a preset to replace the current search, then edit its value or add another condition. Each new sample updates the results. **Esc** clears the search.
+
+| Search | Matches |
+| --- | --- |
+| `is:pinned` | Processes pinned in this session |
+| `is:alert` | Processes meeting either configured resource limit in the current snapshot |
+| `is:hung` | Processes with a visible window that Windows reports as unresponsive |
+| `age<5m` | Processes that started less than five minutes before the sample |
+| `age>=1h cpu>=2%` | Processes at least an hour old using at least 2% CPU |
+| `cpu>=2%` | Processes using at least 2% of total CPU capacity |
+| `peak>=5% cpu<1%` | Processes that spiked in the past minute and are quiet now |
+| `browser mem>500MiB` | Names containing “browser” with a working set above 500 MiB |
+| `private>=1.5GiB` | Processes with at least 1.5 GiB of private committed memory |
+| `privatedelta>=10MiB` | Live processes that gained at least 10 MiB of private commit since the baseline |
+| `ramdelta<=-512KiB` | Live processes whose working set shrank by at least 512 KiB |
+| `browser privatedelta>0 ramdelta<0` | Matching browser processes with growing private commit and a shrinking working set |
+| `is:new mem>=100MiB` | Processes absent from the baseline that now use at least 100 MiB of working set |
+| `threads>=50 handles>1000` | Processes meeting both count thresholds |
+| `exe:my app.exe` | Exact executable name, including spaces. Use this filter on its own. |
+| `pid:1234` | The exact process ID, excluding IDs such as 12340 |
+| `parent:1234 session:1` | Processes in session 1 reporting parent PID 1234 |
+
+Use `:` for equality and `>`, `>=`, `<` or `<=` for comparisons. Keep each condition together without spaces. Separate conditions with spaces to require all of them. Names and units are case-insensitive. Age accepts whole seconds by default or a single suffix (`s`, `m`, `h`, `d`). It uses the system clock at the last sample, so changing the clock can affect the result. Memory defaults to MiB and also accepts B, KiB and GiB. Only change thresholds accept a leading plus or minus sign. New processes have no numeric change until you reset the baseline. CPU and memory accept up to three decimal places. Filters compare the original counters before display rounding. Missing readings never satisfy a comparison, including equality to zero.
+
+Plain text keeps its original substring behavior, including spaces in a name and partial PID digits. With a comparison present, ordinary words each match part of the executable name. In Tree and Apps, filters test individual processes and retain the ancestor or group rows needed for context. If a selected row drops out of the results, its actions become unavailable. It stays deselected if it returns.
+
+### Following a process
+
+Use **F3** or **Shift+F3** to step through matches in List, Tree, Apps and Recent exits. With no search active, either shortcut focuses search. With a query, Pulse selects the next or previous result and focuses the table. The search stays in place. Press **Enter** on a live process to open Details.
+
+Tree and Apps skip group headings and ancestors that only provide context. A matching parent is still a result. Folded branches stay folded. If every match is hidden, expand a branch to reach it.
+
+Right-click a process and choose **Show in tree** to reveal it with its ancestors, even inside a previously folded branch. **Go to parent** selects the live parent in Tree. Both clear the search. Use Left and Right to navigate from there.
+
+Windows can recycle process IDs. The `parent:` rule compares the reported number, which can refer to an exited process. **Go to parent** requires a matching live PID with a known creation time strictly earlier than the child’s. Pulse rechecks the parent identity when the menu closes.
+
+## Inspecting a process
+
+Choose **Details**, **Manage windows** or **End process** from the process menu. Close the details panel with its × or press Enter again on the selected process. A menu command is canceled if the selected process changes or disappears while the menu is open. An application group offers only expand or collapse. Select an individual member to inspect its file or manage its window.
+
+**Details** shows the executable name, PID, reported parent PID, local start time and executable path. Five readouts show cumulative CPU time, private memory, handle count, session ID and age. **Open location** asks File Explorer to select that file. Path lookup runs on a worker and checks the process creation time. Windows can deny access to protected processes. If a file has moved or been replaced, Explorer shows what is currently at the reported path.
+
+| Reading | Meaning |
+| --- | --- |
+| CPU time | Total processor time across all threads since launch, shown in hours, minutes, seconds and tenths. It can exceed elapsed time. |
+| Private | Memory committed exclusively to the process, in MiB. Some of it can be paged out. The working set in the table also includes resident shared pages. |
+| Handles | Number of open handles reported for the process |
+| Session | Windows session ID |
+
+These readings come from the existing process snapshot. A dash indicates a missing reading, including when the compatibility collector lacks that field.
+
+## System monitor
+
+Click the CPU value or memory graph above the process list, press **Ctrl+M** or choose **… → System monitor**. The **Performance** page shows CPU load, memory usage and the peak of each reading over the displayed interval. The window keeps its size and position. Choose **… → Always on top** to keep it visible while you work.
+
+To open directly in System monitor and skip the initial process scan, run `./dist/Pulse.exe --monitor` in PowerShell. A Windows shortcut can also pass `--monitor` after the executable path.
+
+The monitor reads aggregate Windows counters every second, even in the background. The graph window grows from five seconds to one minute. The CPU scale adjusts to 5%, 10%, 25%, 50% or 100% so small spikes stay visible. The memory scale stays at 100%. The bottom row shows physical memory in use, available and total. CPU needs two valid readings and is unavailable above 64 logical processors. A dash means a reading is unavailable.
+
+### Disk and network
+
+Press **Ctrl+Shift+M**, choose **… → Disk and network**, or click **Disk + net** in the monitor overview. Run `./dist/Pulse.exe --throughput` to skip process enumeration and start directly in this view. Click **Overview** or press **Ctrl+Shift+M** again to return to CPU and memory.
+
+The two charts show the last 60 seconds of read and write throughput across physical disks, and receive and send throughput across active hardware network adapters. The labels are bytes per second in binary units. Each chart has its own scale, shown at the upper right. A read or receive trace is teal. A write or send trace is blue.
+
+Only active hardware interfaces contribute to the network total. Loopback, filter drivers and virtual interfaces are excluded, so virtual machines may show no active interface. Rates describe the whole machine. Use the process I/O columns for an individual process’s file, device and other transfers.
+
+Pulse needs two valid readings for a rate. Dashes and gaps mark missing counters, resets or long sampling gaps. A change to the set of connected adapters starts a new network baseline. If disk counters are disabled, the network graph can still work. Press **F5** to retry. Closing this view, minimizing Pulse or locking Windows stops the counter queries.
+
+### Logical processors
+
+Press **Ctrl+G** from the process list to see which logical CPUs are busy. From System monitor, click the CPU chart or the logical CPU count, or choose **… → Logical processors**. Run `./dist/Pulse.exe --processors` to open the grid without starting a process scan.
+
+The top bar shows overall CPU usage. Each chart uses a fixed 0–100% scale. CPU numbers start at zero and run left to right across each row. At smaller sizes, the charts give more room to the traces by hiding some labels. Click a chart to follow it in the footer, or use **Left** and **Right**. Press **Home** or click that chart again to follow the busiest CPU.
+
+Right-click and choose **Show kernel times** to see how much of each CPU's load comes from active kernel work. The amber line is included in the teal total. For example, 75% total and 20% kernel means 55% spent on user-mode work. Choose **Overview** or press **Ctrl+G** to return to CPU and memory. This discards the individual charts and stops the extra counter query.
+
+### Returning to processes
+
+The in-window charts update every second. Pulse samples processes every five seconds in the background to keep CPU history, recent exits and active App history recordings current. Short-lived processes between samples can be missed. **Esc** or **Ctrl+M** restores the list and its filter. Direct launches with `--monitor`, `--processors` or `--throughput` open a standalone compact view and skip process enumeration until you switch to the list. Minimizing or locking Windows pauses monitoring and clears the history.
+
+## Watching one process
+
+Select a process and press **Ctrl+Enter**, or right-click it and choose **Watch process**. Pulse switches to a compact view and pauses full process enumeration. You can use **… → Always on top** to keep the monitor visible. Press **Esc** or choose **← Processes** to restore the previous view, search and window placement. The list then refreshes from a new snapshot. Its system graphs and per-process peaks restart after the pause.
+
+Watch reads CPU time, working set, private memory and handles once per second, including when another window is active. It ignores the list refresh interval. The CPU and working set graphs show up to one minute of samples. Each graph scales independently, starting at zero. CPU uses the same share of total processor capacity as the table and needs two samples. The time below the charts is cumulative process CPU time.
+
+Minimizing or locking the session suspends sampling. Resuming starts a new graph so the missing interval cannot create a false spike. If the process exits or becomes inaccessible, Watch stops and keeps the last readings visible. A protected process may be visible in the full list while unavailable to Watch.
+
+## Choosing a view
+
+- **List** opens by default. It shows one row per live process.
+- **Tree** shows children under their reported parent when both creation times are known and the parent is older. Missing, ambiguous and reused parents leave children at the top level. Sorting keeps siblings together. Indentation stops increasing after twelve levels.
+- **Apps** groups repeated executable filenames, ignoring case. Two different installations with the same filename can share a group. A multi-executable application may have several groups. Expand a group to verify a member's path before acting. Single instances stay directly accessible.
+
+**Not responding** appears in Apps when Windows flags a visible top-level window. A group inherits the warning if any member is affected. Expand it to see which process owns the window. Choose **Ctrl+K → Not responding** in any live view or combine `is:hung` with a name or PID. Pulse removes the warning on the next full scan after recovery. Press **F5** for an immediate check.
+
+Windows takes several seconds to detect a stalled message loop. A long operation or a deliberate suspension can trigger the same warning. Background processes without a visible window and processes whose identity Pulse cannot verify are outside this check.
+
+Group headers have no PID and cannot be closed or ended. CPU, working set, threads, read and write rates, handles, private commit and CPU time cover all members, even when a PID filter shows only part of the group. Missing readings give a dash for that total. Working sets can double-count shared pages. Group peak CPU is the largest observed individual member peak. It does not measure simultaneous group load.
+
+Search shows matching processes with their ancestors or group headers. The count shows matching processes out of all processes. Search temporarily opens relevant branches. Clearing it restores your previous expansion choices. The views share one sampler.
+
+## Appearance and icons
+
+Pulse starts with the Windows app theme and follows Windows changes until you choose a theme yourself. Choose **Light theme** or **Dark theme** in **…** to override the system setting until you exit or select **Use system theme**. Windows high contrast takes priority and uses the native list and controls.
+
+Icons load on a background thread as rows come into view. The cache holds up to 256 process identities and shares loaded icons across identical executable paths. Pulse skips UNC paths and drives that Windows does not report as fixed. Inaccessible programs and programs without an embedded icon use a generic window symbol. A group uses one member's icon. Check the selected member's path before acting.
+
+## Reading the table
+
+The initial sort is working set, largest first. Working set includes shared resident pages. Values are MiB. CPU is the share of total logical processor time, calculated from two samples. A dash means the measurement isn't available yet or couldn't be read. A single thread occupying one of eight logical processors reads approximately 12.5%. The header shows total CPU and the percentage of physical memory in use. The memory graph also shows free memory in GiB.
+
+Both graphs run from 0 to 100% and share a time scale. It starts at five seconds and grows to show up to the last minute. Points are spaced by elapsed time, so refresh rate changes preserve their relative timing.
+
+Shading highlights higher usage in the CPU, working set and peak CPU columns. Memory shading uses the share of installed physical memory. A square-root scale makes smaller differences easier to see. Use the numbers for precise comparisons.
+
+**Peak CPU (60 s)** shows the largest sampled CPU percentage for each live process over the past minute. Sort descending to find a process that was busy a few seconds ago. The interval matters. Five-second readings average over longer periods and can smooth over a short spike. Peaks are held only in memory and disappear when the process exits or monitoring is suspended.
+
+**Auto refresh** takes a second reading after about 250 ms. In the foreground, Pulse starts with a full process scan every second. If CPU stays below 15% for the first three seconds with no input, significant jump, memory pressure or missing readings, Auto can switch to five-second scans early. Otherwise the initial fast period lasts at least six seconds. Clicks, key presses and scrolling keep the fast rate for six seconds. When activity settles, full scans run five seconds apart. The footer shows the current interval. While the window is inactive, Auto uses a fixed five-second interval. Returning to Pulse brings the next scan forward if needed.
+
+Foreground Auto checks total CPU time and available physical memory once a second. A rise of 12 percentage points, high CPU (60% or more) or a drop of 256 MiB in available memory requests faster scans. An isolated spike can settle after one follow-up when CPU drops back to within six points of the previous reading. High CPU can also settle after eight seconds within an eight-point range.
+
+After the initial fast period or six seconds without input, Auto allows two extra scans and replenishes one every three seconds. During continued fluctuations the footer can show **Auto · 3 s refresh**. A rise of at least 25 percentage points, crossing into 85% CPU or a drop of at least 1 GiB in available memory bypasses the limit. Missing counters restore one-second sampling. User input and F5 restart the fast period. In quiet conditions, full scans stay five seconds apart.
+
+The graphs update with each full scan and include the intervening one-second system readings. The latest CPU percentage in the header can therefore cover a shorter interval than the per-process percentages. Process rows still show averages between full scans.
+
+Choose **Every 1 s** to monitor short spikes or when pinning Pulse above another window. Auto can miss a short-lived process or average out an individual CPU spike that barely changes the system total. Choose **Every 5 s** for consistent lower overhead. The fixed modes bypass the extra checks. F5 requests a fresh sample in any mode. The refresh setting lasts until you exit.
+
+**Manual · F5** stops scheduled process scans and the Auto probes while the process table or Recent exits is on screen. The footer shows the snapshot time. Searching, scrolling, changing focus and switching between List, Tree and Apps use the held rows. Choose **Not responding** and press **F5** to check visible windows. Recent exits still ages and removes old entries.
+
+After seven seconds Pulse pauses actions that need current process data. Press **F5** to refresh the selection and re-enable eligible actions. CPU and I/O rates need two samples less than eight seconds apart. After a longer gap, press **F5**, wait about a second and press **F5** again. Pulse cannot reliably infer exits across a long gap.
+
+Other pages keep their own update schedules and can update the underlying snapshot. Returning to the table restores Manual. Explicit operations such as launching a new task can also request a reading. Choose **Auto refresh**, **Every 1 s** or **Every 5 s** to resume periodic sampling.
+
+Minimizing or locking the session pauses collection. In Manual, press **F5** after restoring the window. The first sample after resume begins a new CPU interval. Processes that exit between samples can be missed. System idle PID 0 is excluded. The system CPU summary is unavailable above 64 logical processors in this version.
+
+Native collection validates the Windows x64 record layout and checks Pulse's own PID and creation time. If a query fails, Pulse switches to Tool Help and per-process queries, where some readings may be unavailable. It tries the native query again on the first scheduled scan after 30 seconds. If a returned batch fails layout or identity validation, Pulse discards it and stays in compatibility mode for the rest of the session.
+
+## Build and verify
+
+Use stable Rust for x86_64-pc-windows-msvc, Visual Studio C++ Build Tools and the Windows SDK with rc.exe. The only direct crate dependency is windows-sys. Run from the repository root in PowerShell.
+
+```powershell
+cargo build --release --locked
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
+.\tools\smoke.ps1 -Seconds 30
+.\tools\resize.ps1
+.\tools\watch.ps1 -Seconds 30
+.\tools\watch.ps1 -System -Seconds 40
+.\tools\processors.ps1 -Seconds 20 -Capture
+.\tools\spikes.ps1 -Seconds 20 -Capture
+.\tools\columns.ps1 -Seconds 15 -Capture
+.\tools\age.ps1 -Capture
+.\tools\memory.ps1 -Capture
+.\tools\growth.ps1 -Capture
+.\tools\profile.ps1 -CompareMemory -Seconds 20
+.\tools\profile.ps1 -CompareNewest -Seconds 20
+.\tools\network.ps1 -Seconds 20 -Capture
+.\tools\catalog.ps1 -Seconds 15 -Capture
+.\tools\performance.ps1 -Seconds 20 -Capture
+.\tools\throughput.ps1 -Seconds 20 -Capture
+.\tools\activity.ps1 -Seconds 15 -Capture
+.\tools\responsiveness.ps1 -Capture
+.\tools\workspace.ps1 -Capture
+.\tools\windows.ps1 -Capture -Seconds 20
+.\tools\launch.ps1 -Capture
+.\tools\navigation.ps1 -Capture
+.\tools\users.ps1 -Capture
+.\tools\app-history.ps1 -Capture
+.\tools\files.ps1 -Capture
+.\tools\exits.ps1
+.\tools\profile.ps1 -Adaptive -Seconds 30
+.\tools\profile.ps1 -CompareEco -Seconds 30
+.\tools\manual.ps1 -Capture -Seconds 15
+```
+
+The portable output is `target\release\pulse.exe`. The tests include a live snapshot cross-check and a force-end check against a disposable child of the test binary. The ignored sleeper is the child fixture. The optional collector microbenchmark runs with `cargo test --release --locked profile_collection -- --ignored --nocapture`.
+
+The smoke script needs an interactive Windows desktop and Windows PowerShell. It launches a test instance and a temporary family of three PulseFixture processes to check tree and group navigation. It checks theme switching and restoration when high contrast is off. It measures one-second and five-second refresh in List and samples both other views at one second, then checks minimize and restore. With `-CheckPaint`, keep the window unobstructed. A fixture touches 16 MiB of memory and the test checks that the working set column changes while the PID column stays stable. The fixture then starts standby threads in its children, moving them ahead of their selected parent in a thread-count sort. The test compares the live rows with a full repaint after each move and after keyboard selection changes.
+
+The optional `-Capture` switch writes PNG files in `artifacts` for the unfiltered overview, process details, both themes when available, Tree, Apps, a search with no results and a `host.exe` search after the history has filled. These can include local paths, process IDs, matching process names and names of parent processes.
+
+Run `./tools/startup.ps1 -Runs 50 -ShowSamples` to time warm launches through the first nonempty list query. Add `-Baseline` with the path to another Pulse build to alternate the launch order. Each build gets one unmeasured warm-up. These launches open and close real windows on your desktop.
+
+Add `-Search` to measure both launch through first search and the time from the first populated list through first search. After a nonempty list responds, the test posts the character `p` to Pulse's own search field. It checks the text, waits for a smaller nonempty result set and checks that the edit and list have no pending paint regions. It then queries the count again to check that the UI thread is responding. The probe calculates the difference within each launch before computing percentiles. The timing includes polling overhead and excludes final desktop composition and monitor latency.
+
+Add `-Inspect` to include search and two more checkpoints. After the search probe, the script filters to the launched Pulse instance by PID, selects it with the Down arrow and opens Details with Enter. It measures each action separately, including pending paints, and verifies that the path matches the executable. The Details measurement includes the first path lookup.
+
+For a breakdown of launch time, build a separate diagnostic executable and run it in the standard light or dark theme.
+
+```powershell
+cargo build --release --locked --features startup-trace --target-dir target/trace
+.\tools\startup-trace.ps1 -Runs 5
+```
+
+The script prints microseconds since entry to Rust `main`. The collector records `scan` and `scanned`. The UI records `rows` when it applies the snapshot, `show` when Windows returns from showing the window and `paint` at the first nonempty list's custom post-paint callback. Recording stops at that callback, so some launches finish tracing before the other events. The diagnostic build writes only stage names and times to the temporary file supplied by the script. The standard build omits the tracing code.
+
+Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refresh fixed at one second. The script reads kernel and user CPU time together and reports their sum as total CPU time. It also separates the UI thread's cycles from the rest of the process. The kernel and user figures include all threads. They cannot identify a specific Windows call or thread. Add `-Baseline` with another Pulse executable to run both together, twice, swapping launch order. The windows are staggered by 400 ms and warm up for at least three seconds. Keep both windows open and avoid interacting with them during the measurement. CPU cycles vary with processor frequency, so compare them on the same machine and report CPU time separately.
+
+With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
+
+See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Resource alerts in 0.44
+
+Open **… → Resource alerts** or press **Ctrl+Shift+A** in the process table. Choose a CPU limit, a RAM limit or both. For example, choose **CPU ≥ 5%** and **RAM ≥ 512 MiB** to flag a process that reaches either limit. Both settings start off and last until you change them or close Pulse.
+
+[Alert settings](artifacts/pulse.alerts.menu.png) · [A process above the working set limit](artifacts/pulse.alerts.png)
+
+- The bell counts individual processes across the entire snapshot, even during a search. A process above both limits counts once. Amber markers identify the readings that triggered it. Apps group totals and Tree ancestors do not trigger alerts on behalf of their children.
+- Click the bell or choose **Show matches** to replace the current search with `is:alert`. Click the bell again or press **Esc** to clear that search. Use `is:pinned is:alert` to check only your pinned processes.
+- CPU is the percentage of total processor capacity used between two valid readings. RAM is the working set in binary units, including shared pages. Comparisons use unrounded readings. Missing counters never trigger alerts.
+- These are in-app indicators for the latest sample. Pulse adds no timers, scans, background service, notification history or desktop messages. A short spike between samples can be missed. **Manual** holds the readings until **F5**. After a long gap, take two readings a second apart to regain CPU rates.
+
+### Local verification on 2026-12-22
+
+The Windows fixture crossed 64 MiB while Manual held the previous snapshot. It first appeared under `is:alert` after F5. The check covered raising and lowering the limit, separate CPU and RAM settings, a compound PID filter, clearing all alerts, clicking the bell at three window widths and removing the exited fixture on live refresh. Rust tests also cover unavailable readings, exact limits, rounding, double counting and hierarchy context.
+
+The isolated counter took 0.46 µs for 300 synthetic rows, 1.53 µs for 1,000 and 7.89 µs for 5,000. These measurements exclude collection, sorting and painting. Whole-app CPU time includes those costs.
+
+| Local comparison | First configuration | Second configuration |
+| --- | --- | --- |
+| Two 20-second rounds at 1 s, 554–563 processes | 5% CPU and 512 MiB alerts, 13.67 ms/s | Alerts off, 12.48 ms/s |
+| Two 15-second rounds at 1 s, 838–900 processes | Same alerts, 20.30 ms/s | Alerts off, 16.95 ms/s |
+| Two 15-second rounds in Auto, 620–631 processes | 0.44 defaults, 7.29 ms/s | 0.43 defaults, 8.31 ms/s |
+| Median time to a populated table, 20 warm launches each | 0.44 took 164.4 ms | 0.43 took 183.3 ms |
+
+Both builds exceeded the 5 ms/s Auto target. CPU time varied across runs, and the relative order reversed between the two Auto rounds. The heavier workload also produced a first-use timeout in the initial startup test. The complete retry passed. In the 20-second rounds private memory averaged about 4.2 MiB with alerts both on and off. The portable build is 936.5 KiB, up 6 KiB from 0.43.
+
+[Local verification log](artifacts/v0.44.0/verification.txt)
+
+```powershell
+.\tools\alerts.ps1 -Exe .\dist\Pulse.exe -Capture
+.\tools\profile.ps1 -Exe .\dist\Pulse.exe -CompareAlerts -Seconds 15
+cargo test --release --locked profile_alerts -- --ignored --nocapture
+```
 
 ## Manual refresh in 0.43
 
@@ -24,3 +592,1087 @@ Formatting and Clippy passed. The Rust suite passed 140 tests with 12 ignored. A
 .\tools\profile.ps1 -Baseline .\artifacts\v0.42.0\Pulse.exe -Adaptive -Seconds 20
 .\tools\startup.ps1 -Baseline .\artifacts\v0.42.0\Pulse.exe -Runs 40 -Inspect -Modules
 ```
+
+## Startup and process collection in 0.42
+
+Pulse now creates **Actions** and **Inspect threads** when a selection first needs them. Opening **Details** creates its four controls. Pulse keeps these controls for later use, applies the current display scale and theme, and registers the tooltips once. This saves six native child windows on launch and shifts some work to the first selection and inspection.
+
+In 16 diagnostic launches of 0.41, the median first scan took 7.3 ms and overlapped window creation. Setting up the controls after the main window was created took 22.6 ms at the median. These measurements start inside the app and exclude the time Windows spends loading the executable.
+
+When processes exit, their positions in the recycled snapshot can shift. If the current slot belongs to a different process, the collector checks up to eight later slots for a matching PID and creation time. It compares the full name before keeping the old search text. It reads all counters from the new snapshot. Larger changes fall back to decoding the incoming name. The collector adds no persistent index, queries or timers.
+
+### Local comparison on 2026-12-22
+
+A replay used 512 synthetic process records. Each entry below is the median of nine batches of 500 parses, excluding the setup for each parse. The baseline uses the original 0.41 parser in the same benchmark harness.
+
+| Missing rows at the start of the new snapshot | 0.41 parser | 0.42 parser |
+| --- | ---: | ---: |
+| None | 6.75 µs | 6.66 µs |
+| One | 28.06 µs | 7.60 µs |
+| Four | 28.58 µs | 8.18 µs |
+
+The separate live collector benchmark with 454 processes measured 5.15 ms of wall time for the Windows query alone and 0.006 ms to parse reused rows. The query still dominates full scans. These parser savings do not establish a reduction in Windows query cost.
+
+The startup test alternated 60 warm launches per build. It checked the first search, selected the test instance by exact PID and verified its full executable path in Details. Times are milliseconds. Tail measurements use the 95th percentile.
+
+| Checkpoint | 0.41 median | 0.42 median | 0.41 p95 | 0.42 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Launch to populated list | 71.4 | 66.9 | 93.9 | 104.8 |
+| Launch through first search | 85.0 | 81.6 | 110.2 | 124.8 |
+| First search after list ready | 14.6 | 13.4 | 21.7 | 22.5 |
+| First selection | 2.5 | 3.2 | 3.6 | 6.4 |
+| First Details including path | 10.7 | 12.3 | 14.8 | 25.5 |
+
+The executable grew from 927 to 928.5 KiB. Both builds loaded 32 modules with none of the optional libraries checked.
+
+A second test alternated 100 warm launches per build using the packaged 0.42 executable. The median populated list improved again, from 73.0 to 69.7 ms. The 95th percentile changed direction, from 100.3 to 98.4 ms. Median launch through first search fell from 87.7 to 81.9 ms, although the 95th percentile rose from 115.7 to 123.6 ms. First selection took 3.2 ms versus 2.5 ms, and opening Details took 12.4 ms versus 10.6 ms at the median. These runs show a consistent tradeoff in median timings. They do not establish better worst-case launch latency.
+
+At fixed one-second refresh with 445 rows, two 20-second rounds averaged 8.59 ms/s CPU for 0.42 and 8.20 ms/s for 0.41. Worker cycles were nearly identical at 18.72 and 18.71 million/s respectively. Both builds exceeded the 5 ms/s target in this mode. The launch order reversed between rounds.
+
+At the default Auto refresh setting with 443–446 rows, two 25-second rounds averaged 0.94 ms/s CPU and 4.14 MiB private memory for 0.42, compared with 1.87 ms/s and 4.28 MiB for 0.41. Both were below the CPU target. The coarse Windows CPU timer and changes in system activity make these short runs unsuitable for estimating a percentage improvement.
+
+Formatting and Clippy passed. The Rust suite passed 139 tests with 12 ignored. The new test covers an exit, a name change, PID reuse and fresh counters in one batch. The live checks covered all 13 sidebar pages, first selection, Details reuse, tooltip counts, both themes, growth filters, I/O, Recent exits and all 1,120 immediate resize comparisons.
+
+To repeat the measurements in Windows PowerShell, use a saved 0.41 executable and a release build of this version.
+
+```powershell
+$previous = '.\artifacts\v0.41.0\Pulse.exe'
+.\tools\startup.ps1 -Baseline $previous -Runs 60 -Inspect -Modules
+.\tools\startup.ps1 -Exe .\dist\Pulse.exe -Baseline $previous -Runs 100 -Inspect -ShowSamples
+.\tools\profile.ps1 -Baseline $previous -Seconds 20
+.\tools\profile.ps1 -Baseline $previous -Adaptive -Seconds 25
+cargo test --release --locked profile_row_reuse -- --ignored --nocapture
+```
+
+## Table redraws in 0.41
+
+Pulse checks which cells Windows needs before drawing a row. A rectangular update uses the clipping bounds directly. For scattered updates Pulse checks the individual cells inside those bounds, including columns that have moved or scrolled partly out of view. Row backgrounds, selection stripes and heat tints now use the same Windows drawing queue as the text. Recent exits also skips formatting and drawing clipped cells. Sampling intervals, search rules and history limits are unchanged.
+
+### Local comparison on 2026-12-21
+
+Repeating the 0.40 versus 0.39 comparison with 476–477 processes gave nearly equal CPU times. In two 15-second rounds at one-second refresh, 0.40 used 13.53 and 10.41 ms/s versus 13.51 and 10.40 ms/s for 0.39. The earlier gap did not reproduce here. A separate collector test on 0.40 with 477 processes spent 6.04 ms of CPU time per Windows query and 0.008 ms parsing reused rows. These measurements do not establish the cause of the earlier difference.
+
+The table reports millions of UI thread cycles per operation. The repaint test used the median of four round medians with 65 frames each. Search used three rounds of 12 samples and included every prefix and clearing the field. Both tests alternated launch order.
+
+| Operation | 0.40 | 0.41 | Reduction |
+| --- | ---: | ---: | ---: |
+| Scattered cells | 1.266 | 1.116 | 12% |
+| Four numeric columns | 1.851 | 1.483 | 20% |
+| Full table body | 3.829 | 3.485 | 9% |
+| Search for `pulse.exe` and clear | 35.92 | 34.88 | 3% |
+| Search for `12345` and clear | 37.47 | 36.55 | 2% |
+
+At fixed one-second refresh with 458–460 rows, the UI used fewer cycles in both 25-second rounds. The mean fell from 4.20 to 3.65 million cycles/s. Worker cycles were similar at 18.84 and 18.94 million/s. Total CPU changed direction between rounds. Pulse 0.41 used 6.87 and 5.00 ms/s versus 5.62 and 8.74 ms/s for 0.40. The average for 0.41 remains above the 5 ms/s goal at this rate.
+
+With Auto refresh and 459–463 rows, both builds stayed below the 5 ms/s goal in two 30-second rounds. Mean CPU time was 2.08 ms/s for 0.41 versus 1.82 ms/s for 0.40, a difference of one 15.6 ms CPU accounting tick across the two rounds. Mean private memory was 4.08 MiB versus 4.23 MiB. Auto responds to desktop activity. The coarse CPU timer can report zero user time even when the thread cycle counters show work.
+
+Warm launch results varied between runs. Times are medians in milliseconds. Each pair alternated builds. The first search measures the interval from a populated list to the response after typing `p`, excluding desktop presentation.
+
+| Launches per build | Populated list 0.40 | Populated list 0.41 | First search 0.40 | First search 0.41 |
+| --- | ---: | ---: | ---: | ---: |
+| 35 | 73.1 | 74.5 | 14.2 | 17.2 |
+| 70 | 82.3 | 87.7 | 16.3 | 14.9 |
+
+The median list appeared later in both runs. In the 70-launch test, the 95th percentile for the populated list rose from 136.9 to 148.6 ms. The 95th percentile from launch through the first search was close at 160.0 and 160.9 ms. The search interval alone changed direction between tests.
+
+The portable executable grew from 926 to 927 KiB. Both builds loaded 32 modules and none of the optional libraries checked. Run the comparisons from Windows PowerShell with a saved copy of the previous release.
+
+```powershell
+$previous = '.\artifacts\v0.40.0\Pulse.exe'
+.\tools\paint.ps1 -Baseline $previous -Frames 65 -Rounds 4
+.\tools\search.ps1 -Baseline $previous -Samples 12 -Rounds 3
+.\tools\startup.ps1 -Baseline $previous -Runs 35 -Search -Modules
+.\tools\startup.ps1 -Baseline $previous -Runs 70 -Search -Modules
+.\tools\profile.ps1 -Baseline $previous -Seconds 25
+.\tools\profile.ps1 -Baseline $previous -Adaptive -Seconds 30
+```
+
+Formatting and Clippy passed. The Rust suite passed 138 tests with 11 ignored. Tests cover clipping at cell boundaries, disjoint updates, reordered columns, a partially scrolled name, the empty right margin and 120 text and background pixel comparisons across four display scales. All 1,120 immediate resize checks matched. The Windows tests passed for live repainting, light and dark themes, selection, reordering, growth filters, column changes and Recent exits.
+
+## Memory change filters in 0.40
+
+**Ctrl+K** now offers **Private memory growth**, **RAM growth** and **New since baseline**. The first two use an editable 10 MiB threshold. Pulse compares signed byte counts before rounding. Filters use the same per-instance changes as the comparison columns. They add no new collection calls or timers. An unknown change and a process missing from the baseline both fail numeric comparisons, including equality to zero.
+
+Run `./tools/growth.ps1 -Capture` in Windows PowerShell to check typed activation, all three presets, live matching after a 16 MiB allocation, selection clearing on reset, switching to Recent exits and back, and a process launched after the baseline. The test saves [the initial prompt](artifacts/pulse.growth.start.png), [waiting for growth](artifacts/pulse.growth.watch.png), [a matching process](artifacts/pulse.growth.png) and [a new process at narrow width](artifacts/pulse.growth.new.png).
+
+### Local comparison on 2026-12-21
+
+| Measurement | 0.39 | 0.40 |
+| --- | ---: | ---: |
+| Median time to populated list | 80.4 ms | 81.3 ms |
+| 95th percentile time to populated list | 126.3 ms | 124.7 ms |
+| Median launch through first search | 97.8 ms | 96.7 ms |
+| 95th percentile launch through first search | 139.3 ms | 139.0 ms |
+| Median time from list ready to first search | 16.0 ms | 15.1 ms |
+| 95th percentile time from list ready to first search | 23.3 ms | 25.1 ms |
+| Executable size | 924.5 KiB | 926 KiB |
+
+The startup probe alternated 35 warm launches per build and typed `p`. It stops when the filtered list responds and excludes desktop composition. These results are close and the sample is small for estimating tail latency. Both builds loaded 33 modules and none of the optional libraries checked.
+
+At one-second refresh, the unfiltered default view used more CPU time in all four paired runs with 555–577 processes. Two 15-second rounds averaged 13.54 ms/s for 0.40 and 11.45 ms/s for 0.39. Two 30-second rounds averaged 13.54 ms/s versus 11.71 ms/s. Private memory in the longer runs averaged 4.31 MiB versus 4.29 MiB. Launch order reversed within each pair. The cause of the CPU difference is unresolved. The default table had no active comparison or growth query.
+
+For a separate measurement of just the new filter, run `cargo test --release --locked profile_view -- --ignored --nocapture`. The benchmark increases private commit by 16 MiB for one in four synthetic processes, then checks that `privatedelta>=10MiB` finds exactly those rows. The median time for one filtering pass was 1.79 µs at 300 rows, 5.98 µs at 1,000 and 33.75 µs at 5,000. These figures exclude collection, baseline capture, change calculation, sorting and painting.
+
+Formatting and Clippy passed. The Rust suite passed 137 tests with 11 ignored. All 1,120 immediate resize checks matched. An initial smoke test timed out waiting for a thread-count reorder. The fixture now accounts for different initial thread counts and acknowledges thread creation before Pulse refreshes. The updated smoke test passed on both the candidate and the packaged release.
+
+## Memory comparison in 0.39
+
+The comparison stores a fixed set of working set and private commit readings keyed by PID and creation time. Each refresh compares the latest snapshot with that set before sorting. The baseline does not grow as new processes arrive. Pulse reuses the process readings from the regular scan. There are no additional polling timers or per-process handle requests. The default view allocates no baseline.
+
+Run `./tools/memory.ps1 -Capture` in Windows PowerShell to launch a temporary parent and two child processes. The test allocates 16 MiB in the parent and checks the change column, sort order, selection, filter, navigation to Recent exits, narrow layout, reset and return to normal columns. The two previews are `artifacts/pulse.memory.png` and `artifacts/pulse.memory.small.png`.
+
+### Local comparison on 2026-12-21
+
+`./tools/profile.ps1 -CompareMemory -Seconds 20` ran both layouts at one-second refresh with 800–835 process rows. The second round reversed the launch order. This measures the whole layout including the different sort orders.
+
+| Measurement | Default layout | Compare memory |
+| --- | ---: | ---: |
+| Private memory, round 1 | 5.01 MiB | 4.72 MiB |
+| Private memory, round 2 | 4.67 MiB | 5.02 MiB |
+| CPU time, round 1 | 20.03 ms/s | 17.10 ms/s |
+| CPU time, round 2 | 20.22 ms/s | 21.86 ms/s |
+
+The two layouts averaged 4.84 and 4.87 MiB private memory. Differences changed direction between runs, so these short samples cannot isolate the cost of the baseline.
+
+In a separate comparison against 0.38, the first 15-second Auto round showed 826 rows in both windows and 17.70 ms/s CPU for 0.39 versus 12.46 ms/s for 0.38. The second round ended with 145 versus 822 rows. The cause was unclear, so the two rounds cannot support a comparison of Auto performance. The profiler now checks that both windows end on the unfiltered List view.
+
+A repeat at fixed one-second refresh with 813–816 rows averaged 19.09 ms/s CPU time and 4.80 MiB private memory for 0.39 versus 19.07 ms/s and 4.92 MiB for 0.38. These are averages of two 15-second rounds with reversed launch order.
+
+The portable build grew from 917.5 to 924.5 KiB. Formatting and Clippy passed. The Rust suite passed 134 tests with 11 ignored. The live comparison test, all 15 columns, switching layouts, light and dark themes, search, F3 navigation and repaint checks passed. All 1,120 immediate resize comparisons matched.
+
+## Search and match navigation in 0.38
+
+When typing leaves the selection and empty state unchanged, Pulse updates the list and the result count. The top of the window uses a buffer sized to the area being painted. CPU and memory graphs, sidebar branding and the footer stay untouched when the change is confined to the heading. Full redraws still handle layout changes. Tree and Apps remember which visible rows matched during filtering, so F3 can skip context rows without running the search again.
+
+To check the rendering, run `./tools/smoke.ps1 -CheckPaint`. It compares the live heading and footer against full redraws after name, PID, empty, invalid and pinned searches. The hierarchy fixture checks that F3 skips the Apps heading, wraps and preserves the query. `./tools/age.ps1` checks that navigating to an exited process keeps its actions unavailable.
+
+### Local comparison on 2026-12-21
+
+`./tools/search.ps1` counted UI thread cycles while entering each prefix of a query and clearing it. Two rounds ran in opposite order with ten samples per build per round. Each value below is a round median in millions of cycles. Lower values mean less UI work.
+
+| Query | 0.37 | 0.38 |
+| --- | ---: | ---: |
+| `pulse.exe` | 78.60 / 83.15 | 79.30 / 59.37 |
+| `12345` | 72.76 / 80.70 | 65.84 / 64.36 |
+
+PID search used fewer cycles in both rounds. Name search was essentially flat in the first round and faster in the second. The executable grew from 916.5 to 917.5 KiB.
+
+Two attempts at a longer comparison ended early, one with an access error and another waiting for the baseline window under memory pressure. A seven-launch check after that gave median first-search times of 16.1 ms for 0.37 and 21.1 ms for 0.38. Once available memory recovered, the following 25 warm launches per build completed from versioned folders with alternating launch order.
+
+| Measurement | 0.37 | 0.38 |
+| --- | ---: | ---: |
+| Median time to populated list | 122.0 ms | 120.1 ms |
+| Median launch through first search | 138.4 ms | 138.8 ms |
+| 95th percentile launch through first search | 289.6 ms | 350.0 ms |
+| Median first search after list ready | 15.0 ms | 19.9 ms |
+| 95th percentile first search after list ready | 39.0 ms | 35.4 ms |
+
+Median end-to-end time was nearly unchanged. The median after the list appeared was slower, while the 95th percentile for that part improved. Desktop load varied considerably. These measurements do not establish an overall speedup.
+
+Formatting and Clippy passed. The Rust suite passed 131 tests with 11 ignored. The packaged build passed the age and exit checks, live search pixel comparisons, F3 navigation, theme and hierarchy tests and 1,120 immediate resize comparisons. The full UI smoke run passed on retry after timeouts waiting for fixture creation and reordering.
+
+## Process age in 0.37
+
+Pulse reads the system clock once per snapshot and uses each process’s existing creation timestamp. This adds no process handles, scans or timers. Filtering uses whole seconds. The Age display updates by the second during the first hour, by the minute during the first day and by the hour thereafter. Pulse only formats visible timestamps. The default table keeps its existing columns.
+
+Run `./tools/age.ps1 -Capture` to check the two age presets with a temporary parent and two child processes. The test checks newest-first ordering, live Age repainting, automatic removal at the threshold, selection clearing and the exit record. It saves wide and narrow previews in `artifacts/pulse.age.png` and `artifacts/pulse.age.small.png`.
+
+### Local comparison on 2026-12-21
+
+| Measurement | 0.36 | 0.37 |
+| --- | ---: | ---: |
+| Median time to populated list, two rounds | 86.6 / 104.2 ms | 88.5 / 110.5 ms |
+| 95th percentile time to populated list | 122.5 / 191.7 ms | 155.2 / 259.0 ms |
+| Median launch through first search | 106.4 / 125.8 ms | 110.4 / 134.4 ms |
+| 95th percentile launch through first search | 151.0 / 203.1 ms | 168.0 / 276.8 ms |
+| Executable size | 914 KiB | 916.5 KiB |
+
+Each round alternated 50 warm launches per build. The new build was slower in both rounds, especially at the 95th percentile. A third comparison used 75 launches per build, started with 0.36 and ran both copies from versioned artifact folders. The populated list took 104.7 ms median and 226.5 ms at the 95th percentile for 0.37, versus 105.9 and 245.2 ms for 0.36. Launch through first search took 132.5 and 318.1 ms for 0.37, versus 131.5 and 270.9 ms for 0.36. The slower first-search tail persisted across all three runs. The probe stops when the controls respond and excludes desktop composition. Both builds loaded 33 modules with no optional libraries.
+
+Two paired 20-second Auto runs with 502–509 processes averaged 4.22 MiB private memory for each build. CPU time varied across runs, from 3.12 to 5.47 ms/s for 0.37 and 3.90 to 10.92 ms/s for 0.36. The build with lower CPU use changed between rounds.
+
+To measure the cost of the new layout, run `./tools/profile.ps1 -CompareNewest -Seconds 20`. With 501–590 processes at one-second refresh, Newest first averaged 11.72 ms of CPU time per second and 4.36 MiB private memory. The default layout averaged 9.76 ms/s and 4.50 MiB. The comparison includes sorting by start time and repainting visible ages. Both comparisons reversed launch order in the second round.
+
+The Rust suite passed 129 tests with 11 ignored. Column changes, the age and exit tests, all 13 navigation destinations and live repaint checks passed. Both resize runs matched 1,120 of 1,120 control images each. The immediate resize run needed one retry after a timeout opening Details.
+
+## Run new task in 0.36
+
+The native dialog opens on demand. Pulse uses the existing action worker and passes a full application path and a separate argument line to [CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw). It reads the creation time from the returned process handle, closes both handles and requests a fresh process sample. Automatic selection waits up to two seconds for the PID and creation time to match. It leaves the previous selection alone if the instance cannot be verified.
+
+Run `./tools/launch.ps1 -Exe ./dist/Pulse.exe -Capture` to test the dialog with a temporary executable. It records only its own arguments and working directory in the test folder. The test checks error recovery, cancel, browsing, quoted paths, Unicode, keyboard submission, process selection and staying on Services with automatic selection disabled.
+
+### Local comparison on 2026-12-21
+
+| Measurement | 0.35 | 0.36 |
+| --- | ---: | ---: |
+| Median time to populated list | 106.0 ms | 102.5 ms |
+| 95th percentile time to populated list | 297.3 ms | 228.8 ms |
+| Median launch through first search | 124.6 ms | 122.9 ms |
+| 95th percentile launch through first search | 359.4 ms | 241.3 ms |
+| Executable size | 894.5 KiB | 914 KiB |
+
+The startup probe alternated 50 warm launches per build. Both builds had individual launches over one second. Timings stop when the controls respond and exclude desktop composition. Both builds loaded 33 modules and none of the optional libraries checked by the probe.
+
+With 546–601 processes, four paired 20-second Auto runs averaged about 4.65 MiB private memory and 5.47 ms of CPU time per second for 0.36. The 0.35 averages were 4.46 MiB and 5.66 ms/s. CPU use changed direction between rounds. The launcher adds no polling to the ordinary process list.
+
+The Rust suite passed 125 tests with 11 ignored. The launcher test passed twice after the test was updated to identify the native file picker independently of the launcher. Sidebar keyboard focus timed out on the first attempt and passed on rerun across all 13 pages. Both resize runs matched all 1,120 control images each. The process, window and live repaint smoke tests passed.
+
+## Managing individual windows in 0.35
+
+The old process action asked the first visible, unowned window to close. Pulse now lets you choose the document. The row menu offers **Switch to window**, **Show in tree** and **Close window**. The last action is unavailable for unresponsive windows, unverifiable owners and titles at the capture limit.
+
+Pulse checks the selection when a menu or confirmation closes. The action worker checks the process, creation time, window handle, thread, title and responsiveness again before sending `WM_CLOSE`. A changed title cancels the request, even if the same window is still open. The worker waits up to 1.5 seconds for a response. A timeout does not guarantee that the application will ignore the request.
+
+Run `./tools/windows.ps1 -Exe ./dist/Pulse.exe -Capture -Seconds 20` to test two windows on the same thread. The test verifies cancellation, a title change during confirmation, a successful close of one window, survival of its sibling, and the remaining window’s owner in Tree.
+
+### Local comparison on 2026-12-21
+
+| Warm launch measurement | 0.34 | 0.35 |
+| --- | ---: | ---: |
+| 40 launches, median to populated list | 138.5 ms | 129.1 ms |
+| 40 launches, 95th percentile | 383.7 ms | 492.1 ms |
+| 40 launches, median through first search | 168.7 ms | 164.2 ms |
+| 40 launches, first search 95th percentile | 415.4 ms | 519.3 ms |
+| 50 launches, median to populated list | 126.3 ms | 115.9 ms |
+| 50 launches, 95th percentile | 419.1 ms | 252.4 ms |
+| 50 launches, median through first search | 150.5 ms | 140.9 ms |
+| 50 launches, first search 95th percentile | 452.2 ms | 267.7 ms |
+
+Each round alternated the two executables with equal launch counts per version. Pulse 0.35 had lower medians in both rounds. The 95th percentile changed direction between runs, and individual launches exceeded a second for both versions. These measurements reflect control readiness on this machine and exclude presentation time. Neither version loaded any of the optional libraries checked by the probe.
+
+In four paired 20-second Auto runs with 585–602 processes, 0.35 averaged 4.53 MiB private memory and 8.59 ms of CPU time per second. The 0.34 averages were 4.66 MiB and 8.00 ms/s. CPU use varied between rounds, with 0.35 higher twice, lower once and tied once.
+
+The portable executable grew from 889 to 894.5 KiB. No new dependencies, timers or persistent background tasks were added. The Windows page reads CPU and working set from the existing process snapshot. With two filtered documents during a 20-second check, it used 4.58 MiB private memory and 3.90 ms of CPU time per second.
+
+The Rust suite passed 122 tests with 11 ignored. The two-document test passed with both mouse and keyboard menus, including its confirmation text and default Cancel button. All 13 main pages passed navigation checks. Both immediate and delayed resize runs matched all 1,120 control images each. The smoke test passed live repaint checks, theme switching and process navigation.
+
+## Window search in 0.34
+
+The Windows page shares the existing action worker and timer. It requests titles only while the page is open and slows the hidden process list to a five-second interval. Leaving the page invalidates outstanding replies. No new service, permanent thread or external library is required.
+
+Run `./tools/windows.ps1 -Exe ./dist/Pulse.exe -Capture -Seconds 20` to open two temporary documents in one process. The test filters by title, PID and executable, verifies both window actions, restores the minimized document, removes a closed window and checks the selected process's executable path in Tree. The captures use only the filtered test documents. The general navigation test skips screenshots of the unfiltered Windows page.
+
+### Local comparison on 2026-12-21
+
+| Measurement | 0.33 | 0.34 |
+| --- | ---: | ---: |
+| Median time to populated list | 84.5 ms | 83.9 ms |
+| 95th percentile time to populated list | 124.5 ms | 117.0 ms |
+| Median launch through first filtered list | 97.3 ms | 96.0 ms |
+| 95th percentile launch through first filtered list | 141.4 ms | 153.6 ms |
+| Executable size | 867.5 KiB | 889 KiB |
+
+The startup probe alternated 40 warm launches per version on the same machine. The medians were close. The slower filtered launches took longer in 0.34. Both builds loaded 31 modules and none of the optional libraries checked by the probe. These timings end when the controls respond and exclude desktop composition.
+
+With 603–612 processes, two paired 20-second Auto runs averaged 4.17 MiB private memory and 3.52 ms of CPU time per second for 0.34. The 0.33 averages were 4.31 MiB and 4.68 ms/s. CPU use was nearly identical in the first round and varied in the second. In a separate 20-second run on the Windows page with two filtered documents, Pulse used 4.23 MiB private memory and 3.90 ms/s.
+
+The Rust suite passed 121 tests with 11 ignored. Navigation passed at expanded, collapsed and minimum width on all 13 pages. An initial rapid resize run caught Copy path, Open location and Inspect threads switching to their disabled colors. The saved images showed intact icons and labels. Both immediate and 95 ms resize checks subsequently matched all 1,120 reference images per run.
+
+## Pinned processes and keyboard navigation in 0.33
+
+Pinning uses the existing snapshots and adds no worker, timer, process handle or disk storage. With no pins the sampler skips the membership check. The List view keeps pinned rows together after applying the normal sort. The sidebar updates its count on pin, unpin and exit.
+
+Run `./tools/workspace.ps1 -Exe ./dist/Pulse.exe -Capture` to check pinning a disposable process, clearing search, unpinning, restoring the selection after inspection and finding the exited process in Recent exits. The navigation test in 0.33 covered all 12 pages and checked that moving keyboard focus leaves the active page unchanged until Enter.
+
+### Local comparison on 2026-12-21
+
+| Measurement | 0.32 | 0.33 |
+| --- | ---: | ---: |
+| Median time to populated list | 93.2 ms | 90.9 ms |
+| 95th percentile time to populated list | 114.6 ms | 139.1 ms |
+| Median launch through first filtered list | 112.7 ms | 112.1 ms |
+| 95th percentile launch through first filtered list | 132.1 ms | 152.3 ms |
+| Executable size | 858 KiB | 867.5 KiB |
+
+Across 40 alternating warm launches per build, the median changed little and the slowest launches were less consistent. Neither build loaded any optional libraries checked by the startup probe. With no pins and 557–567 processes, two paired 20-second Auto runs averaged 4.30 ms of CPU time per second and 4.38 MiB private memory for 0.33, compared with 3.90 ms/s and 4.49 MiB for 0.32. The CPU result changed direction between rounds.
+
+The Rust suite passed 118 tests with 11 optional tests ignored. Windows denied TCP connections to IPv6 loopback on this host. The test verified both connected endpoints on IPv4 and checked IPv6 listening and UDP sockets. The network UI test passed using a separate IPv4 fixture. Both resize runs passed all 1,120 control comparisons per run.
+
+## Shared navigation and process details in 0.32
+
+The left sidebar uses 174 device-independent pixels when expanded and 56 when collapsed. Below 932 pixels of client width it switches to icons and leaves the full list of pages available through the menu. The active item stays highlighted. Performance, Disk and network and Logical processors share the main window and preserve maximization. Changing the sidebar width leaves the current page open.
+
+Run `./tools/navigation.ps1 -Exe ./dist/Pulse.exe` in Windows PowerShell to check all 11 destinations. The test visits every page at three sizes, checks the active item and the absence of a Back button, then exercises keyboard focus, rapid switching, maximized charts and restoration of the process filter, selection and details. Add `-Capture` to save local screenshots in `artifacts`. They may contain process names, paths, services and user names.
+
+The first process scan starts before Windows creates the main window. The UI collects any early result from the existing sample slot after attaching the window. Direct monitor launches still skip process enumeration.
+
+### Local comparison on 2026-12-21
+
+| Measurement | 0.31 | 0.32 |
+| --- | ---: | ---: |
+| Median time to populated list | 96.5 ms | 102.3 ms |
+| 95th percentile time to populated list | 145.6 ms | 148.0 ms |
+| Median launch through first filtered list | 111.3 ms | 114.6 ms |
+| 95th percentile launch through first filtered list | 161.2 ms | 159.5 ms |
+| Executable size | 853 KiB | 858 KiB |
+
+Each build ran 40 alternating warm launches. The earlier scan did not produce a measurable launch speedup on this desktop. Both builds loaded 31 modules and none of the optional libraries checked by the probe. A separate experiment installing tooltips on first mouse movement produced inconsistent results. The packaged build sets them up immediately after the first window update.
+
+In two paired 30-second Auto runs with 625–629 processes, 0.32 used 5.21 and 2.08 ms of CPU time per second and 4.39 and 4.18 MiB of private memory. The corresponding 0.31 results were 5.73 and 5.20 ms/s and 4.24 and 4.59 MiB. The launch order was reversed in the second round. These short measurements vary with desktop load.
+
+## Navigation and thread inspection in 0.31
+
+The sidebar uses native Windows buttons with text labels and [Segoe Fluent Icons](https://learn.microsoft.com/en-us/windows/apps/design/style/segoe-fluent-icons-font). In 0.31, windows narrower than 932 device-independent pixels moved the destinations into a menu beside **Processes**. The sidebar, table and inspector share the same window and process sampler.
+
+The thread inspector checks the process ID and creation time, enumerates threads and validates each thread's owning PID. It uses [GetThreadWaitChain](https://learn.microsoft.com/en-us/windows/win32/api/wct/nf-wct-getthreadwaitchain) on a dedicated worker created on demand. Pulse does not enable debug privileges. It ignores late results after leaving the view and uses thread IDs together with creation times to preserve selection when refreshing. The main process list does no thread inspection at startup or on a timer.
+
+### Local verification on 2026-12-21
+
+| Measurement | 0.30 | 0.31 |
+| --- | ---: | ---: |
+| Median time to populated list | 75.9 ms | 91.7 ms |
+| 95th percentile time to populated list | 100.8 ms | 163.5 ms |
+| Median launch through first search | 97.6 ms | 111.3 ms |
+| 95th percentile launch through first search | 128.6 ms | 190.6 ms |
+| Mean CPU time per second in Auto | 3.64 ms | 3.39 ms |
+| Mean private memory in Auto | 4.56 MiB | 4.43 MiB |
+| Executable size | 811 KiB | 853 KiB |
+
+Each build ran 50 alternating warm launches. The populated list took 15.8 ms longer at the median and 62.7 ms longer at the 95th percentile in this comparison. Both builds loaded 33 modules, with none of the five optional DLLs checked by the startup probe. Across 12 separate instrumented launches, creating the new navigation and inspector controls alone took about 4 ms at the median. That measurement excludes drawing and cannot explain the entire change.
+
+The two paired 30-second Auto runs had 545–547 processes. Version 0.31 used 4.17 and 2.60 ms/s of CPU time. Version 0.30 used 4.68 and 2.60 ms/s. The launch order was reversed in the second round. Both means were below the 5 ms/s goal on this desktop. The difference is small and varies with the workload.
+
+Run `./tools/workspace.ps1 -Exe ./dist/Pulse.exe -Capture` in Windows PowerShell to check the sidebar, compact navigation, filters and wait inspector. The fixture creates a worker waiting for a mutex. The captured chain identified the mutex and owning thread and disappeared after release. The separate responsiveness test detected the stalled window in about six seconds, identified its window thread and checked recovery. Omit `-Capture` to skip screenshots containing local process information.
+
+The 0.31 checks passed 114 Rust tests, formatting and Clippy. Eleven optional tests were skipped. The resize harness compared 2,240 live control images across both themes, with and without a settling delay. It also checked sidebar visibility and table overlap. One smoke run timed out waiting for a private memory repaint. The complete rerun passed, including live private memory changes. The cause of the timeout was not isolated.
+
+## Auto refresh and App history in 0.30
+
+On this desktop with 494 processes, the Windows process query took about 6.67 ms of CPU time per scan. Parsing with row reuse took about 0.008 ms. Pulse now reduces the number of full queries during prolonged fluctuations. It still checks system counters every second in foreground Auto and maintains separate baselines for graphs and process averages.
+
+### Local verification on 2026-12-21
+
+Replaying the same recorded system counters through both scheduling policies gave the following full scan counts. This comparison holds desktop activity constant. Real CPU cost also depends on the number of processes and threads, and on how much the UI redraws.
+
+| Trace | 0.29 | 0.30 |
+| --- | ---: | ---: |
+| 91 probes over 90 seconds of fluctuating load | 75 | 37 |
+| 161 probes over 160 seconds of quieter activity | 42 | 40 |
+
+Use `./tools/record-load.ps1 -Seconds 90` to capture aggregate idle time, total time and available memory. Run `cargo test --locked replay_load -- --ignored --nocapture` to compare both policies. For a separate trace, pass `-OutputFile` and set `PULSE_LOAD_TRACE` to that path before replaying.
+
+With the default list open and history off, 50 alternating warm launches per build produced these local timings. The list timer ends at the first successful row count. The search timer includes launch, entering **p** and painting the filtered list.
+
+| Measurement | 0.29 | 0.30 |
+| --- | ---: | ---: |
+| Median time to populated list | 81.9 ms | 83.1 ms |
+| 95th percentile time to populated list | 132.8 ms | 153.3 ms |
+| Median launch through first search | 95.7 ms | 96.9 ms |
+| 95th percentile launch through first search | 151.8 ms | 173.3 ms |
+| Executable size | 786 KiB | 811 KiB |
+
+The packaged build was 1.2 ms slower at the median and 20.5 ms slower at the 95th percentile for the populated list. Launch times varied substantially with desktop load. The separate module probe found 33 modules in each build and none of the five optional DLLs it checks.
+
+Two paired 40-second foreground Auto runs with 492–502 processes reversed launch order in the second round. The packaged build used 4.69 and 3.12 ms of CPU time per second. Version 0.29 used 5.46 and 2.34 ms/s. Both builds averaged about 3.9 ms/s, below the 5 ms/s goal on this workload. Mean private memory was 4.27 MiB for 0.30 and 4.40 MiB for 0.29.
+
+An earlier pair with 492–518 processes and the same sampling policy averaged 7.23 ms/s for the development build and 8.01 ms/s for 0.29. Both exceeded the goal. The trace replay shows that the new policy can reduce scan counts substantially, while the live runs show how much results depend on workload. The App history panel was closed in all four rounds. Repeat with `./tools/profile.ps1 -Exe ./dist/Pulse.exe -Baseline ./artifacts/v0.29.0/Pulse.exe -Adaptive -Seconds 40` if you have the local baseline.
+
+With recording enabled, updating the App history totals took 18.44 µs at 500 synthetic process rows, 34.83 µs at 1,000 rows and 188.23 µs at 5,000 rows. Each case used 150 executable names. These are medians of seven batches of 200 updates after warmup. They exclude process collection, sorting and paint. Repeat with `cargo test --release --locked profile_app_history -- --ignored --nocapture`.
+
+The App history UI test starts three disposable processes sharing an executable name with spaces. It exercises search, navigation to the live group, exit, reset, minimize, restore and stop. The captured example showed a 16 MiB private memory increase and 343 ms of CPU time during a requested 16 MiB allocation and 350 ms of work. Screenshots include local process names. Omit `-Capture` to skip them.
+
+## Sessions, process arguments and catalog verification in 0.29
+
+The Users page combines the existing process snapshot with [Windows session enumeration](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumeratesessionsw) and [session account information](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsquerysessioninformationw). It refreshes names about every five seconds while open. Resource totals follow the chosen process refresh interval. No additional process scan runs for each account.
+
+The command-line worker verifies PID and creation time before requesting the current command line through [NtQueryInformationProcess](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess). This native interface can change. Pulse bounds the returned text to the allocated buffer and ignores late replies after the view closes. The command line never enters the process history.
+
+For files without embedded signatures, Pulse asks Windows to [find a matching catalog](https://learn.microsoft.com/en-us/windows/win32/api/mscat/nf-mscat-cryptcatadminenumcatalogfromhash) and verifies the [catalog member](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/ns-wintrust-wintrust_catalog_info) with the same local trust policy and file handle. Catalog lookup errors are shown separately from absent signatures.
+
+Run `./tools/users.ps1 -Exe ./dist/Pulse.exe -Capture` in Windows PowerShell to check session navigation and inspect a disposable process with quoted Unicode arguments. The Users captures include local account and process names. Omit `-Capture` to skip screenshots. Run `cargo test --locked signature:: -- --include-ignored --nocapture` to check a local embedded signature, a catalog-signed Windows binary and an unsigned test executable.
+
+### Local verification on 2026-12-20
+
+Pulse 0.28 and 0.29 each ran 50 warm launches in alternating order. Time to first search includes launch, entering **p**, filtering and paint. Both builds loaded 33 modules in the separate startup probe. None of the five optional DLLs monitored by the probe appeared in either default process list.
+
+| Measurement | 0.28 | 0.29 |
+| --- | ---: | ---: |
+| Median time to populated list | 93.6 ms | 94.8 ms |
+| 95th percentile time to populated list | 138.2 ms | 145.2 ms |
+| Median launch through first search | 110.6 ms | 115.6 ms |
+| 95th percentile launch through first search | 169.0 ms | 159.8 ms |
+| Mean CPU time per second in Auto | 9.02 ms | 10.76 ms |
+| Mean private memory in Auto | 4.36 MiB | 4.52 MiB |
+| Executable size | 762 KiB | 786 KiB |
+
+The new build was 1.2 ms slower at the median and 7.0 ms slower at the 95th percentile for the populated list. The 95th percentile time through the first search improved by 9.2 ms. The two versions were tested side by side on this desktop. Load changed between releases, so these numbers can differ from earlier comparisons.
+
+Two paired 45-second Auto runs used the default List with 564–566 processes and reversed the launch order in the second round. The 0.29 CPU measurements were 9.37 and 12.15 ms/s, compared with 6.94 and 11.10 ms/s for 0.28. Both versions exceeded the 5 ms/s target on this workload. Auto reacts to changing desktop load. The new panels stayed closed throughout these runs.
+
+A separate same-build comparison ran Auto alongside **Every 5 s** on 0.29 with 544 processes, reversing the launch order for a second 30-second round. Auto used 7.29 and 5.73 ms/s, averaging 6.51 ms/s. The fixed interval used 3.64 and 1.56 ms/s, averaging 2.60 ms/s. This reduced CPU time by about 60% on that workload. A five-second scan interval can miss brief spikes or short-lived processes. Repeat with `./tools/profile.ps1 -Exe ./dist/Pulse.exe -CompareEco -Seconds 30`.
+
+Formatting, Clippy and 103 Rust tests passed. Ten optional tests or fixtures were skipped by the standard suite. Separate tests verified the embedded signature on ntdll.dll, the catalog signature on Windows PowerShell and the unsigned fixture. The release passed session drill-down, top-process navigation, quoted Unicode command inspection, automatic hiding on minimize, late reply handling, process repaint, GPU activity, suspension, recovery and 1,904 immediate and settled resize comparisons. The pointer position was unavailable during resize testing, so the harness used its default window location. Both themes passed a comparison of the live minimum-size file panel with an explicit redraw.
+
+[Users](artifacts/pulse.users.png) · [Minimum size](artifacts/pulse.users.small.png) · [Command line](artifacts/pulse.command.png) · [Windows catalog verification](artifacts/pulse.signature.png)
+
+## Responsiveness and signature checks in 0.28
+
+In Apps and in live searches containing `is:hung`, the sampling worker asks Windows about each visible top-level window with [IsHungAppWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-ishungappwindow). Pulse skips ghost windows, checks the process creation time and rechecks window ownership before marking the row. The check sends no messages to the target. Other List and Tree searches skip window enumeration. The default sampling intervals are unchanged.
+
+Opening **File information** runs [WinVerifyTrust](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust) on the file worker with [cache-only retrieval](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/ns-wintrust-wintrust_data). Only a zero return code shows **Verified**. The file handle denies writes and deletion while the check runs. Each refresh uses a new request identity so a late reply cannot replace newer information.
+
+Pulse now requests [file drops through the window style](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles) when it creates the main window. The release delay-loads the disk counter, version resource, trust provider and certificate libraries. The ordinary table does no file verification.
+
+Run `./tools/responsiveness.ps1 -Exe ./dist/Pulse.exe -Capture` in Windows PowerShell to test a disposable window with a blocked message loop. The check covers the filter preset, Apps, List and recovery. The optional screenshot of file information uses the script host by default. Pass `-InspectPid` to capture a different test process. Run `cargo test --locked verify_local_windows_binary -- --ignored --nocapture` to verify a local Microsoft-signed system file.
+
+### Local verification on 2026-12-20
+
+Pulse 0.27 and 0.28 each ran 50 warm launches in alternating order. The startup timer ends when the live list first reports rows. The search timer includes startup, typing the letter **p** and painting the filtered list.
+
+| Measurement | 0.27 | 0.28 |
+| --- | ---: | ---: |
+| Median time to populated list | 76.9 ms | 73.1 ms |
+| 95th percentile time to populated list | 107.8 ms | 100.9 ms |
+| Median launch through first search | 97.6 ms | 93.3 ms |
+| 95th percentile launch through first search | 128.5 ms | 115.5 ms |
+| Mean CPU time per second in Auto | 2.60 ms | 3.30 ms |
+| Mean private memory in Auto | 4.71 MiB | 4.49 MiB |
+| Executable size | 753.5 KiB | 762 KiB |
+
+Before the file-drop change, a separate 50-launch comparison showed a slower median in the development build (113.9 ms versus 104.7 ms). Desktop load varied between comparisons. In a separate check of the final builds, 0.28 loaded 31 modules in List and 0.27 loaded 36. Of the five optional libraries examined, 0.27 loaded PDH, Version and Shell32. None of the five appeared in the 0.28 list. To repeat the module check after timing, add `-Modules` to `tools/startup.ps1`.
+
+The Auto measurements used two paired 45-second foreground runs with 556–558 processes in List. The second round reversed the launch order. Pulse 0.28 used 2.78 and 3.82 ms/s of CPU time. Pulse 0.27 used 2.08 and 3.12 ms/s. The new build used 0.70 ms/s more CPU time in this comparison and stayed below the 5 ms/s goal in both rounds. These figures exclude the extra work of monitoring windows in Apps and inspecting a file.
+
+Formatting, Clippy and 99 Rust tests passed. Nine optional tests or fixtures were skipped by the standard suite. The separate signature check identified Microsoft Windows on ntdll.dll. The release showed Microsoft Corporation for PowerShell 7 and found no embedded signature on the unsigned test fixture. It detected a deliberately stalled window in about six seconds at one-second refresh and removed the warning after recovery.
+
+All 1,904 immediate and settled resize comparisons passed. The packaged app also passed live repaint and navigation checks, GPU activity, suspension and release, disk and network monitoring, file lookup and the native file picker. The smoke test now selects the fixture by exact PID and waits for its standby threads before checking sort order.
+
+[Not responding in Apps](artifacts/pulse.hung.png) · [Verified signer](artifacts/pulse.signature.png) · [File information at minimum size](artifacts/pulse.fileinfo.small.png)
+
+## Disk and network monitoring and efficiency mode in 0.27
+
+The throughput view opens one [Windows performance counter query](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcounterw) on the existing worker. It samples the two PhysicalDisk total byte counters and reads [network interface counters](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2ex). Rates use elapsed time and per-interface byte deltas. A reset on one network adapter invalidates that network interval. The process list, CPU overview and logical processor charts do no extra disk or network polling.
+
+The scheduling panel follows [Windows Task Manager’s efficiency mode](https://devblogs.microsoft.com/performance-diagnostics/reduce-process-interference-with-task-manager-efficiency-mode/). Pulse reads the process power policy, preserves unrelated options and rechecks the original settings before applying changes. Windows applies affinity, priority and [power throttling](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessinformation) separately. If the last operation fails, Pulse attempts to restore its earlier writes and checks the result. Use **Reload** if the final values could not be verified.
+
+The normal process list now records the time of the most recent zero CPU reading separately. Idle processes no longer need a heap allocation for a queue of zero peaks. Once the last positive peak expires, Pulse releases that queue. A zero still expires after 60 seconds, preserving the distinction between an idle process and unavailable data.
+
+Run `./tools/throughput.ps1 -Exe ./dist/Pulse.exe -Seconds 20 -Capture` to exercise direct startup, chart updates, resizing, theme changes and navigation. Run `./tools/performance.ps1 -Exe ./dist/Pulse.exe -Capture` to check efficiency mode on a disposable process. The test verifies cancellation, Low priority with EcoQoS, return to Normal priority with automatic power management, and unchanged processor affinity. To check the local counters directly, use `cargo test --locked live_traffic -- --ignored --nocapture`.
+
+### Local verification on 2026-12-20
+
+Pulse 0.26 and 0.27 ran 50 warm launches each in alternating order. CPU and memory figures are the means of two paired 45-second foreground Auto runs with 633–647 processes. The second round reversed the launch order. Both new features stayed closed.
+
+| Measurement | 0.26 | 0.27 |
+| --- | ---: | ---: |
+| Median time to populated list | 80.8 ms | 81.4 ms |
+| 95th percentile time to populated list | 116.1 ms | 136.8 ms |
+| Median launch through first search | 98.1 ms | 97.1 ms |
+| 95th percentile launch through first search | 155.6 ms | 160.2 ms |
+| Mean CPU time per second in Auto | 8.68 ms | 6.77 ms |
+| Mean private memory in Auto | 4.78 MiB | 4.77 MiB |
+| Executable size | 727 KiB | 753.5 KiB |
+
+The 0.27 median populated list took 0.6 ms longer. The 95th percentile increased by 20.7 ms. Pulse 0.27 used 6.94 and 6.60 ms/s of CPU time, compared with 11.10 and 6.25 ms/s for 0.26. The faster build varied by round. Both means exceeded the 5 ms/s goal. Private memory was nearly unchanged despite eliminating queue allocations for idle processes.
+
+Two separate 20-second direct launches of the disk and network view used 1.56 and 3.12 ms of CPU time per second and 7.02 and 7.30 MiB of private memory. The test machine had one active hardware network adapter. Loading the Windows performance counters adds memory overhead to this view.
+
+The release passed 96 Rust tests, formatting and Clippy. Eight optional tests and fixtures were skipped by the standard suite. The live counter probe ran separately. The packaged app passed all 1,904 immediate and settled resize comparisons, the process list and repaint checks, CPU and logical processor monitoring, GPU activity, file information, scheduling, suspension and automatic release. The throughput test now waits for the view transition after menu dismissal and verifies that the correct menu item is checked. Three consecutive runs passed after that test change.
+
+[Disk and network](artifacts/pulse.throughput.png) · [Minimum size](artifacts/pulse.throughput.small.png) · [Efficiency mode review](artifacts/pulse.efficiency.png)
+
+## Process GPU activity, suspension and executable details in 0.26
+
+The process GPU page reuses the adapter view and its worker. It requests per-process engine time and committed bytes by segment for one selected process. The implementation uses [Windows graphics statistics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtquerystatistics) with [System Informer’s GPU queries](https://github.com/winsiderss/systeminformer/blob/master/plugins/ExtendedTools/gpumon.c) as a reference. There is no GPU scan across the process list.
+
+File information uses [version resource translations](https://learn.microsoft.com/en-us/windows/win32/api/winver/nf-winver-verqueryvaluew) and [IsWow64Process2](https://learn.microsoft.com/en-us/windows/win32/api/wow64apiset/nf-wow64apiset-iswow64process2) on demand. Pulse skips version resources larger than 4 MiB. The normal list refresh does not open executable files to obtain this metadata.
+
+Suspension uses a [Windows process state change object](https://windows-internals.com/thread-and-process-state-change/). Pulse resolves the [native functions](https://github.com/winsiderss/systeminformer/blob/master/phnt/include/ntpsapi.h) only when requested. Closing the state handle releases its suspension. Pulse disables this operation on systems where the native functions are unavailable.
+
+Run `./tools/activity.ps1 -Exe ./dist/Pulse.exe -Capture -Seconds 15` to exercise these features on a disposable process. The fixture creates a Direct3D device when available and copies between two 4 MiB buffers for a few seconds. The profiler measures Pulse before that work starts. The test checks cancellation, verifies that the fixture stops answering a pipe while suspended and checks its response after each release. The test targets only its own fixture and Pulse instances.
+
+### Local verification on 2026-12-20
+
+Pulse 0.25 and 0.26 ran 50 warm launches each in alternating order. The new views stayed closed. CPU and memory figures below come from two paired 30-second foreground Auto runs with 514–532 processes. The second round reversed the launch order.
+
+| Measurement | 0.25 | 0.26 |
+| --- | ---: | ---: |
+| Median time to populated list | 82.9 ms | 85.8 ms |
+| 95th percentile time to populated list | 186.2 ms | 124.5 ms |
+| Median launch through first search | 106.5 ms | 109.1 ms |
+| 95th percentile launch through first search | 209.5 ms | 153.5 ms |
+| Mean CPU time per second in Auto | 9.89 ms | 6.77 ms |
+| Mean private memory in Auto | 4.73 MiB | 4.74 MiB |
+| Executable size | 707.5 KiB | 727 KiB |
+
+The median populated list took 2.9 ms longer in 0.26. The 95th percentile improved by 61.7 ms. Both builds had occasional long launches. The Auto tests yielded 7.81 and 5.73 ms/s in 0.26 and 6.76 and 13.01 ms/s in 0.25. Both builds exceeded the 5 ms/s goal in these runs.
+
+Two additional paired 45-second Auto runs with 494–496 processes yielded 2.78 and 3.47 ms/s for 0.26, averaging about 3.1 ms/s, and 3.82 and 2.78 ms/s for 0.25, averaging 3.3 ms/s. Mean private memory was about 4.67 MiB and 4.64 MiB respectively. The 45-second runs met the CPU goal. Auto responds to system activity, so neither result is a fixed cost or a guarantee.
+
+With the process GPU page open on an idle Direct3D fixture, the whole application used 3.12 ms of CPU time per second and 4.74 MiB of private memory over 15 seconds. The hidden table was filtered to the fixture. The Intel UHD Graphics 770 reported 0% load and 3 MiB of shared commitments at idle. Copying between two buffers raised the reading to 7.6% and 11 MiB in the captured run. This machine had one hardware GPU.
+
+The release passed 92 Rust tests with seven optional tests and fixtures skipped, Clippy and formatting. The packaged app passed the process GPU and metadata checks, suspend cancellation, resume from a row, resume while filtered and automatic release on both normal and forced exit. The fixture answered a pipe request after each release. The other checks covered the main window, both themes, 1,904 live resize comparisons, CPU scheduling, adapter monitoring, Services, Startup apps, columns and Network.
+
+[Process GPU activity](artifacts/pulse.activity.png) · [File information at minimum size](artifacts/pulse.fileinfo.small.png) · [Suspended process](artifacts/pulse.suspended.png)
+
+## GPU monitoring and CPU scheduling in 0.25
+
+The GPU page uses the existing action worker. It [enumerates adapters](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtenumadapters2), skips software devices and closes enumeration handles. Once per second it reads the selected adapter's engine running times and segment residency. Its headline follows [Microsoft’s busiest-engine approach](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/). [D3DKMTQueryStatistics](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtquerystatistics) has limited public documentation. Driver support and individual readings can vary. [System Informer’s GPU monitor](https://github.com/winsiderss/systeminformer/blob/master/plugins/ExtendedTools/gpumon.c) was a useful implementation reference.
+
+The chart retains at most 64 readings spanning up to one minute. Closing the page drops that history. Pausing, minimizing or locking stops further requests. The first reading after resuming establishes a new baseline. The process list does no GPU sampling on its own.
+
+The scheduling page uses [SetPriorityClass](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setpriorityclass) and [SetProcessAffinityMask](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setprocessaffinitymask). These are separate Windows operations. A failure between them can leave a partial change. If Pulse cannot confirm the result, press **F5** to reload it. Pulse requests write access only after **Apply**.
+
+Each new native process buffer counts record headers once and reserves 16 spare rows. Reused buffers grow by 128 rows when full and shrink when more than 512 slots go unused. A regression test covers growth from 640 to 641 processes and a subsequent drop to one process.
+
+Run `./tools/performance.ps1 -Exe ./dist/Pulse.exe -Capture -Seconds 20` to test both panels. The script changes priority and affinity only on its own disposable fixture and closes the fixture afterward. Run `cargo test --locked gpu::tests::live_adapters -- --ignored --nocapture` to inspect the local adapters and counter timings.
+
+### Local verification on 2026-12-20
+
+Pulse 0.24 and 0.25 ran 50 warm launches each in alternating order. Times include the first populated process list, and the search measurement includes launch time. Both new panels were closed.
+
+| Measurement | 0.24 | 0.25 |
+| --- | ---: | ---: |
+| Median time to populated list | 101.8 ms | 98.3 ms |
+| 95th percentile time to populated list | 182.3 ms | 190.4 ms |
+| Median launch through first search | 122.2 ms | 116.6 ms |
+| 95th percentile launch through first search | 198.3 ms | 217.7 ms |
+| Executable size | 674 KiB | 707.5 KiB |
+
+Median startup was 3.5 ms faster and the 95th percentile was 8.1 ms slower. Both measures vary with other activity on this PC. Use the paired 0.24 figures here when comparing these builds.
+
+In two paired 20-second foreground Auto runs with 556–565 processes, 0.25 used 9.37 and 3.12 ms of CPU time per second. The matching 0.24 values were 8.58 and 2.34 ms/s. Mean private memory was 4.84 MiB in 0.25 and 4.82 MiB in 0.24. At this process count the new allocation policy had little effect on total private memory.
+
+Two longer foreground Auto comparisons ran for 45 seconds each, reversing launch order with 534–546 processes. Both versions averaged about **2.6 ms of CPU time per second**, below the 5 ms/s goal. Pulse 0.25 used 2.78 and 2.43 ms/s, and 0.24 used 2.43 and 2.78 ms/s. Private memory averaged 4.71 MiB for 0.25 and 4.68 MiB for 0.24. Greater desktop activity can keep Auto at its one-second interval and raise CPU usage, as seen in the shorter runs.
+
+The GPU panel displayed 13 engines on an Intel UHD Graphics 770. A software adapter was excluded. With the panel open for 20 seconds the full app used 4.68 ms of CPU time per second and 4.80 MiB of private memory. The test covered one hardware GPU and one processor group.
+
+The release passed 90 Rust tests, formatting and Clippy. Seven optional tests and fixtures were skipped by the standard suite. The live GPU probe ran separately. The packaged app passed the CPU scheduling and GPU scenarios, both themes, all 1,904 immediate and settled resize comparisons, process-list repaint checks, tree navigation, Services, Startup apps, column selection and Network. The resize harness now positions its test window away from the mouse pointer so a moving button's hover highlight does not contaminate the comparison.
+
+[GPU monitor](artifacts/pulse.gpu.png) · [CPU scheduling review at minimum size](artifacts/pulse.scheduling.small.png)
+
+## Services and Startup apps in 0.24
+
+Both views use the existing action worker. The process list does no service or startup enumeration until a page requests it. Services uses [EnumServicesStatusExW](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-enumservicesstatusexw) in bounded pages. The routine scan requests enumeration permission only. Navigation uses [QueryServiceStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-queryservicestatusex) and compares the host PID and creation time across two process snapshots, including one started after the service check. This works even when Windows denies opening a process handle for the host. A service that is starting, stopping or stopped has no navigable PID.
+
+Startup apps uses [RegEnumValueW](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regenumvaluew) and [SHGetKnownFolderPath](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shgetknownfolderpath). Pulse reads the inventory on demand. Only the Windows Settings action opens the fixed [Startup apps URI](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings). Show in folder selects the enumerated file in Explorer without launching it.
+
+Unchanged service snapshots skip repainting. While a full-page panel hides the process table, Pulse defers sorting, filtering and tree construction until the table is needed again. The sampler still updates history, exit tracking and process identities. A frozen table continues tracking the order in which new processes arrive.
+
+Run `./tools/catalog.ps1 -Exe ./dist/Pulse.exe -Capture -Seconds 15` to exercise live service enumeration, search, pause, minimum size, themes, minimize and restore, Startup apps, late replies, selection restoration and both directions of process navigation. The test filters Startup apps to SecurityHealth before capturing the image. It checks the Settings menu entry without launching Settings or changing sign-in behavior. Service names, PIDs and matching startup values can appear in screenshots.
+
+### Local verification on 2026-12-20
+
+Both portable builds ran 50 warm launches in alternating order. Two paired 20-second foreground Auto runs reversed launch order and observed 559–562 processes. Both new pages stayed closed during the comparison.
+
+| Measurement | 0.23 | 0.24 |
+| --- | ---: | ---: |
+| Median time to populated list | 68.5 ms | 72.2 ms |
+| 95th percentile time to populated list | 145.4 ms | 113.6 ms |
+| Median launch through first search | 84.9 ms | 88.8 ms |
+| 95th percentile launch through first search | 160.4 ms | 135.4 ms |
+| Mean CPU time per second in Auto | 3.90 ms | 4.69 ms |
+| Mean private memory in Auto | 4.71 MiB | 4.70 MiB |
+| Executable size | 631 KiB | 674 KiB |
+
+The populated list took 3.7 ms longer at the median and 31.8 ms less at the 95th percentile. Auto used 3.12 and 6.25 ms of CPU time per second in 0.24, compared with 1.56 and 6.24 ms/s in 0.23. The 0.24 average was below the 5 ms/s goal, though the second round exceeded it. These short measurements vary with desktop activity and Windows CPU-time accounting.
+
+The Services view opened with 313 services. The whole application averaged 3.12 ms of CPU time per second and 4.79 MiB private memory over 15 seconds with that view open. The profiler's row count refers to the single filtered process in the hidden table.
+
+The release passed 83 Rust tests. Six benchmarks and fixtures were skipped. Clippy and formatting passed. The packaged app passed the Services and Startup apps scenarios, process and column checks, both themes, 1,904 live resize comparisons, Network, file lookup, CPU history and recent exits. The service navigation check used the Windows RPC service. No real service or startup settings were changed.
+
+## Network and Auto refresh in 0.23
+
+The release delay-loads IP Helper and uses the existing background action worker for [TCP](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable) and [UDP](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedudptable) owner tables. Pulse verifies PID and creation time, keeps the process handle open and checks that it is still running after all four reads. A single reusable buffer handles table growth up to 16 MiB per table. Rows from other processes are discarded. Only one check is pending at a time for the current page. Late replies cannot replace a newer snapshot. Unchanged automatic replies skip repainting.
+
+Run `./tools/network.ps1 -Exe ./dist/Pulse.exe -Capture -Seconds 20` to launch a disposable fixture with loopback-only sockets. The test pauses the view, closes a UDP endpoint, checks the paused snapshot, refreshes manually, restores a socket and resumes. It checks both themes, minimum size, minimization, process exit and selection restoration. The Startup apps check verifies the menu entry without launching Settings or changing sign-in behavior. The screenshots are `artifacts/pulse.network.png` and `artifacts/pulse.network.small.png`.
+
+The new Auto policy preserves one-second system checks and a maximum five-second interval between full scans. In a simulated quiet start with one probe per second, it ran four full scans in the first seven probes, down from seven. Replaying a busier 91-probe recording requested 75 scans under both policies. User input cancels the shorter warm-up.
+
+### Local verification on 2026-12-20
+
+These measurements compare the packaged x64 builds on one desktop. Startup used 50 alternating warm launches per build. Auto ran in two paired 20-second rounds with launch order reversed and 572–595 processes. Network was closed in both comparisons.
+
+| Measurement | 0.22 | 0.23 |
+| --- | ---: | ---: |
+| Median time to populated list | 82.0 ms | 85.5 ms |
+| 95th percentile time to populated list | 211.1 ms | 129.3 ms |
+| Median launch through first search | 101.6 ms | 105.8 ms |
+| 95th percentile launch through first search | 240.2 ms | 157.0 ms |
+| Mean CPU time per second in Auto | 7.42 ms | 3.90 ms |
+| Mean private memory in Auto | 4.74 MiB | 4.73 MiB |
+| Executable size | 598.5 KiB | 631 KiB |
+
+The new build was 3.5 ms slower at the median and 81.8 ms faster at the 95th percentile for the populated list. Load varies between runs. Pulse 0.23 used 3.90 ms of CPU time per second in both Auto rounds, below the 5 ms/s target on this workload. The earlier build used 7.81 and 7.02 ms/s. These short measurements include Windows CPU accounting granularity.
+
+With Network open on a process with four loopback endpoints, the entire app averaged 10.16 ms of CPU time per second and 4.79 MiB private memory over 20 seconds. The cost of querying the four owner tables depends on all sockets on the machine.
+
+A separate 15-second wake check saw the slower interval after 3.8 seconds and the fast interval 28 ms after a keystroke. Auto used 6.25 ms/s in this run, above the 5 ms/s goal, alongside a fixed one-second copy at 9.36 ms/s. The target is workload-dependent.
+
+The packaged release passed 78 Rust tests, with six opt-in benchmarks and fixtures skipped. The network fixture, live process and column checks, file lookup, CPU history, recent exits and 1,904 immediate and settled resize comparisons passed. Formatting and Clippy checks passed.
+
+## Process columns and startup in 0.22
+
+The default live table keeps its six columns. Optional columns reuse the existing snapshot and add no polling timer. Enabling either I/O column starts rate tracking. Disabling both discards the previous counters. A new process, a reused PID, a counter decrease or a gap of eight seconds or more breaks the interval. A group shows a rate only if every member has a reading.
+
+The native x64 snapshot exposes transfer counts in a region reserved by the public SDK. When first enabled, Pulse brackets a native scan with [GetProcessIoCounters](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getprocessiocounters) calls on itself. If either transfer count falls outside those bounds, native rates stay unavailable for the session. The compatibility collector reads the documented counters on the handles it already uses.
+
+The first verified icon request now queues the icon loader through the sampler. The loader runs on its own thread, so file and icon extraction stay separate from sampling and painting. A direct System monitor launch needs no icon thread until a live row asks for an icon.
+
+Run `./tools/columns.ps1 -Capture -Seconds 15` to exercise the header menu, I/O preset, a real file write and cell repaint, sorting, all available columns, Recent exits, restoration of the search and selection, horizontal scrolling at minimum size, theme switching and a reset through the More menu. The images go to `artifacts/pulse.columns.png` and `artifacts/pulse.columns.small.png`.
+
+### Local verification on 2026-12-20
+
+In 12 diagnostic launches, the collector finished before control creation every time. Delaying the first buffer resize did not improve startup in the initial comparison, so the release keeps immediate trimming. The measurements below use the final portable build with on-demand icon loading.
+
+| Measurement | 0.21 | 0.22 |
+| --- | ---: | ---: |
+| Median time to populated list | 73.8 ms | 74.2 ms |
+| 95th percentile time to populated list | 104.0 ms | 89.0 ms |
+| Median launch through first search | 85.3 ms | 87.6 ms |
+| 95th percentile launch through first search | 127.6 ms | 103.1 ms |
+| Mean CPU time per second in Auto | 6.24 ms | 5.08 ms |
+| Mean private memory in Auto | 4.29 MiB | 4.35 MiB |
+| Executable size | 588 KiB | 598.5 KiB |
+
+Startup used 50 alternating warm launches per build. The median stayed close, and the 95th percentile fell in this run. Desktop load varied considerably between comparisons. These measurements do not establish a consistent launch speedup.
+
+Auto used two paired 20-second rounds with launch order reversed and 613–616 processes. Pulse 0.22 used 4.69 and 5.46 ms of CPU time per second, compared with 3.90 and 8.58 for 0.21. The result changed direction between rounds and the 0.22 average was just over the 5 ms/s target.
+
+Run `./tools/profile.ps1 -CompareIO -Seconds 20` to compare two copies of the same release. Both refresh every second and sort by working set. One uses the default columns and the other replaces Threads and Peak CPU with Read I/O and Write I/O.
+
+Across two 20-second rounds with 613–619 rows and reversed launch order, the default layout averaged 13.66 ms of CPU time per second and 4.33 MiB private memory. The I/O layout averaged 14.84 ms/s and 4.35 MiB. This comparison includes repainting the new readings. It measures the fixed one-second setting separately from Auto.
+
+The release passed 73 Rust tests with six opt-in benchmarks and fixtures skipped, the live I/O and process smoke checks, direct System monitor checks and all 1,904 immediate and settled resize comparisons.
+
+## File users and Auto refresh in 0.21
+
+The file lookup takes inspiration from [Argus](https://github.com/Ray-lea/Argus). It uses the existing background worker. The release executable delay-loads the common file dialog and Restart Manager libraries. Each check starts a separate [Restart Manager session](https://learn.microsoft.com/en-us/windows/win32/rstmgr/using-restart-manager-with-a-primary-installer), registers one file, reads the affected applications and ends the session. A result from a previous request cannot replace a newer lookup or reopen a dismissed view.
+
+Run `./tools/files.ps1 -Exe ./dist/Pulse.exe -Capture` to test an exclusively held file with spaces and Unicode in the path. This exercises direct launch, Tree navigation, the native file picker, minimum sizing, theme switching, release, refresh and selection restoration. The second test opens one file in six test processes to exercise the growing result buffer and pagination.
+
+### Local verification on 2026-12-20
+
+The startup comparison used 50 alternating warm launches per build. Auto ran twice for 20 seconds with both builds open and launch order reversed. Both builds used foreground Auto with 608–623 processes. The fixed one-second comparison used two 15-second rounds with 618–623 processes. No file lookup was active during these measurements.
+
+| Measurement | 0.20 | 0.21 |
+| --- | ---: | ---: |
+| Median time to populated list | 79.1 ms | 79.6 ms |
+| 95th percentile time to populated list | 133.2 ms | 185.4 ms |
+| Median launch through first search | 97.4 ms | 97.4 ms |
+| Mean CPU time per second in Auto | 8.58 ms | 8.59 ms |
+| Mean private memory in Auto | 4.10 MiB | 4.32 MiB |
+| Mean CPU time per second at fixed 1 s | 20.79 ms | 21.34 ms |
+| Mean private memory at fixed 1 s | 4.42 MiB | 4.57 MiB |
+| Executable size | 555.5 KiB | 588 KiB |
+
+The CPU difference between the two Auto runs changed direction. Both averages exceeded the 5 ms/s target. The final build had a similar median and a higher 95th percentile. A separate 50-launch run before the last file-label fix also showed a higher 95th percentile (117.9 vs 97.8 ms), with medians of 66.6 and 67.4 ms respectively. The cause of the slower tail remains unverified.
+
+A deterministic simulation of steady 70% CPU with no input or memory pressure triggered 21 full scans in 61 probes, including the initial baseline. The 0.20 policy would scan on all 61. Replaying a variable workload recorded on this desktop produced 75 scans from 91 probes in both versions. User interaction and changes in load still take priority. Run `cargo test --locked --offline replay_load -- --ignored --nocapture` with a trace from `./tools/record-load.ps1` to compare policies on the same input.
+
+All 68 regular tests passed, including a real exclusive-file check and a Windows shell drop test with Unicode and multiple paths. The packaged app passed the native picker, six shared owners, paging, refresh, Tree jump and return checks. When an application has a blank file description, Pulse substitutes a label based on the Windows application type. The CPU and memory measurements preceded this final display adjustment.
+
+The Windows regression checks covered the main list, Tree, Apps, CPU history, Recent exits, process Watch, System monitor and logical processors. All 952 immediate and 952 delayed control image comparisons matched during resizing.
+
+## CPU history in 0.20
+
+Pulse uses the existing snapshots and timestamps. A single pass through the rows keeps five candidates and copies only the winners into the rolling history. It stores a process identity, a bounded name, CPU share and working set for each winner. Matching a point by its exact timestamp prevents a system-only probe from inheriting a nearby scan's ranking. There is no new background timer, process query or disk log.
+
+Run `./tools/spikes.ps1 -Exe ./dist/Pulse.exe -Seconds 20 -Capture` to check navigation, keyboard controls, clearing, theme changes, resizing, restoration after minimizing and a jump into the live tree. The optional measurement includes full process scans while the chart is open. The hidden table retains its previous row count until you leave the chart.
+
+### Local verification on 2026-12-19
+
+This comparison alternated 50 warm launches per build. Two 20-second rounds measured the full process list at a fixed one-second refresh, with launch order reversed for the second round. Both builds ran together with 546–560 rows.
+
+| Measurement | 0.19 | 0.20 |
+| --- | ---: | ---: |
+| Median time to populated list | 104.7 ms | 102.0 ms |
+| 95th percentile time to populated list | 363.0 ms | 209.3 ms |
+| Median time from launch through first search | 127.6 ms | 123.1 ms |
+| Mean CPU time per second | 16.71 ms | 17.96 ms |
+| Mean private memory | 4.11 MiB | 4.18 MiB |
+| Executable size | 532.5 KiB | 555.5 KiB |
+
+The paired CPU readings for 0.20 were 20.30 and 15.61 ms/s. The baseline measured 16.26 and 17.16 ms/s. The direction changed between rounds, and both builds exceeded the 5 ms/s goal. Load and scheduling varied during the comparison.
+
+To separate the costs, run `cargo test --release --locked --offline profile_view -- --ignored --nocapture` for the synthetic model and `cargo test --release --locked --offline compare_collectors -- --ignored --nocapture` for the Windows providers. In this run the history update took 0.59 µs for 300 synthetic rows, 1.47 µs for 1,000 and 6.51 µs for 5,000. These are elapsed times per sample, measured separately from collection and painting.
+
+On a desktop with roughly 600 processes, the native Windows query alone averaged 15.19 ms of calling-thread CPU per scan. The complete native read and parse averaged 15.34 ms. Parsing the same buffer took 0.021 ms of wall time. Each case ran 108 times in rotating batches. The query alone exceeded the one-second mode's CPU budget on this machine.
+
+With CPU history open and full scans continuing every second, a separate 20-second run used 21.85 ms of CPU time per second and 4.22 MiB of private memory. The system was under variable load, so this figure cannot isolate the cost of drawing the chart.
+
+All 60 regular tests passed. Windows checks covered CPU history, Recent exits, live graphs, themes, sorting, filters, process selection, Tree, Apps, System monitor and logical processors. All 952 immediate and 952 delayed resize comparisons matched.
+
+## Logical processors in 0.19
+
+[Windows Task Manager](https://learn.microsoft.com/en-us/troubleshoot/windows-server/support-tools/support-tools-task-manager) offers logical processor charts and kernel times. [Argus](https://github.com/Ray-lea/Argus) also presents individual CPU histories. Pulse uses the existing monitor window, worker and one-second timer for this view.
+
+Only the grid requests the [Windows processor performance counters](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation). The worker reads every CPU in one call. Pulse supports a single processor group with up to 64 logical processors and rejects partial batches. It checks the interval and subtracts idle time from kernel time before drawing. The first reading establishes a baseline. Missing readings, counter resets and gaps of three seconds or more cannot produce a new percentage. The display retains up to 60 seconds of samples in memory.
+
+### Local verification on 2026-12-19
+
+On this 32-processor desktop, direct launch with kernel traces enabled used **1.56 ms of CPU per second** and **2.34 MiB of private memory** over 20 seconds. The hidden process list remained empty. These figures apply to the grid alone.
+
+The process-list comparison alternated 50 warm launches per build. The CPU test ran both builds at a fixed one-second refresh, with two 15-second and two 30-second rounds. The second round of each pair reversed launch order. There were 582–603 rows.
+
+| Measurement | 0.18 | 0.19 |
+| --- | ---: | ---: |
+| Median time to populated list | 135.0 ms | 135.8 ms |
+| 95th percentile time to populated list | 210.9 ms | 217.9 ms |
+| Median time from launch through first search | 152.4 ms | 153.1 ms |
+| CPU time per second, weighted by duration | 22.37 ms | 21.69 ms |
+| Private memory, mean of four end readings | 4.22 MiB | 4.20 MiB |
+| Executable size | 506.5 KiB | 532.5 KiB |
+
+The shorter pair averaged 13.52 ms/s in 0.18 and 18.22 ms/s in 0.19. The longer pair averaged 26.80 and 23.43 ms/s respectively. The direction changed between runs, so these results do not establish an improvement. The full list still exceeds the 5 ms/s CPU goal.
+
+In a separate 25-second comparison, Auto used 25.61 ms/s and the fixed one-second mode used 28.08 ms/s. Auto stayed at one second throughout. There was no quiet interval in the following 30 seconds, so the wake-on-input check was inconclusive.
+
+All 57 regular tests passed. One live check summed the processor counters and verified that the results fell between two aggregate Windows readings. The Windows UI checks covered chart updates, mouse and keyboard selection, kernel time, both themes, minimize and restore, and returning to the list. All 952 immediate and 952 delayed control image comparisons matched during resizing.
+
+## Recent exits in 0.18
+
+The exit log compares consecutive process snapshots already delivered to the UI. If every process identity is unchanged and in the same position, the comparison stops there. Otherwise it indexes the new PIDs and creation times in reusable storage. It copies only departing rows into a bounded queue. No additional process enumeration, file access or background polling is required. The existing timer updates the Last seen column and expires old records.
+
+Run `./tools/exits.ps1 -Exe ./dist/Pulse.exe -Capture` to exercise the history with disposable test processes. The test checks filtering, sorting, read-only selection, clearing the history, restoring a live selection and dropping an exited selection. The capture option saves normal and narrow views to `artifacts`.
+
+### Local verification on 2026-12-19
+
+These are paired measurements on the same desktop. Startup used 25 alternating warm launches per build. CPU and memory figures average two 20-second runs of both builds together at a fixed one-second refresh. The second run reversed the launch order. There were 676–715 live rows.
+
+| Measurement | 0.17 | 0.18 |
+| --- | ---: | ---: |
+| Median time to populated list | 115.0 ms | 115.1 ms |
+| 95th percentile time to populated list | 252.8 ms | 289.8 ms |
+| Median time from launch through first search | 135.4 ms | 140.8 ms |
+| CPU time per second | 25.26 ms | 24.20 ms |
+| Private memory | 4.60 MiB | 4.66 MiB |
+| Executable size | 487 KiB | 506.5 KiB |
+
+Load varied substantially. In 0.18 the first CPU run measured 18.72 ms/s and the second measured 29.68 ms/s. Neither build met the 5 ms/s goal. These paired runs do not establish an overall CPU improvement.
+
+The separate `tools/search.ps1` comparison typed each prefix and cleared the field. For `pulse.exe`, the two round medians were 78.01 and 70.04 million UI thread cycles in 0.17, and 62.57 and 67.90 million in 0.18. For `12345`, the medians were 80.03 and 68.36 million in 0.17, and 69.12 and 109.47 million in 0.18. The numeric search results varied in both directions. Each round used 15 sequences after warm-up.
+
+Run `cargo test --release --locked profile_exits -- --ignored --nocapture` for the isolated comparison cost. The median of seven batches was 0.38 µs for 500 rows in unchanged order and 6.63 µs for reordered rows. At 5,000 rows it was 3.40 µs and 68.49 µs respectively. This test keeps membership constant, so it excludes cloning departed records, Windows collection and drawing.
+
+All 52 regular tests passed. Windows checks passed for Recent exits, live filtering, tree navigation, repainting, process Watch and System monitor. All 952 immediate control comparisons and 952 comparisons after 95 ms matched during resizing.
+
+## Quick filters and tree navigation in 0.17
+
+The six quick filters and typed comparisons use fields from the existing snapshot. Pulse parses conditions once per filter pass and evaluates them locally. Normal name and PID searches still narrow the previous results. Exact IDs and numeric comparisons scan all rows because adding a digit can introduce matches. Parent navigation checks the full snapshot only when opening the process menu or invoking the command.
+
+### Local verification on 2026-12-18
+
+The measurements below compare the portable builds on one Windows desktop. Startup used 25 alternating warm launches per build. The profiles ran both builds together at a fixed one-second refresh with 557–561 rows. Each result averages two 20-second runs with launch order reversed. Search costs average two round medians of 15 complete prefix sequences including clear and pending paints.
+
+| Measurement | 0.16 | 0.17 |
+| --- | ---: | ---: |
+| Median time to populated list | 53.7 ms | 55.4 ms |
+| Median time from launch through first search | 67.9 ms | 68.3 ms |
+| CPU time per second | 13.67 ms | 12.11 ms |
+| Private memory | 3.88 MiB | 3.88 MiB |
+| UI thread cycles for `pulse.exe` | 42.60 million | 44.61 million |
+| UI thread cycles for `12345` | 49.31 million | 48.79 million |
+| Executable size | 478 KiB | 487 KiB |
+
+Name search cost more in one round and less in the other. The full list remains above the 5 ms/s CPU goal. Background activity and timer precision can change these short measurements.
+
+The release benchmark `cargo test --release --locked profile_view -- --ignored --nocapture` also measures a single pass of `worker.exe pid>=12345 mem<1MiB` on synthetic rows. It took 2.06 µs at 300 rows, 6.45 µs at 1,000 rows and 35.22 µs at 5,000 rows. These measurements exclude Windows collection and rendering.
+
+Run `./tools/smoke.ps1 -Exe ./dist/Pulse.exe -CheckPaint` to test presets and navigation using a disposable process family. The test starts additional threads in the selected process and checks that it leaves the filtered list while remaining alive. Reversing the threshold must bring it back without restoring the old selection. The optional `-Capture` switch also records the filter menu and a compound search.
+
+All 48 regular tests passed. Windows checks passed for live filtering, tree navigation, process Watch, System monitor and live repaints. The resize test matched all 952 control images immediately after resizing and all 952 after 95 ms, including the new filter control in both themes.
+
+## System monitor in 0.16
+
+The compact monitor uses the existing worker to read aggregate CPU times and physical memory. The process sampler sleeps until the list reopens. Starting with `--monitor` also avoids allocating the initial process snapshot. Switching from an open list keeps its rows in memory to restore the previous selection and layout.
+
+Run `./tools/watch.ps1 -Exe ./dist/Pulse.exe -System -Seconds 40` on an interactive Windows desktop. The test measures a direct launch after a 1.5-second warm-up. It checks that the first process list populates on return. A second instance opens the monitor from the menu, verifies that its hidden list stays unchanged when a fixture exits, then checks that the exited row disappears on return. The test also exercises a graph click, a quick return with a live selection, resizing, theme switching, minimize and restore. Add `-Capture` to save the regular and minimum-size views in `artifacts`.
+
+### Local verification on 2026-12-18
+
+These are separate 40-second runs on the same desktop. Both views sampled once per second. The full list had 582 rows. The compact view sampled aggregate counters only, so it cannot identify which process caused a spike.
+
+| View | CPU time per second | Private memory | UI thread, million cycles/s | Workers, million cycles/s |
+| --- | ---: | ---: | ---: | ---: |
+| Direct System monitor | 0.78 ms | 2.30 MiB | 2.93 | 0.18 |
+| Full process list | 12.11 ms | 3.91 MiB | 5.94 | 28.02 |
+
+The full list still exceeds the 5 ms/s CPU goal on this machine. Short local runs are sensitive to background load and Windows CPU timer resolution.
+
+An initial run of 15 alternating warm launches per build included a 731 ms wait for the first populated list in 0.16. The median was 59.7 ms. In a repeat with the starting order reversed and 40 launches per build, the median was 67.6 ms for 0.16 and 69.2 ms for 0.15. The respective 95th percentiles were 98.2 ms and 89.5 ms. The longest wait in the repeat was 113.9 ms. The cause of the earlier delay remains unknown.
+
+The executable is 478 KiB. All 43 regular tests passed. The system monitor and process Watch checks passed, as did the Windows smoke test with live pixel comparisons. All 840 immediate resize comparisons and all 840 comparisons after 95 ms matched.
+
+## Search and Freeze order in 0.15
+
+In List, extending a search checks only the rows that matched the preceding text. Backspacing, replacing text, changing views and receiving a new sample all start from the full sorted list. If an extended search keeps exactly the same matches and the list is already at the top, only the edit field needs updating. Tree and Apps still check every process to preserve parent and group context. PID searches match decimal substrings such as `02` in `102` without allocating a string for every PID.
+
+Freeze order reuses positions from the previous sample, including hidden rows. It removes gaps left by exited processes and sorts only new arrivals. Process identity includes creation time, so a new process with a reused PID gets a new position. Sampling intervals and counter precision are unchanged.
+
+### Local verification on 2026-12-18
+
+Run `cargo test --release --locked --offline profile_view -- --ignored --nocapture` to measure the view model in isolation. The same benchmark ran against both versions. It rotates the input rows before each rebuild and types every prefix of `worker.exe` or `12345` before clearing the search. The table shows microseconds per rebuild or complete search sequence, using the median of three runs of seven timed batches each. It excludes Windows process collection and drawing.
+
+| Rows | Frozen rebuild, 0.14 → 0.15 | Name search, 0.14 → 0.15 | PID search, 0.14 → 0.15 |
+| ---: | ---: | ---: | ---: |
+| 300 | 57.75 → 6.38 | 24.71 → 3.60 | 52.43 → 13.71 |
+| 1,000 | 231.27 → 22.44 | 74.97 → 11.36 | 177.94 → 40.55 |
+| 5,000 | 1,541.85 → 130.97 | 455.46 → 71.02 | 1,021.87 → 213.69 |
+
+Normal memory sorting at 5,000 rows took 227.20 µs in 0.14 and 224.88 µs in 0.15.
+
+For a live Windows comparison, run `./tools/search.ps1 -Exe ./dist/Pulse.exe -Baseline ./artifacts/v0.14.0/Pulse.exe`. Omit `-Baseline` for a single build. This test sets each prefix in the search field, flushes pending paints and clears the field. It measures UI thread cycles for each full sequence, including control updates. It excludes keyboard input latency and final screen composition.
+
+| Search | 0.14, million cycles | 0.15, million cycles | Reduction |
+| --- | ---: | ---: | ---: |
+| `pulse.exe` | 74.04 | 50.22 | 32% |
+| `12345` | 60.37 | 52.10 | 14% |
+
+Each result averages two round medians with 15 samples after two warm-ups. Launch order reversed for the second round. Results depend on which processes match on the test desktop.
+
+Across 15 alternating warm launches per build, the first populated list responded in a median 67.0 ms in 0.15 and 66.9 ms in 0.14. Median time from launch through the first filtered list was 81.1 ms and 80.8 ms respectively. The slowest launch through the filtered list took 116.9 ms and 106.7 ms respectively.
+
+At a fixed one-second refresh, a separate 15-second run of 0.15 with 564 rows used 3.95 MiB of private memory and 11.45 ms of CPU time per second. The 5 ms/s goal remains open. A separate collection profile on this desktop with 544 processes measured 7.71 ms of CPU time per Windows process query alone.
+
+The portable build is 466 KiB. All 42 regular tests and the Windows smoke test passed. The resize test matched all 840 control images immediately after resizing and all 840 after a 95 ms delay.
+
+## Table rendering in 0.14
+
+Pulse now compares the displayed values at each visible position even when two processes swap places. A new process identity still updates the icon and name, and changes to the PID, rounded readings and bar lengths repaint the affected columns. Adjacent changes share a repaint rectangle when their on-screen column edges touch. Moving the selection refreshes the entire old and new row, including the space at the right edge when the list has no scrollbar.
+
+Numeric cells use measured, clipped text output when the value fits. Narrow columns keep the existing ellipsis behavior. Names, controls and menus retain Windows text layout for letter spacing and complex scripts. The in-memory pixel test compares 10 readings across three font settings and four display scales with the previous renderer.
+
+Run `./tools/paint.ps1 -Exe ./dist/Pulse.exe -Baseline ./artifacts/v0.13.0/Pulse.exe -Frames 65 -Rounds 4` from a workspace with the earlier executable. Omit `-Baseline` for a single build. Each round opens each build in turn and reverses launch order for the next round. The test repaints scattered regions in the four reading columns, then the four columns together, then the whole table body. It reports median UI thread cycles per repaint and excludes three warm-up frames per pattern. The data is live and the requested regions repeat. This isolates drawing more closely than the full application profile.
+
+### Local verification on 2026-12-17
+
+The table gives the median of four round medians, each based on 65 repaints per pattern. Units are millions of UI thread cycles per repaint.
+
+| Repaint pattern | 0.13 | 0.14 | Reduction |
+| --- | ---: | ---: | ---: |
+| Scattered regions | 2.522 | 1.306 | 48% |
+| Four reading columns | 4.138 | 1.766 | 57% |
+| Full table body | 7.512 | 3.973 | 47% |
+
+In two separate 17-second comparisons, both builds ran together with one-second refresh and launch order reversed in the second run. With 567–569 rows, UI thread cycles averaged 6.70 million/s in 0.13 and 6.16 million/s in 0.14. Total CPU time averaged 9.64 ms/s and 6.89 ms/s respectively. These short measurements are sensitive to changing desktop activity and the coarse Windows CPU timer. The process query still dominates, and one-second refresh remains above the 5 ms/s goal.
+
+The portable executable is 465 KiB. All 39 regular tests passed, including 120 pixel comparisons at 100%, 125%, 150% and 200% scale. The Windows smoke test verified that live selection changes and reordered rows matched a full redraw. A resize run timed out opening Details. The repeat runs matched 840 of 840 control images immediately and another 840 after 95 ms.
+
+## Single-process sampling in 0.13
+
+A local benchmark on 574 processes measured 9.06 ms of CPU time per full Windows query and 0.008 ms to parse the reused rows. A complete query every second would exceed the 5 ms/s goal before drawing starts. The fixed one-second list continues to scan every process on every tick.
+
+Watch uses [GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes) to check creation time on each read. It obtains the [memory counters](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo) and checks liveness on the same process handle. Each read releases its handle and a late reply from a previous session is discarded. The action worker performs the reads. This mode adds no dependencies or permanent threads.
+
+Run `./tools/watch.ps1 -Exe ./dist/Pulse.exe -Seconds 30 -Capture` to exercise the compact view. The test starts a temporary process, generates a brief CPU load and a memory allocation, then measures Pulse. It also checks theme switching, resizing, minimize and restore, process exit, and the return to normal and maximized windows.
+
+### Local verification on 2026-12-17
+
+The portable executable is 464 KiB. All 38 regular Rust tests passed. The Windows smoke and Explorer checks passed, along with 840 immediate resize comparisons and 840 after 95 ms. The compact view was tested in both themes, including exit and restoration of a maximized window.
+
+Two separate 30-second runs on this desktop used a one-second refresh interval. Watch followed a single test process after its initial CPU and memory changes. List tracked 581 live processes.
+
+| View | UI million cycles/s | Worker million cycles/s | Total million cycles/s | Private memory |
+| --- | ---: | ---: | ---: | ---: |
+| Watch | 4.58 | 0.28 | 4.86 | 4.03 MiB |
+| List | 12.89 | 45.37 | 58.26 | 4.54 MiB |
+
+The numbers describe two different workloads. The coarse CPU timer registered 0 ms/s for Watch even though cycle counters recorded work. List used 17.18 ms/s, still above the 5 ms/s target. The tests do not establish a general CPU or battery-life guarantee.
+
+## Interface in 0.12
+
+The header and collapsed status bar together use 150 logical pixels, down from 219 in 0.11. This gives the process table room for roughly two additional rows at the same window size. The compact graphs still use elapsed time and the existing sample history.
+
+The view tabs use native Windows controls with custom drawing. The **Actions** menu and right-click menu share the same selection checks. The **…** menu shows the current theme, frozen order and always-on-top state. All controls keep native rendering in high contrast. The update adds no dependencies.
+
+### Local verification on 2026-12-17
+
+The portable x64 executable is 451 KiB. All 36 regular Rust tests passed. The Windows smoke test exercised light and dark themes, keyboard and mouse navigation, action availability, selection changes during a popup, search clearing and live updates. The resize test matched 840 of 840 control images immediately and 840 of 840 after a 95 ms delay. Explorer selected the exact test file. Windows high contrast was not exercised on this desktop.
+
+| Time from launch | 0.11 median | 0.12 median | 0.11 p95 | 0.12 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| First nonempty list query | 102.7 ms | 94.1 ms | 168.9 ms | 119.9 ms |
+| First search settled | 116.8 ms | 111.9 ms | 189.3 ms | 140.3 ms |
+
+These are 20 alternating warm launches per build on this machine. Timings vary with desktop load. Visible private memory ranged from 4.57 to 4.64 MiB in the smoke test. List used 18.74 ms/s of CPU time at one-second refresh and 3.12 ms/s at five-second refresh in short samples. Fixed one-second refresh remains above the 5 ms/s goal.
+
+## Process actions in 0.11
+
+The process menu checks the selected process instance again after the menu closes. Ending a process still requires confirmation. The new Details values are drawn from the existing snapshot, with no extra per-process calls. The file-location action uses [MSVC delay loading](https://learn.microsoft.com/en-us/cpp/build/reference/linker-support-for-delay-loaded-dlls?view=msvc-170) for its shell and COM imports. Refresh, search and sorting can run without invoking those APIs.
+
+The smoke test opens menus by mouse and keyboard context requests, changes the selection while a menu is open, checks protection of Pulse itself and verifies that group headers offer no process actions. With `-CheckPaint` it checks the live buttons and changes a test process's memory allocation to verify updates in both the table and Details.
+
+Run `./tools/location.ps1 -Exe ./dist/Pulse.exe` to test the [File Explorer selection API](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shopenfolderandselectitems). This opens Explorer for a temporary test copy with spaces and a comma in its filename. The script verifies the selected file, closes that test window and removes the temporary copy.
+
+### Local comparison on 2026-12-16
+
+The portable executable grew from 428 KiB to 440.5 KiB. In 30 alternating warm launches per build on this desktop, the new version took slightly longer to respond. The times include Windows control queries and polling. They exclude physical display latency.
+
+| Time from launch | 0.10 median | 0.11 median | 0.10 p95 | 0.11 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| First nonempty list query | 82.0 ms | 86.9 ms | 118.0 ms | 127.7 ms |
+| First search settled | 97.7 ms | 103.0 ms | 132.5 ms | 147.0 ms |
+
+All 36 regular tests passed. The Explorer check selected the exact file. Both live resize runs matched all 784 comparisons, with zero and 95 ms settling delays. In a short smoke test the visible app used 4.59 MiB of private memory. List at one-second refresh used 9.36 ms of CPU time per second over five seconds, above the 5 ms/s target. The tests checked the copy commands' availability without overwriting the desktop clipboard.
+
+## Process collection in 0.10
+
+The sampler starts with 2 MiB of aligned storage to avoid a separate sizing query on typical launches. It can grow to 64 MiB. After reading the names and counters, Pulse trims substantial excess space, leaving 128 KiB for growth. It waits for 30 consecutive smaller snapshots before shrinking again. A fallback immediately releases the native buffer.
+
+### Local comparison on 2026-12-16
+
+Run `cargo test --release --locked compare_collectors -- --ignored --nocapture` on a Windows x64 desktop to compare the available methods. The benchmark rotates the order of 12-read batches. It prints aggregate timings and counts only. The experimental providers are compiled into tests only.
+
+On Windows 11 build 26100.4351, 84 reads per method gave the following averages. Timings cover collection and parsing before sorting, delta calculation or drawing. Thread CPU time uses coarse Windows accounting, which can give slightly higher values than elapsed time over short batches.
+
+| Method | Calling thread CPU | Elapsed per read |
+| --- | ---: | ---: |
+| Native, reused storage | 14.32 ms | 13.87 ms |
+| Native, fresh rows and empty buffer | 18.97 ms | 19.06 ms |
+| Native, fresh rows and 2 MiB initial buffer including trimming | 14.51 ms | 15.01 ms |
+| Windows session enumeration, level 1 | 25.11 ms | 25.70 ms |
+| Tool Help and per-process queries | 32.18 ms | 32.91 ms |
+| Process V2, six raw counters | 79.24 ms | 80.25 ms |
+
+The initial native check returned timing and memory data for 631 of 631 rows. Tool Help returned both for 470 of 632. [Windows session enumeration](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumerateprocessesexw) returned 475 rows on its last call. Its [record format](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wts_process_info_exw) also lacks creation time and uses a 32-bit working set. The [Process V2](https://learn.microsoft.com/en-us/windows/win32/perfctrs/collecting-performance-data) measurement reads raw arrays before matching individual instances. Neither alternative includes the extra work needed to verify process identity for actions.
+
+The newer [Windows basic process query](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation) requires build 26100.4770 or later and omits the live resource counters. Querying aggregate process and thread counts just to estimate buffer size also cost 31.36 ms here. Pulse retains the native full snapshot. The first-read improvement does not reduce the cost of subsequent full queries.
+
+### Launch and UI checks
+
+Two runs of 40 warm launches per version alternated the launch order and reversed which build started first. The table combines all 80 samples per build. The first scan runs concurrently with window creation. The small differences in control response do not establish a consistent startup improvement.
+
+| Time from launch | 0.9 median | 0.10 median | 0.9 p95 | 0.10 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| First nonempty list query | 101.8 ms | 100.0 ms | 144.8 ms | 145.2 ms |
+| First search settled | 117.3 ms | 118.1 ms | 166.5 ms | 164.7 ms |
+
+All 35 regular tests passed, including buffer growth, trimming, recovery and rejection of an incorrect process identity. The Windows smoke test passed in both themes. Resize checks matched all 728 comparisons with no delay and all 728 after 95 ms. The 428 KiB executable used 4.30–4.50 MiB of private memory while visible during this short run. Fixed one-second List refresh used 15.59 ms/s of CPU time over six seconds, still above the 5 ms/s goal.
+
+## Refresh work in 0.9
+
+Pulse now compares the displayed numbers and bar widths directly, avoiding repeated string formatting for unchanged cells. It redraws just the two graphs and their labels when the process count, search count and footer are unchanged. The live paint test now compares each theme's graph pixels after an update against a full redraw.
+
+Run `./tools/record-load.ps1 -Seconds 90` and then `cargo test --locked replay_load -- --ignored --nocapture` to compare Auto with and without early recovery using identical aggregate counters. Set `PULSE_LOAD_TRACE` to replay a different recording. The test counts full scans and checks that no gap grows past five seconds.
+
+### Local measurements on 2026-12-16
+
+On a desktop with 557 processes, the 0.8 collector benchmark used 7.92 ms of CPU time per Windows process query. A complete sample and sort took 8.33 ms. That query alone exceeds the 5 ms/s goal when run every second. Fixed refresh settings still run on their original schedules.
+
+Two separate 90-second recordings gave different results. On the busier trace early recovery reduced full scans from 79 to 75 across 91 probes. On the earlier trace both policies took 33 scans. These are counts from replaying the same readings for both policies.
+
+For the live comparison both builds ran together in foreground Auto mode. The profiler reversed launch order in the second round. The builds sampled at slightly different moments, so they could react to different spikes.
+
+| 45-second run | 0.8 CPU (ms/s) | 0.9 CPU (ms/s) | 0.8 private memory | 0.9 private memory |
+| --- | ---: | ---: | ---: | ---: |
+| 0.9 opened first | 16.65 | 17.01 | 4.50 MiB | 4.34 MiB |
+| 0.8 opened first | 21.85 | 12.50 | 4.39 MiB | 4.23 MiB |
+
+The direction changed between runs. These results do not establish a repeatable CPU saving or meet the 5 ms/s target under load. A separate experiment that retained a graph bitmap between samples also showed no consistent improvement and was removed.
+
+In a separate 30-second comparison within 0.9, Auto used 18.75 ms/s and fixed one-second refresh used 23.94 ms/s. Auto displayed the five-second interval on 14 of 30 checks. A test keystroke restored the one-second footer in 89 ms. This measures the footer change and excludes physical display latency.
+
+The live graph checks passed in both themes, as did the working-set update and the rest of the smoke test. All 728 resize comparisons passed with no settling delay, then all 728 passed with a 95 ms delay. The portable executable is 427.5 KiB.
+
+## Faster startup in 0.8
+
+Startup traces of 0.7 showed the first scan often finished while Windows was creating controls. Pulse still showed the empty table before it handled the queued snapshot. Pulse now checks for that snapshot just before showing the window. A slow scan can finish later while the user types. The UI also skips duplicate theme and layout work, and creates the worker for paths and process actions on first use.
+
+As icons load, Pulse redraws affected visible name cells. A failed lookup leaves its placeholder alone. If a fast scroll filled the request queue, visible rows that missed a request get another chance as slots open.
+
+### Local comparison on 2026-12-16
+
+The two portable builds alternated launch order on one Windows desktop for 50 warm launches each. System CPU usage averaged 37.2% over the comparison, including the benchmark itself. The desktop had 637 processes at the start and 674 at the end.
+
+| Elapsed time from launch | 0.7 median | 0.8 median | 0.7 p95 | 0.8 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| First nonempty list query | 138.3 ms | 121.2 ms | 221.1 ms | 193.5 ms |
+| First search settled | 163.1 ms | 137.7 ms | 251.6 ms | 207.9 ms |
+
+The median search time fell by 15.6%. One 0.8 search took 585.3 ms, above the slowest 0.7 result of 339.0 ms. The load varied during the run. This comparison measures response through Windows controls and leaves cold launch, physical presentation and repeatability under controlled load unverified. The portable executable is 424.5 KiB.
+
+```powershell
+.\tools\startup.ps1 -Exe .\dist\Pulse.exe -Baseline .\artifacts\v0.7.0\Pulse.exe -Runs 50 -Search -ShowSamples
+```
+
+Both live resize passes matched all 728 reference checks, one with no settling delay and one with 95 ms. The Windows smoke test passed in both themes, including a live working-set repaint, switching views, opening Details, minimizing and restoring. In this short smoke test, List used 15.62 ms of CPU time per second at one-second refresh and 1.95 ms/s at five-second refresh. Private memory ranged from 4.61 to 4.68 MiB while visible. These eight-second List samples leave sustained CPU use at the default Auto setting unmeasured. The one-second result exceeds the 5 ms/s goal.
+
+## Refresh comparison in 0.7
+
+The scheduler now separates a brief spike from user interaction. A short spike used to trigger six seconds of follow-up scans. Two seconds give Pulse another measurement of the spike and a check for continuing activity. A spike never shortens the six seconds reserved for user input. The sampler also reuses each check's system counters on a full scan.
+
+On a 90-second local recording, the previous policy requested 39 full scans and the new policy requested 33, including the initial scan. Three seconds of follow-up requested 34 scans and one second requested 30. These counts describe the same replayed workload. They do not measure CPU time.
+
+On 2026-12-16 two copies of the 0.7 build ran together for one minute, before the final resize change below. Auto displayed the five-second interval on 34 of 60 checks. A test key press restored the one-second footer in 71 ms.
+
+| 0.7 on the same desktop | Auto | Fixed one second |
+| --- | ---: | ---: |
+| CPU time per second | 17.70 ms | 26.27 ms |
+| Private memory at the end | 5.81 MiB | 5.79 MiB |
+| Process rows at the end | 667 | 662 |
+
+Auto used about 33% less CPU time in this single comparison. Both modes exceeded the 5 ms/s target. This test compares the two modes in 0.7. Desktop activity differed from earlier tests, so these numbers cannot establish a CPU improvement over 0.6.
+
+An earlier one-minute run failed its wake check. The original test treated any footer change as a five-second interval. The revised test accepts only a change confined to the interval digit and reports unrecognized states. The table shows the rerun with zero unrecognized checks. The original failure was not reproduced.
+
+### Resize and launch checks
+
+Seven controls still showed old pixels during a rapid-resize test under load. Pulse now finishes painting the new layout before returning from the resize handler. All 728 checks passed twice on the final 424 KiB executable, first with the usual 95 ms delay and again with no delay (`./tools/resize.ps1 -SettleMs 0`). The Windows smoke test also passed.
+
+On the busy desktop, the median time to query the first populated list was 286.9 ms for 0.7 and 266.7 ms for 0.6 across 15 alternating warm launches per version. A separate 15-launch run of 0.7 had a median of 244.8 ms. These short runs do not establish a startup improvement.
+
+To compare policies on another workload, run `./tools/record-load.ps1 -Seconds 90` followed by `cargo test --locked replay_load -- --ignored --nocapture`. The optional recorder overwrites `artifacts/system-load.txt` with aggregate CPU counters and available memory. It captures no process names or IDs. Pulse itself keeps its history in memory.
+
+## Resize and refresh checks in 0.6
+
+The window now moves child controls together and queues a repaint of the entire layout. Buttons, the refresh selector and the list header can use the current theme throughout a resize. The resize test compares actual control pixels after each change with the same controls before resizing. It covers horizontal drags and simultaneous width and height changes in both light and dark mode, with details closed and expanded. Keep the test window unobstructed.
+
+The adaptive profile launches two instances of the same build 400 ms apart. It simulates an active Auto window and runs the other at a fixed one-second interval. Both measurements start together after startup and include Auto's initial fast period. The script checks the Auto footer once a second. These checks indicate the displayed interval and do not count scans. After timing, it looks for the slower interval and sends a Home key to verify that input restores the fast interval. The wake check is inconclusive if the desktop stays busy. The unit tests cover simulated load, memory pressure, missing counters and user input.
+
+### Local verification on 2026-12-16
+
+The initial resize test found 56 mismatches in 168 comparisons on 0.5. All 168 passed after the fix. Rapid horizontal resizing brought the test to 336 comparisons. Including the expanded Details panel and Copy path button brought the total to 728. All 728 passed on 0.6.
+
+One smoke-test launch took 620 ms to return a populated list. The next 20 measured warm launches had a median of 130.6 ms and a 95th percentile of 183.6 ms. These timings exclude presentation latency.
+
+The first adaptive run saw no quiet interval in 30 seconds. Early sequential comparisons produced inconsistent results as the desktop load changed. The revised test measured both modes simultaneously for 60.4 seconds. Both ended with 603 rows.
+
+| Measurement | Auto | Fixed one second |
+| --- | ---: | ---: |
+| CPU time per second | 14.48 ms | 14.99 ms |
+| UI thread, million cycles per second | 12.50 | 13.19 |
+| Other threads, million cycles per second | 32.19 | 34.07 |
+| Private memory at the end | 4.22 MiB | 4.38 MiB |
+
+The slow interval appeared on 9 of 60 checks. A test keystroke restored the one-second footer in 108 ms. This single busy-desktop run showed a small difference, and both modes exceeded the 5 ms/s target. In the separate simulated test, a full quiet minute after settling scheduled 12 process scans, then a 12-point rise in CPU triggered a scan at the next one-second check. The portable binary is 422 KiB.
+
+## Performance changes in 0.5
+
+Pulse repaints only changed cells on the visible page, including changes in bar length. Reordering, selection and process replacement still trigger row updates. Routine samples skip the unchanged footer and search controls. The sampler reuses the previous row storage, verifies the process identity and name before retaining search text, and keeps CPU history only for processes with continuous readings. Frozen sort ranks are built on demand.
+
+### Local comparison on 2026-12-16
+
+Two paired 30-second runs on the same Windows x64 desktop used the default List view with a one-second refresh and 530–534 processes. Both versions ran concurrently. Launch order was reversed in the second run.
+
+| Metric | 0.4, round 1 | 0.5, round 1 | 0.4, round 2 | 0.5, round 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Total CPU time (ms/s) | 19.25 | 16.66 | 18.72 | 11.97 |
+| UI thread (million cycles/s) | 31.62 | 15.01 | 23.33 | 10.92 |
+| Other threads (million cycles/s) | 36.99 | 37.73 | 37.94 | 37.58 |
+| Private memory (MiB) | 5.24 | 5.25 | 3.78 | 3.80 |
+
+Across 50 alternating warm launches per version, the median time to query a populated list was 91.7 ms for 0.4 and 92.0 ms for 0.5. The 95th percentile rose from 137.1 to 145.7 ms. This measures control readiness and excludes presentation latency. The portable binary grew from 417 to 418.5 KiB.
+
+In the separate 0.5 smoke test, List used 12.49 ms/s at one-second refresh and 4.17 ms/s at five-second refresh over 15 seconds each. It used 4.03 MiB of private memory at one-second refresh. No CPU time was measured during a three-second minimized check. Median synchronous filter time was 1.88 ms, with 95% of the 100 calls finishing within 3.29 ms.
+
+Across these short runs, average CPU time fell by about 25% and UI thread cycles fell by 53%. The sampler still dominates. In a separate release microbenchmark with 530 rows, the Windows process query alone averaged 8.65 ms of CPU time. Repeatedly parsing one captured snapshot took 0.008 ms with reused rows and 0.062 ms with fresh allocations. Live process churn may reduce reuse.
+
+The one-second mode still exceeds the 5 ms/s goal on this machine. Pulse retains the full query because the [lighter Windows process query](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation) omits CPU time, working set and thread count. The tests above are short local comparisons. They do not establish a ten-minute power or CPU budget.
+
+## Local measurements on 2026-12-15
+
+These are Windows x64 release builds on one desktop with about 580 processes. Startup results cover 50 warm launches per version in alternating order. They stop at the first successful nonempty list query. The remaining results come from one short smoke test per build, with 15 seconds per List refresh setting and three seconds minimized.
+
+| Measurement | 0.3 | 0.4 |
+| --- | ---: | ---: |
+| Portable binary | 383.5 KiB | 417 KiB |
+| Warm launch, median | 93.1 ms | 93.5 ms |
+| Warm launch, 95th percentile | 149.8 ms | 160.1 ms |
+| Synchronous filter, 95th percentile | 4.77 ms | 5.12 ms |
+| Private memory at one-second refresh | 3.93 MiB | 4.06 MiB |
+| CPU time per second at one-second refresh | 9.37 ms | 14.58 ms |
+| CPU time per second at five-second refresh | 3.12 ms | 3.12 ms |
+| CPU time per second while minimized | 0 ms measured | 0 ms measured |
+
+Both one-second samples exceed the 5 ms/s target. The CPU runs are short and sensitive to desktop activity. They do not isolate the cost of drawing or sampling. The five-second setting is a useful option when power use matters more than catching short spikes.

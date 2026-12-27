@@ -1,0 +1,3205 @@
+// Integration checks target only the Pulse process launched here.
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.Threading;
+public static class PulseSmoke {
+    [DllImport("user32")] static extern IntPtr GetDlgItem(IntPtr w, int id);
+    [DllImport("user32", EntryPoint="SendMessageW")] static extern IntPtr Send(IntPtr w,int msg,int a,int b);
+    [DllImport("user32", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] static extern IntPtr SetText(IntPtr w,int msg,int a,string b);
+    [DllImport("user32", EntryPoint="PostMessageW")] static extern bool Post(IntPtr w,int msg,int a,int b);
+    [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr w);
+    [DllImport("user32")] static extern bool IsWindowEnabled(IntPtr w);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32")] static extern bool PrintWindow(IntPtr w,IntPtr dc,uint flags);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr w,out Rectangle r);
+    [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+    static void Check(bool value,string message){if(!value)throw new Exception(message);}
+    static int Count(IntPtr list){return Send(list,0x1004,0,0).ToInt32();}
+    static void Wait(Func<bool> ready,string step){
+        Stopwatch t=Stopwatch.StartNew();
+        while(!ready()){Check(t.ElapsedMilliseconds<5000,step); Thread.Sleep(5);}
+    }
+    static void SetRate(IntPtr w,int index){
+        var combo=GetDlgItem(w,19);
+        int count=Send(combo,0x0146,0,0).ToInt32();
+        Check(combo!=IntPtr.Zero && (count==3||count==4) && index>=0 && index<count,"refresh options");
+        Send(combo,0x014e,index,0);
+        Send(w,0x111,0x10000+19,0);
+        Check(Send(combo,0x0147,0,0).ToInt32()==index,"select refresh rate");
+    }
+    [DllImport("kernel32")] static extern bool GetProcessTimes(IntPtr process,out long creation,out long exit,out long kernel,out long user);
+    [DllImport("kernel32")] static extern bool QueryProcessCycleTime(IntPtr p,out ulong cycles);
+    [DllImport("kernel32")] static extern bool QueryThreadCycleTime(IntPtr t,out ulong cycles);
+    [DllImport("kernel32")] static extern IntPtr OpenThread(uint rights,bool inherit,uint id);
+    [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr w,out uint pid);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string title);
+    [DllImport("user32")] static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32")] static extern uint GetMenuState(IntPtr menu,uint id,uint flags);
+    [DllImport("user32",EntryPoint="PostMessageW")] static extern bool PostContext(IntPtr w,int msg,IntPtr source,int coords);
+    static IntPtr ProcessMenu(IntPtr w){
+        var popup=MenuWindow(w);
+        return popup==IntPtr.Zero ? IntPtr.Zero : Send(popup,0x1e1,0,0);
+    }
+    static IntPtr MenuWindow(IntPtr w){
+        uint owner,pid;
+        GetWindowThreadProcessId(w,out owner);
+        IntPtr popup=IntPtr.Zero;
+        while((popup=FindWindowEx(IntPtr.Zero,popup,"#32768",null))!=IntPtr.Zero){
+            GetWindowThreadProcessId(popup,out pid);
+            if(pid==owner && IsWindowVisible(popup))return popup;
+        }
+        return IntPtr.Zero;
+    }
+    static int Selected(IntPtr list){return Send(list,0x100c,-1,2).ToInt32();}
+    static void Inspect(IntPtr w){
+        var list=GetDlgItem(w,11);
+        Wait(()=>Selected(list)>=0,"select process");
+        Post(list,0x100,13,0);
+        Wait(()=>IsWindowVisible(GetDlgItem(w,14)),"open details via Enter");
+    }
+    static uint Options(IntPtr w,uint item,char key=' '){
+        Check(Post(GetDlgItem(w,12),0xf5,0,0),"post More");
+        IntPtr menu=IntPtr.Zero;
+        Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"More menu missing for command "+item+" ("+key+")");
+        uint state=GetMenuState(menu,item,0);
+        if(key==' ')Post(w,0x1f,0,0);
+        else Post(w,0x102,key,1);
+        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"More menu dismissal");
+        Check(state!=uint.MaxValue,"missing option "+item);
+        Send(w,0,0,0);
+        return state;
+    }
+    static void SwitchTheme(IntPtr w){
+        bool dark=(Send(GetDlgItem(w,11),0x1000,0,0).ToInt32()&255)<128;
+        uint item=dark?30u:31u;
+        Options(w,item,dark?'l':'d');
+        Wait(()=>((Send(GetDlgItem(w,11),0x1000,0,0).ToInt32()&255)<128)!=dark,"change theme");
+        Check((Options(w,item)&8)!=0,"theme radio state");
+    }
+    static void CheckMenu(IntPtr w,IntPtr list,bool group,bool mouse,bool choose,bool changeSelection=false,bool footer=false,bool actionable=false){
+        if(footer){
+            Wait(()=>IsWindowVisible(GetDlgItem(w,13)),"Actions not visible");
+            Check(Post(GetDlgItem(w,13),0xf5,0,0),"post Actions");
+        }else if(mouse){
+            int dpi=(int)GetDpiForWindow(list);
+            int pt=((40*dpi/96)<<16)|(82*dpi/96);
+            Post(list,0x204,2,pt);Post(list,0x205,0,pt);
+        }else{
+            Check(PostContext(list,0x7b,list,-1),"post keyboard context menu");
+        }
+        IntPtr menu=IntPtr.Zero;
+        Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"context menu missing");
+        try{
+            if(group){
+                Check(GetMenuItemCount(menu)==1 && (GetMenuState(menu,26,0)&3)==0,"group menu actions");
+            }else{
+                Check(GetMenuItemCount(menu)==18,"process menu actions");
+                foreach(uint id in new uint[]{17,24,25,34,37,71,82,87,91,113,114})Check((GetMenuState(menu,id,0)&3)==0,"file or copy action missing");
+                foreach(uint id in new uint[]{15,16,84,88}){
+                    var state=GetMenuState(menu,id,0);
+                    Check(state!=uint.MaxValue && ((state&3)==0)==actionable,"incorrect process action availability");
+                }
+            }
+            if(changeSelection){
+                SetText(GetDlgItem(w,10),12,0,"pulse_no_match_45678");
+                Check(Count(list)==0,"filter while menu is open");
+            }
+        }finally{
+            if(choose){Post(w,0x102,'d',1);}
+            else Post(w,0x1f,0,0);
+        }
+        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"menu dismissal");
+        if(changeSelection){
+            Thread.Sleep(100);
+            Check(!IsWindowVisible(GetDlgItem(w,18)),"menu command followed a changed selection");
+        }
+    }
+
+    sealed class Meter : IDisposable {
+        readonly Process p=new Process();
+        IntPtr w,list,ui;
+        public IntPtr Window { get { return w; } }
+        public int Id { get { return p.Id; } }
+        long kernelStart,userStart;
+        ulong total,draw;
+        long start;
+        bool direct;
+        public void Open(string exe,bool monitor=false,bool processors=false,string file=null,bool throughput=false){
+            direct=monitor;
+            p.StartInfo=new ProcessStartInfo(exe,file!=null?"--file \""+file+"\"":throughput?"--throughput":processors?"--processors":monitor?"--monitor":""){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
+            p.Start();
+            Wait(()=>{p.Refresh();w=p.MainWindowHandle;return w!=IntPtr.Zero;},"window missing");
+            list=GetDlgItem(w,11);
+            if(monitor||file!=null)Wait(()=>IsWindowVisible(GetDlgItem(w,33))&&!IsWindowVisible(list),"direct monitor launch");
+            else Wait(()=>Count(list)>0,"no data");
+            uint pid;
+            var tid=GetWindowThreadProcessId(w,out pid);
+            Check(pid==p.Id,"wrong window");
+            ui=OpenThread(0x0800,false,tid); // THREAD_QUERY_LIMITED_INFORMATION
+            Check(ui!=IntPtr.Zero,"UI thread unavailable");
+            if(!monitor&&file==null)SetRate(w,1);
+        }
+        public void StopTestInstance(){
+            Check(!p.HasExited,"test app already exited");
+            p.Kill();
+            Check(p.WaitForExit(3000),"test instance termination");
+            w=IntPtr.Zero;
+        }
+        public ulong UiCycles(){
+            ulong cycles;
+            Check(QueryThreadCycleTime(ui,out cycles),"UI cycles");
+            return cycles;
+        }
+        public void Begin(){
+            p.Refresh();
+            start=Stopwatch.GetTimestamp();
+            // Read both modes at one instant so they always add up to total CPU.
+            long created,exited;
+            Check(GetProcessTimes(p.Handle,out created,out exited,out kernelStart,out userStart),"initial CPU times");
+            Check(QueryProcessCycleTime(p.Handle,out total),"process cycles");
+            Check(QueryThreadCycleTime(ui,out draw),"UI cycles");
+        }
+        public void End(string label){
+            p.Refresh();
+            double elapsed=(Stopwatch.GetTimestamp()-start)/(double)Stopwatch.Frequency;
+            long created,exited,kernel,user;
+            Check(GetProcessTimes(p.Handle,out created,out exited,out kernel,out user),"final CPU times");
+            double kernelMs=(kernel-kernelStart)/10000.0,userMs=(user-userStart)/10000.0;
+            double used=kernelMs+userMs;
+            ulong all,window;
+            Check(QueryProcessCycleTime(p.Handle,out all),"process cycles");
+            Check(QueryThreadCycleTime(ui,out window),"UI cycles");
+            Check(!IsIconic(w)&&(direct ? Count(list)==0 && !IsWindowVisible(list) : Count(list)>0),"unexpected window or list state");
+            Console.WriteLine("{0} | {1} rows | {2:F1} s | CPU {3:F2} ms/s | UI {4:F2} Mcycles/s | workers {5:F2} Mcycles/s | private {6:F2} MiB | kernel {7:F2} ms/s | user {8:F2} ms/s",
+                label,Count(list),elapsed,used/elapsed,(window-draw)/1e6/elapsed,
+                ((double)(all-total)-(window-draw))/1e6/elapsed,p.PrivateMemorySize64/1048576.0,
+                kernelMs/elapsed,userMs/elapsed);
+        }
+        public void Dispose(){
+            if(ui!=IntPtr.Zero)CloseHandle(ui);
+            if(w!=IntPtr.Zero)Post(w,0x10,0,0);
+            if(!p.HasExited&&!p.WaitForExit(3000)){p.Kill();p.WaitForExit();}
+            p.Dispose();
+        }
+    }
+    [DllImport("user32")] static extern bool IsZoomed(IntPtr w);
+    [DllImport("user32")] static extern bool IsIconic(IntPtr w);
+    // All Auto labels have identical text except for one digit. A change
+    // elsewhere (e.g. background mode) is not evidence of a slower interval.
+    static int[] StatusPixels(IntPtr w){
+        int dpi=(int)GetDpiForWindow(w);
+        Rectangle r;Check(GetClientRect(w,out r),"window bounds");
+        int width=270*dpi/96, height=24*dpi/96;
+        using(var b=new Bitmap(width,height)){
+            using(var g=Graphics.FromImage(b)){
+                var src=GetDC(w);var dst=g.GetHdc();
+                try{Check(BitBlt(dst,0,0,width,height,src,20*dpi/96,r.Height-30*dpi/96,0x00cc0020),"status capture");}
+                finally{g.ReleaseHdc(dst);ReleaseDC(w,src);}
+            }
+            var hashes=new int[width];
+            for(int x=0;x<width;x++)for(int y=0;y<height;y++)
+                hashes[x]=unchecked(hashes[x]*31+b.GetPixel(x,y).ToArgb());
+            return hashes;
+        }
+    }
+    // Only the interval digit changes between 1 s and either slower cadence.
+    enum Footer { Unknown, Fast, Slower }
+    static Footer AutoFooter(IntPtr w,int[] fast){
+        int[] current=StatusPixels(w);
+        int first=current.Length,last=-1;
+        if(fast.Length!=current.Length)return Footer.Unknown;
+        for(int x=0;x<current.Length;x++)if(current[x]!=fast[x]){
+            first=Math.Min(first,x);
+            last=x;
+        }
+        if(last<0)return Footer.Fast;
+        int dpi=(int)GetDpiForWindow(w);
+        if(first>=90*dpi/96&&last<175*dpi/96&&last-first<=12*dpi/96)return Footer.Slower;
+        return Footer.Unknown;
+    }
+    public static void Adaptive(string exe,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var live=new Meter())
+            using(var app=new Meter()){
+                // Both samplers see the same desktop load. Offset their
+                // deadlines to reduce contention between process queries.
+                live.Open(exe);
+                Thread.Sleep(400);
+                app.Open(exe);
+                var w=app.Window;
+                // Simulate foreground policy even if Windows denied activation.
+                Send(w,6,1,0);
+                SetRate(w,0);
+                Thread.Sleep(1800);
+                var fast=StatusPixels(w);
+                var t=Stopwatch.StartNew();
+                // Start both clocks together, without conditioning the run on
+                // a quiet interval. Include Auto's initial fast period.
+                live.Begin();
+                app.Begin();
+                int slow=0,unknown=0;
+                for(int i=0;i<seconds;i++){
+                    Thread.Sleep(Math.Max(0,(i+1)*1000-(int)t.ElapsedMilliseconds));
+                    var interval=AutoFooter(w,fast);
+                    if(interval==Footer.Unknown)unknown++;
+                    if(interval==Footer.Slower){
+                        if(slow==0)Console.WriteLine("First slow footer after {0:F1} s including warmup",t.Elapsed.TotalSeconds+1.8);
+                        slow++;
+                    }
+                }
+                app.End("Auto");
+                live.End("Fixed 1s");
+                Console.WriteLine("Slower footer (3 or 5 s) observed on {0} of {1} checks, {2} unrecognized.",slow,seconds,unknown);
+                // Re-establish foreground policy if Windows switched focus
+                // during the measurement, then wait for a verified slow label.
+                Send(w,6,1,0);
+                t.Restart();
+                while(AutoFooter(w,fast)!=Footer.Slower && t.Elapsed.TotalSeconds<30)Thread.Sleep(200);
+                if(AutoFooter(w,fast)!=Footer.Slower){
+                    Console.WriteLine("Wake check inconclusive. No quiet interval in the last 30 s.");
+                    return;
+                }
+                t.Restart();
+                Check(Post(GetDlgItem(w,10),0x100,0x24,0),"post Home"); // Home in the empty search edit
+                Wait(()=>AutoFooter(w,fast)==Footer.Fast,"input failed to wake Auto");
+                Console.WriteLine("Input to live footer {0:F0} ms",t.Elapsed.TotalMilliseconds);
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void Profile(string exe,string baseline,int seconds,bool adaptive,bool compareIO,bool compareEco,bool compareNewest,bool compareMemory,bool compareManual,bool compareAlerts){
+        // Reverse the foreground/background order in the second round.
+        int rounds=String.IsNullOrEmpty(baseline)?1:2;
+        for(int i=0;i<rounds;i++){
+            using(var app=new Meter())
+            using(var other=rounds==2?new Meter():null){
+                if(i==1){other.Open(baseline);Thread.Sleep(400);}
+                app.Open(exe);
+                if(i==0 && other!=null){Thread.Sleep(400);other.Open(baseline);}
+                // Compare the full Newest first preset, including its creation-time sort.
+                if(compareAlerts){
+                    OpenAlerts(app.Window);ChooseAlert(app.Window,'5');
+                    OpenAlerts(app.Window);ChooseAlert(app.Window,'b');
+                    var alertMenu=OpenAlerts(app.Window);
+                    Check((GetMenuState(alertMenu,2012,0)&8)!=0&&(GetMenuState(alertMenu,2023,0)&8)!=0,"profile alert thresholds");
+                    Post(app.Window,0x1f,0,0);
+                    Wait(()=>ProcessMenu(app.Window)==IntPtr.Zero,"close profile settings");
+                }
+                if(compareNewest)Send(app.Window,0x111,56,0);
+                if(compareMemory)Send(app.Window,0x111,57,0);
+                // The I/O comparison keeps both copies sorted by working set.
+                if(compareIO)Send(app.Window,0x111,54,0);
+                if(adaptive||compareEco||compareManual){
+                    // Apply the foreground policy to both copies. Windows
+                    // normally assigns foreground activation to only one.
+                    foreach(var p in new[]{app,other}){
+                        Send(p.Window,6,1,0);
+                        SetRate(p.Window,p==other&&compareManual?3:p==other&&compareEco?2:0);
+                    }
+                }
+                Thread.Sleep(3200);
+                app.Begin();
+                if(other!=null)other.Begin();
+                Thread.Sleep(seconds*1000);
+                foreach(var meter in new[]{app,other}){
+                    if(meter==null)continue;
+                    var w=meter.Window;
+                    Check(SearchText(GetDlgItem(w,10)).Length==0 && IsWindowVisible(GetDlgItem(w,11))
+                        && Send(GetDlgItem(w,20),0xf0,0,0).ToInt32()==1,"profile needs the unfiltered List view");
+                }
+                app.End(compareAlerts?"Alerts on":compareMemory?"Compare memory":compareNewest?"Newest first":(compareEco||compareManual)?"Auto":compareIO?"I/O layout":adaptive?"Current Auto":"Current ");
+                if(other!=null)other.End(compareAlerts?"Alerts off":compareManual?"Manual":compareEco?"Every 5 s":(compareIO||compareNewest||compareMemory)?"Default layout":adaptive?"Baseline Auto":"Baseline");
+            }
+        }
+    }
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr w,IntPtr after,int x,int y,int width,int height,uint flags);
+    [DllImport("user32")] static extern bool GetClientRect(IntPtr w,out Rectangle r);
+    [DllImport("user32")] static extern bool RedrawWindow(IntPtr w,IntPtr rect,IntPtr region,uint flags);
+    [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int left,int top,int right,int bottom);
+    [DllImport("gdi32")] static extern int CombineRgn(IntPtr dest,IntPtr a,IntPtr b,int mode);
+    [DllImport("gdi32")] static extern bool DeleteObject(IntPtr handle);
+
+    // Include the edit, filtering, selection sync and pending repaints. Do not
+    // invalidate the controls here, since avoiding redundant paints is measured.
+    public static double[] SearchCost(string exe,int rounds){
+        using(var app=new Meter()){
+            app.Open(exe);
+            var w=app.Window;
+            var edit=GetDlgItem(w,10);
+            var list=GetDlgItem(w,11);
+            SetRate(w,2);
+            Thread.Sleep(500);
+            string[] queries={"pulse.exe","12345"};
+            var result=new double[queries.Length];
+            for(int q=0;q<queries.Length;q++){
+                var query=queries[q];
+                var samples=new double[rounds];
+                for(int i=-2;i<rounds;i++){
+                    ulong t=app.UiCycles();
+                    for(int end=1;end<=query.Length+1;end++){
+                        string next=end>query.Length?"":query.Substring(0,end);
+                        Check(SetText(edit,12,0,next)!=IntPtr.Zero,"set search text");
+                        Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"flush pending search paints");
+                        Send(w,0,0,0);
+                        Wait(()=>!GetUpdateRect(list,IntPtr.Zero,false)&&!GetUpdateRect(edit,IntPtr.Zero,false),"search paint pending");
+                        if(q==0 && end==query.Length)Check(Count(list)>0,"Pulse missing from name search");
+                    }
+                    if(i>=0)samples[i]=(app.UiCycles()-t)/1000000.0;
+                    Check(Count(list)>1,"clear search");
+                }
+                Array.Sort(samples);
+                result[q]=samples[rounds/2];
+            }
+            return result;
+        }
+    }
+    // Replay the same invalidations on each build, independently of which
+    // real processes happen to be moving or changing at the time.
+    public static double[] PaintCost(string exe,int frames){
+        var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                SetRate(app.Window,2);
+                Thread.Sleep(1000);
+                var list=GetDlgItem(app.Window,11);
+                var header=Send(list,0x101f,0,0);
+                Rectangle table,head;
+                Check(GetClientRect(list,out table),"table bounds");
+                Check(GetClientRect(header,out head),"header bounds");
+                int[] x=new int[7];
+                for(int i=0;i<6;i++)x[i+1]=x[i]+Send(list,0x101d,i,0).ToInt32();
+                int rows=Math.Min(16,Send(list,0x1028,0,0).ToInt32()); // LVM_GETCOUNTPERPAGE
+                Check(rows>=6&&Count(list)>=rows,"need six populated rows");
+                int step=(table.Height-head.Height)/rows;
+                var result=new double[3];
+                for(int pattern=0;pattern<3;pattern++){
+                    var region=CreateRectRgn(0,0,0,0);
+                    try{
+                        for(int i=0;i<rows;i++){
+                            int left=pattern==2?0:pattern==1?2:2+i%4;
+                            int right=pattern==0?left+1:6;
+                            var cell=CreateRectRgn(x[left],head.Height+i*step,x[right],head.Height+(i+1)*step);
+                            try{Check(CombineRgn(region,region,cell,2)!=0,"repaint region");}
+                            finally{DeleteObject(cell);}
+                        }
+                        var samples=new double[frames];
+                        for(int i=-3;i<frames;i++){
+                            ulong t=app.UiCycles();
+                            Check(RedrawWindow(list,IntPtr.Zero,region,0x101),"redraw table");
+                            Send(list,0,0,0); // Wait for the UI thread to finish.
+                            if(i>=0)samples[i]=(app.UiCycles()-t)/1000000.0;
+                        }
+                        Array.Sort(samples);
+                        result[pattern]=samples[frames/2];
+                    }finally{DeleteObject(region);}
+                }
+                return result;
+            }
+        }finally{SetThreadDpiAwarenessContext(previous);}
+    }
+    static int GraphPixels(IntPtr w){
+        int dpi=(int)GetDpiForWindow(w);
+        int hash=17;
+        using(var b=Painted(w)){
+            for(int y=10*dpi/96;y<60*dpi/96;y++)
+                for(int x=360*dpi/96;x<b.Width;x++)
+                    hash=unchecked(hash*31+b.GetPixel(x,y).ToArgb());
+        }
+        return hash;
+    }
+    static void CheckGraphs(IntPtr w){
+        // Compare actual client pixels after a live update with the same
+        // frame redrawn by the full-layout path. Skip a racing sample.
+        SetRate(w,1);
+        Thread.Sleep(350);
+        int prior=GraphPixels(w);
+        for(int i=0;i<3;i++){
+            Wait(()=>{Thread.Sleep(100);return GraphPixels(w)!=prior;},"graph did not advance");
+            int live=GraphPixels(w);
+            Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x181),"full graph redraw");
+            prior=GraphPixels(w);
+            if(live==prior){Console.WriteLine("Live graph matches full redraw.");return;}
+        }
+        throw new Exception("live graph differs from full redraw");
+    }
+    static Bitmap Painted(IntPtr h){
+        Rectangle r; Check(GetClientRect(h,out r),"control bounds");
+        var b=new Bitmap(r.Width,r.Height);
+        using(var g=Graphics.FromImage(b)){
+            var src=GetDC(h);var dst=g.GetHdc();
+            try{Check(BitBlt(dst,0,0,r.Width,r.Height,src,0,0,0x00cc0020),"control capture");}
+            finally{g.ReleaseHdc(dst);ReleaseDC(h,src);}
+        }
+        return b;
+    }
+    static void CheckButtons(IntPtr w){
+        foreach(int id in new[]{12,13,14,17,19,20,21,22,23,24}){
+            var button=GetDlgItem(w,id);
+            Check(IsWindowVisible(button),"hidden control "+id);
+            using(var b=Painted(button)){
+                int bg=b.GetPixel(0,0).ToArgb(),different=0;
+                for(int y=3;y<b.Height-3;y++)for(int x=3;x<b.Width-3;x++)
+                    if(b.GetPixel(x,y).ToArgb()!=bg)different++;
+                Check(different>20,"blank live control "+id);
+            }
+        }
+    }
+    static int PrivatePixels(IntPtr w){
+        int dpi=(int)GetDpiForWindow(w);
+        using(var b=Painted(w)){
+            int side=(ExpandedNav(w)?174:56)*dpi/96;
+            int x=side+26*dpi/96+(b.Width-side-32*dpi/96)/5;
+            int top=b.Height-104*dpi/96;
+            int hash=17;
+            for(int y=top;y<top+24*dpi/96;y++)for(int i=x;i<x+90*dpi/96;i++)
+                hash=unchecked(hash*31+b.GetPixel(i,y).ToArgb());
+            return hash;
+        }
+    }
+    [DllImport("user32")] static extern bool GetCursorPos(out Point pt);
+    [DllImport("user32")] static extern int GetSystemMetrics(int index);
+    public static void Resize(string exe,string output,int settleMs){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;
+                int dpi=(int)GetDpiForWindow(w);
+                // CW_USEDEFAULT can place a test window on another monitor.
+                // Keep moving buttons away from the stationary pointer so a
+                // real hover highlight doesn't look like a stale-pixel failure.
+                Point cursor;
+                if(!GetCursorPos(out cursor)){
+                    // Pointer position is only a hover-avoidance hint. Still
+                    // compare live pixels and reject missing/blank controls.
+                    cursor=Point.Empty;
+                    Console.WriteLine("Pointer position unavailable. Using the default test location.");
+                }
+                int maxWidth=1010*dpi/96;
+                int left=cursor.X>maxWidth?0:Math.Max(0,GetSystemMetrics(0)-maxWidth);
+                int top=Math.Max(0,Math.Min(GetSystemMetrics(1)-752*dpi/96,cursor.Y-270*dpi/96));
+                Check(SetWindowPos(w,IntPtr.Zero,left,top,0,0,0x15),"position resize fixture");
+                dpi=(int)GetDpiForWindow(w);
+                SetRate(w,0);
+                int errors=0,checks=0;
+                int themes=(Options(w,29)&3)==0?2:1;
+                for(int mode=0;mode<themes*2;mode++){
+                    if(mode==themes){
+                        var edit=GetDlgItem(w,10);
+                        SetText(edit,12,0,"pid:"+app.Id);
+                        Post(edit,0x100,0x28,0);
+                        Inspect(w);
+                        Wait(()=>IsWindowVisible(GetDlgItem(w,17))&&IsWindowEnabled(GetDlgItem(w,17)),"expanded details");
+                    }
+                    if(mode!=0&&themes>1)SwitchTheme(w);
+                    int[] ids=mode<themes?new[]{19,12,20,21,22,36,99}:new[]{19,12,20,21,22,13,14,17,23,24,36,99,113};
+                    Thread.Sleep(350);
+                    if(mode>=themes)CheckButtons(w);
+                    var expected=Array.ConvertAll(ids,id=>Painted(GetDlgItem(w,id)));
+                    try{
+                        int[] widths={910,837,968,810,946,850,935,862,941,837,777,862,900,980};
+                        for(int step=0;step<2*widths.Length;step++){
+                            int width=widths[step%widths.Length];
+                            int height=step<widths.Length?(step%3==0?665:step%3==1?570:696):696;
+                            if(step>=widths.Length){
+                                for(int k=4;k>0;k--)
+                                    Check(SetWindowPos(w,IntPtr.Zero,0,0,(width+7*k)*dpi/96,height*dpi/96,0x16),"rapid resize");
+                            }
+                            Check(SetWindowPos(w,IntPtr.Zero,0,0,width*dpi/96,height*dpi/96,0x16),"resize");
+                            if(settleMs>0)Thread.Sleep(settleMs);
+                            Rectangle frame,table=Rectangle.Empty;
+                            Check(GetClientRect(w,out frame)&&GetWindowRect(GetDlgItem(w,11),out table),"resize bounds");
+                            bool side=frame.Width>=(932*dpi+48)/96;
+                            for(int id=100;id<=112;id++){
+                                var item=GetDlgItem(w,id);
+                                Check(IsWindowVisible(item)&&ExpandedNav(w)==side,"navigation visibility "+id);
+                                Rectangle button;
+                                Check(GetWindowRect(item,out button)&&button.Width<=table.X,"navigation overlaps table");
+                            }
+                            for(int n=0;n<ids.Length;n++){
+                                var a=expected[n];
+                                using(var b=Painted(GetDlgItem(w,ids[n]))){
+                                    int diff=0;
+                                    Check(a.Size==b.Size,"control changed size");
+                                    for(int y=0;y<a.Height;y++)for(int x=0;x<a.Width;x++)
+                                        if(a.GetPixel(x,y)!=b.GetPixel(x,y))diff++;
+                                    checks++;
+                                    if(diff>0){
+                                        if(errors<5){
+                                            Console.WriteLine("Resize {0}, control {1}, {2} pixels differ",step,ids[n],diff);
+                                            a.Save(System.IO.Path.Combine(output,"expected-"+ids[n]+".png"));
+                                            b.Save(System.IO.Path.Combine(output,"resized-"+ids[n]+".png"));
+                                        }
+                                        errors++;
+                                    }
+                                }
+                            }
+                        }
+                    }finally{foreach(var b in expected)b.Dispose();}
+                }
+                Console.WriteLine("{0} matches out of {1} live resize checks.",checks-errors,checks);
+                Check(errors==0,"stale control pixels after resize");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void RevealOwnFile(string exe) {
+        using(var app=new Meter()){
+            app.Open(exe);
+            var w=app.Window;
+            var edit=GetDlgItem(w,10);
+            SetText(edit,12,0,System.IO.Path.GetFileName(exe));
+            Wait(()=>Count(GetDlgItem(w,11))==1,"location test target");
+            Post(edit,0x100,0x28,0);
+            Inspect(w);
+            var location=GetDlgItem(w,24);
+            Wait(()=>IsWindowVisible(location)&&IsWindowEnabled(location),"location button");
+            var path=new System.Text.StringBuilder(32768);
+            ReadText(GetDlgItem(w,18),0xd,path.Capacity,path);
+            Check(String.Equals(path.ToString(),exe,StringComparison.OrdinalIgnoreCase),"wrong test executable");
+            Send(location,0xf5,0,0);
+            Wait(()=>IsWindowEnabled(location),"shell request did not finish");
+        }
+    }
+    static void Measure(Process p,int seconds,string mode){
+        p.Refresh();var cpu=p.TotalProcessorTime;
+        Stopwatch clock=Stopwatch.StartNew();
+        Thread.Sleep(seconds*1000);
+        p.Refresh();
+        Console.WriteLine("{0} CPU ms/s {1:F2}, private MiB {2:F2}, working set MiB {3:F2}, handles {4}",mode,(p.TotalProcessorTime-cpu).TotalMilliseconds/clock.Elapsed.TotalSeconds,p.PrivateMemorySize64/1048576.0,p.WorkingSet64/1048576.0,p.HandleCount);
+    }
+    static void Capture(IntPtr w,string image){
+        if(String.IsNullOrEmpty(image))return;
+        Rectangle r; GetWindowRect(w,out r);
+        using(var bmp=new Bitmap(r.Width-r.X,r.Height-r.Y)){
+            using(var g=Graphics.FromImage(bmp)){
+                var dc=g.GetHdc();try{Check(PrintWindow(w,dc,2),"capture");}finally{g.ReleaseHdc(dc);}
+            }
+            bmp.Save(image,System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+    [DllImport("user32")] static extern IntPtr GetDC(IntPtr w);
+    [DllImport("user32")] static extern int ReleaseDC(IntPtr w,IntPtr dc);
+    [DllImport("gdi32")] static extern bool BitBlt(IntPtr dest,int x,int y,int width,int height,IntPtr src,int sx,int sy,uint op);
+    // Sample the painted list directly. PrintWindow would trigger a full redraw
+    // and conceal stale cells left behind by a partial update.
+    static int CellPixels(IntPtr list,int column){
+        int dpi=(int)GetDpiForWindow(list);
+        int x=0;
+        for(int i=0;i<column;i++)x+=Send(list,0x101d,i,0).ToInt32();
+        int width=Send(list,0x101d,column,0).ToInt32(),height=80*dpi/96;
+        using(var b=new Bitmap(width,height)){
+            using(var g=Graphics.FromImage(b)){
+                var src=GetDC(list);var dst=g.GetHdc();
+                try{Check(BitBlt(dst,0,0,width,height,src,x,26*dpi/96,0x00cc0020),"list capture");}
+                finally{g.ReleaseHdc(dst);ReleaseDC(list,src);}
+            }
+            int hash=17;
+            for(int y=0;y<height;y++)for(int col=0;col<width;col++)
+                hash=unchecked(hash*31+b.GetPixel(col,y).ToArgb());
+            return hash;
+        }
+    }
+    static void StartWatch(IntPtr w,IntPtr list){
+        Check(PostContext(list,0x7b,list,-1),"open watch menu");
+        Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"watch menu");
+        Post(w,0x102,'w',1);
+        Wait(()=>IsWindowVisible(GetDlgItem(w,33))&&!IsWindowVisible(list),"compact watch view");
+    }
+    static int WatchValue(IntPtr w,bool memory){
+        int dpi=(int)GetDpiForWindow(w);
+        using(var b=Painted(w)){
+            int hash=17;
+            for(int y=130*dpi/96;y<164*dpi/96;y++)for(int x=memory?b.Width/2:20*dpi/96;x<(memory?b.Width-20*dpi/96:b.Width/2);x++)
+                hash=unchecked(hash*31+b.GetPixel(x,y).ToArgb());
+            return hash;
+        }
+    }
+    [DllImport("kernel32")] static extern uint GetActiveProcessorCount(ushort group);
+    static int GridPixels(IntPtr w){
+        int dpi=(int)GetDpiForWindow(w),hash=17;
+        using(var b=Painted(w)){
+            for(int y=98*dpi/96;y<b.Height-45*dpi/96;y+=2)
+                for(int x=20*dpi/96;x<b.Width-20*dpi/96;x+=2)
+                    hash=unchecked(hash*31+b.GetPixel(x,y).ToArgb());
+        }
+        return hash;
+    }
+    static int TileEdge(IntPtr w,int dpi) {
+        using(var b=Painted(w)){
+            int hash=17;
+            for(int y=95*dpi/96;y<=99*dpi/96;y++)
+                hash=unchecked(hash*31+b.GetPixel(30*dpi/96,y).ToArgb());
+            return hash;
+        }
+    }
+    public static void TestProcessors(string exe,int seconds,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe,true,true);
+                var w=app.Window;
+                int dpi=(int)GetDpiForWindow(w);
+                Check((Options(w,47)&8)!=0,"direct processor view");
+                Check((Options(w,48,'k')&8)==0,"kernel default");
+                Check((Options(w,48)&8)!=0,"kernel overlay enabled");
+                Thread.Sleep(1500);
+                int initial=GridPixels(w);
+                if(GetActiveProcessorCount(0xffff)<=64)
+                    Wait(()=>{Thread.Sleep(120);return GridPixels(w)!=initial;},"processor charts did not change");
+                app.Begin();
+                Thread.Sleep(seconds*1000);
+                app.End("Logical processors + kernel 1s");
+                Capture(w,image);
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,485*dpi/96,340*dpi/96,0x16),"resize processor grid");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                Thread.Sleep(150);
+                if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                Rectangle r;
+                GetClientRect(w,out r);
+                if(GetActiveProcessorCount(0xffff)<=64){
+                    int edge=TileEdge(w,dpi);
+                    Send(w,0x201,1,(106*dpi/96<<16)|(31*dpi/96));
+                    Wait(()=>TileEdge(w,dpi)!=edge,"select CPU 0");
+                    int selected=TileEdge(w,dpi);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"selected.png"));
+                    var back=GetDlgItem(w,33);
+                    Post(back,0x100,0x24,0);
+                    Wait(()=>TileEdge(w,dpi)!=selected,"Home to track busiest");
+                    Post(back,0x100,0x27,0);
+                    Wait(()=>TileEdge(w,dpi)==selected,"right arrow selects CPU 0");
+                    Send(w,0x201,1,(106*dpi/96<<16)|(31*dpi/96));
+                    Wait(()=>TileEdge(w,dpi)!=selected,"click to clear selection");
+                }
+                Send(w,0x201,1,(72*dpi/96<<16)|(r.Width-65*dpi/96));
+                Check((Options(w,47)&8)==0,"overview link");
+                Send(w,0x201,1,(140*dpi/96<<16)|(65*dpi/96));
+                Check((Options(w,47)&8)!=0 && (Options(w,48)&8)!=0,"CPU chart and overlay preference");
+                Post(w,0x112,0xf020,0);
+                Wait(()=>IsIconic(w),"minimize processors");
+                Post(w,0x112,0xf120,0);
+                Wait(()=>!IsIconic(w),"restore processors");
+                Check((Options(w,47)&8)!=0 && (Options(w,48)&8)!=0,"restore grid and kernel mode");
+                Check(PostContext(w,0x7b,w,100|(160<<16)),"open chart menu");
+                Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"chart menu");
+                Post(w,0x102,'p',1);
+                Wait(()=>ProcessMenu(w)==IntPtr.Zero,"chart menu dismissal");
+                Check((Options(w,47)&8)==0,"return to overview");
+                var list=GetDlgItem(w,11);
+                Check(Count(list)==0,"hidden list populated during processor sampling");
+                Send(GetDlgItem(w,33),0xf5,0,0);
+                Wait(()=>IsWindowVisible(list)&&Count(list)>0,"return to live processes");
+                Send(w,0x111,47,0);
+                Check(!IsWindowVisible(list)&&(Options(w,47)&8)!=0,"processor command from list");
+                Console.WriteLine("Processor charts, modes, theme, resize, minimize and return passed.");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestSystem(string exe,string fixture,int seconds,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var direct=new Meter()){
+                direct.Open(exe,true);
+                var w=direct.Window;
+                var list=GetDlgItem(w,11);
+                Thread.Sleep(1500);
+                direct.Begin();
+                Thread.Sleep(seconds*1000);
+                direct.End("Direct system monitor 1s");
+                Send(GetDlgItem(w,33),0xf5,0,0);
+                Wait(()=>IsWindowVisible(list)&&Count(list)>0,"populate first list after direct launch");
+                Check(IsWindowVisible(GetDlgItem(w,10))&&IsWindowVisible(GetDlgItem(w,19)),"restore list toolbar");
+            }
+            using(var child=Process.Start(new ProcessStartInfo(fixture,"child"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true}))
+            using(var app=new Meter()){
+                try{
+                    app.Open(exe);
+                    var w=app.Window;
+                    var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                    SetText(edit,12,0,"pulsefixture.exe");
+                    Wait(()=>Count(list)==1,"one fixture");
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"select fixture");
+                    Rectangle before,compact,after;
+                    GetWindowRect(w,out before);
+                    Options(w,35,'m');
+                    Wait(()=>ActivePage(w,106)&&!IsWindowVisible(list),"open system monitor");
+                    GetWindowRect(w,out compact);
+                    Check(compact==before,"inline monitor changed window placement");
+                    Thread.Sleep(250);
+                    int initial=WatchValue(w,false);
+                    if(GetActiveProcessorCount(0xffff)<=64)
+                        Wait(()=>{Thread.Sleep(80);return WatchValue(w,false)!=initial;},"system CPU did not update");
+                    child.StandardInput.Close();
+                    Check(child.WaitForExit(3000),"fixture exit");
+                    Thread.Sleep(3500);
+                    Check(Count(list)==1,"hidden list still updating");
+                    Capture(w,image);
+                    int dpi=(int)GetDpiForWindow(w);
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize system monitor");
+                    GetWindowRect(w,out before);
+                    if((Options(w,29)&3)==0)SwitchTheme(w);
+                    Thread.Sleep(150);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                    Post(w,0x112,0xf020,0);
+                    Wait(()=>IsIconic(w),"minimize system monitor");
+                    Post(w,0x112,0xf120,0);
+                    Wait(()=>!IsIconic(w)&&ActivePage(w,106),"restore system monitor");
+                    Thread.Sleep(1300);
+                    Post(w,0x100,27,0);
+                    Wait(()=>IsWindowVisible(list)&&Count(list)==0&&Selected(list)<0,"return and discard exited fixture");
+                    GetWindowRect(w,out after);
+                    Check(before==after && IsWindowVisible(GetDlgItem(w,23)),"restore placement and filter");
+                    SetText(edit,12,0,app.Id.ToString());
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"select live process");
+                    Rectangle client;
+                    GetClientRect(w,out client);
+                    int point=((28*dpi/96)<<16)|(client.Width-65*dpi/96);
+                    Post(w,0x201,1,point);Post(w,0x202,0,point);
+                    Wait(()=>ActivePage(w,106)&&!IsWindowVisible(list),"open via graph");
+                    Post(w,0x100,27,0);
+                    Wait(()=>IsWindowVisible(list)&&Selected(list)==0,"return with live selection");
+                    Thread.Sleep(1200);
+                    Check(Selected(list)==0 && IsWindowVisible(GetDlgItem(w,13)),"delayed monitor reply changed selection");
+                    Console.WriteLine("System counters, pause, resize, restore, graph click and selection passed.");
+                }finally{
+                    if(!child.HasExited){child.StandardInput.Close();child.WaitForExit(3000);}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    static void FileReady(IntPtr w){
+        var timer=Stopwatch.StartNew();
+        do {
+            Thread.Sleep(150);
+            if((Options(w,52)&3)==0)return;
+        } while(timer.ElapsedMilliseconds<25000);
+        throw new Exception("timed out checking file");
+    }
+    static IntPtr OpenDialog(int owner){
+        IntPtr dialog=IntPtr.Zero;
+        uint pid;
+        while((dialog=FindWindowEx(IntPtr.Zero,dialog,"#32770",null))!=IntPtr.Zero){
+            GetWindowThreadProcessId(dialog,out pid);
+            if(pid==owner&&IsWindowVisible(dialog))return dialog;
+        }
+        return IntPtr.Zero;
+    }
+    static int FileRows(IntPtr w,int dpi) {
+        using(var b=Painted(w)){
+            int hash=17;
+            for(int y=208*dpi/96;y<360*dpi/96;y+=2)
+                for(int x=25*dpi/96;x<b.Width-24*dpi/96;x+=2)
+                    hash=unchecked(hash*31+b.GetPixel(x,y).ToArgb());
+            return hash;
+        }
+    }
+    public static void TestSharedFile(string exe,string path,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        var holders=new Process[6];
+        try{
+            for(int i=0;i<holders.Length;i++){
+                var child=holders[i]=Process.Start(new ProcessStartInfo(fixture,"file \""+path+"\""){
+                    UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+                });
+                var ready=child.StandardOutput.ReadLineAsync();
+                Check(ready.Wait(5000)&&ready.Result=="ready","open shared file");
+            }
+            using(var app=new Meter()){
+                app.Open(exe,false,false,path);
+                var w=app.Window;var back=GetDlgItem(w,33);
+                FileReady(w);
+                int dpi=(int)GetDpiForWindow(w);
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize shared file lookup");
+                Thread.Sleep(150);
+                using(var b=Painted(w)){
+                    var bg=b.GetPixel(30*dpi/96,226*dpi/96);
+                    int ink=0;
+                    for(int x=32*dpi/96;x<300*dpi/96;x++)
+                        for(int y=215*dpi/96;y<246*dpi/96;y++)
+                            if(b.GetPixel(x,y)!=bg)ink++;
+                    Check(ink>10,"missing application name");
+                }
+                int first=FileRows(w,dpi);
+                Post(back,0x100,0x22,0);
+                Wait(()=>FileRows(w,dpi)!=first,"next result page");
+                if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"page2.png"));
+                Post(back,0x100,0x24,0);
+                Wait(()=>FileRows(w,dpi)==first,"return to first page");
+                Send(w,0x111,52,0);
+                Send(back,0xf5,0,0);
+                Wait(()=>IsWindowVisible(GetDlgItem(w,11))&&Count(GetDlgItem(w,11))>0,"leave while checking");
+                Thread.Sleep(900);
+                Check(!IsWindowVisible(back),"late report changed the active view");
+                Console.WriteLine("Six shared owners, retry, pagination and leaving during refresh passed.");
+            }
+        }finally{
+            foreach(var p in holders){
+                if(p==null)continue;
+                p.StandardInput.Close();
+                p.WaitForExit(3000);
+                p.Dispose();
+            }
+            SetThreadDpiAwarenessContext(context);
+        }
+    }
+    [DllImport("user32",EntryPoint="GetWindowLongW")] static extern int GetWindowStyle(IntPtr w,int index);
+    public static void TestFile(string exe,string path,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                using(var held=System.IO.File.Open(path,System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.None)){
+                    app.Open(exe,false,false,path);
+                    var w=app.Window;var list=GetDlgItem(w,11);var back=GetDlgItem(w,33);
+                    Check((GetWindowStyle(w,-20)&0x10)!=0,"file drops disabled at launch");
+                    FileReady(w);
+                    Thread.Sleep(250);
+                    Capture(w,image);
+                    Post(back,0x100,13,0);
+                    Wait(()=>IsWindowVisible(list)&&Selected(list)>=0&&Send(GetDlgItem(w,21),0xf0,0,0).ToInt32()==1,"file user in tree");
+                    Send(w,0x111,20,0);
+                    var filter="pid:"+app.Id;
+                    SetText(GetDlgItem(w,10),12,0,filter);
+                    Wait(()=>Count(list)==1,"filtered before lookup");
+                    Post(GetDlgItem(w,10),0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"selection before lookup");
+                    Options(w,51,'u');
+                    IntPtr dialog=IntPtr.Zero;
+                    Wait(()=>(dialog=OpenDialog(app.Id))!=IntPtr.Zero,"open native picker");
+                    var field=GetDlgItem(dialog,1148);
+                    if(field==IntPtr.Zero)field=GetDlgItem(dialog,1152);
+                    Check(field!=IntPtr.Zero,"file field");
+                    SetText(field,12,0,path);
+                    Post(dialog,0x111,1,0);
+                    Wait(()=>IsWindowVisible(back)&&!IsWindowVisible(list),"open locked file from picker");
+                    FileReady(w);
+                    int dpi=(int)GetDpiForWindow(w);
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize file lookup");
+                    if((Options(w,29)&3)==0)SwitchTheme(w);
+                    Thread.Sleep(180);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                }
+                var main=app.Window;
+                var go=GetDlgItem(main,33);
+                Send(main,0x111,52,0);
+                FileReady(main);
+                if(!String.IsNullOrEmpty(image))Capture(main,System.IO.Path.ChangeExtension(image,"released.png"));
+                Rectangle bounds;GetClientRect(main,out bounds);
+                int scale=(int)GetDpiForWindow(main);
+                Send(main,0x201,1,(228*scale/96<<16)|(bounds.Width-90*scale/96));
+                Check(IsWindowVisible(go)&&!IsWindowVisible(GetDlgItem(main,11)),"released owner disappeared");
+                Post(go,0x100,27,0);
+                Wait(()=>IsWindowVisible(GetDlgItem(main,11))&&Selected(GetDlgItem(main,11))==0&&SearchText(GetDlgItem(main,10))=="pid:"+app.Id,"restore live filter and selection");
+                Console.WriteLine("File lookup, live jump, locked-file picker, resize, refresh and return passed.");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    static int SpikeHeader(IntPtr w,int dpi) {
+        using(var b=Painted(w)){
+            int hash=17;
+            for(int y=59*dpi/96;y<94*dpi/96;y++)
+                for(int x=181*dpi/96;x<438*dpi/96;x++)
+                    hash=unchecked(hash*31+b.GetPixel(x,y).ToArgb());
+            return hash;
+        }
+    }
+    [DllImport("user32",CharSet=CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr w,System.Text.StringBuilder buf,int count);
+    static string Caption(IntPtr w){
+        var b=new System.Text.StringBuilder(1024);
+        GetWindowText(w,b,b.Capacity);
+        return b.ToString();
+    }
+    static void ConfirmFixture(IntPtr owner,int appId,int childId,bool accept){
+        IntPtr dialog=IntPtr.Zero;
+        Wait(()=>{
+            uint id;
+            dialog=FindWindowEx(IntPtr.Zero,IntPtr.Zero,"#32770",null);
+            while(dialog!=IntPtr.Zero){
+                GetWindowThreadProcessId(dialog,out id);
+                if(id==appId && Caption(dialog).StartsWith("Suspend process") && IsWindowVisible(dialog))return true;
+                dialog=FindWindowEx(IntPtr.Zero,dialog,"#32770",null);
+            }
+            return false;
+        },"missing suspend confirmation");
+        Check(!IsWindowEnabled(owner),"confirmation owner");
+        var label=FindWindowEx(dialog,IntPtr.Zero,"Static",null);
+        bool verified=false;
+        while(label!=IntPtr.Zero){
+            var value=Caption(label);
+            if(value.Contains("PulseActivity.exe (PID "+childId+")"))verified=true;
+            label=FindWindowEx(dialog,label,"Static",null);
+        }
+        Check(verified,"refusing unexpected suspend target");
+        Post(GetDlgItem(dialog,accept?6:7),0xf5,0,0);
+        Wait(()=>IsWindowEnabled(owner),"confirmation dismissal");
+    }
+    public static void TestAppHistory(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var family=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true})){
+                try{
+                    using(var app=new Meter()){
+                        app.Open(exe);
+                        var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                        int dpi=(int)GetDpiForWindow(w);
+                        string filter="pid:"+family.Id;
+                        string name=System.IO.Path.GetFileName(fixture);
+                        SetText(edit,12,0,filter);
+                        Wait(()=>Count(list)==1,"one fixture for history");
+                        Post(edit,0x100,0x28,0);
+                        Wait(()=>Selected(list)==0,"select history fixture");
+                        Options(w,96,'h');
+                        Func<bool> opened=()=>Caption(w).EndsWith("App history")&&!IsWindowVisible(list)&&IsWindowVisible(edit);
+                        Wait(opened,"open App history");
+                        Thread.Sleep(500);
+                        family.StandardInput.WriteLine("grow");
+                        family.StandardInput.WriteLine("work");
+                        family.StandardInput.Flush();
+                        Thread.Sleep(1600);
+                        Capture(w,image);
+                        Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize App history");
+                        Send(w,0x201,1,((125*dpi/96)<<16)|(650*dpi/96));
+                        Thread.Sleep(150);
+                        Capture(w,System.IO.Path.ChangeExtension(image,"seen.png"));
+                        SwitchTheme(w);
+                        Send(w,0x201,1,((125*dpi/96)<<16)|(445*dpi/96));
+                        SetText(edit,12,0,"History Fixture");
+                        Thread.Sleep(180);
+                        Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                        Post(edit,0x100,27,0);
+                        Wait(()=>opened()&&SearchText(edit)=="","clear history search");
+                        Send(w,0x111,33,0);
+                        Wait(()=>IsWindowVisible(list)&&SearchText(edit)==filter&&Selected(list)==0,"restore process selection");
+                        Send(w,0x111,96,0);
+                        Wait(opened,"reopen history");
+                        SetText(edit,12,0,name);
+                        Post(edit,0x100,13,0);
+                        Wait(()=>IsWindowVisible(list)&&SearchText(edit)=="exe:"+name&&Count(list)==3,"show exact live group");
+                        family.StandardInput.Close();
+                        Check(family.WaitForExit(5000),"exit fixture");
+                        Wait(()=>Count(list)==0,"live group exited");
+                        Send(w,0x111,96,0);
+                        Wait(opened,"open retained history");
+                        SetText(edit,12,0,name);
+                        Post(edit,0x100,13,0);
+                        Thread.Sleep(200);
+                        Check(opened(),"exited group cannot drill down");
+                        Capture(w,System.IO.Path.ChangeExtension(image,"exited.png"));
+                        Options(w,97,'r');
+                        Thread.Sleep(200);
+                        Capture(w,System.IO.Path.ChangeExtension(image,"reset.png"));
+                        Post(w,0x112,0xf020,0);
+                        Wait(()=>IsIconic(w),"minimize App history");
+                        Post(w,0x112,0xf120,0);
+                        Wait(()=>!IsIconic(w)&&opened()&&SearchText(edit)==name,"resume App history");
+                        Options(w,98,'c');
+                        Wait(()=>IsWindowVisible(list)&&SearchText(edit)=="exe:"+name,"stop and clear");
+                        Console.WriteLine("App history grouping, exact search, restore, exit, reset, stop and resize passed.");
+                    }
+                }finally{
+                    if(!family.HasExited){family.StandardInput.Close();family.WaitForExit(5000);}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    static bool NavigationTips(IntPtr w){
+        uint owner,pid;
+        GetWindowThreadProcessId(w,out owner);
+        IntPtr tip=IntPtr.Zero;
+        while((tip=FindWindowEx(IntPtr.Zero,tip,"tooltips_class32",null))!=IntPtr.Zero){
+            GetWindowThreadProcessId(tip,out pid);
+            // Thirteen destinations, five permanent commands and each footer
+            // command created so far. Reopening Details must not duplicate tips.
+            int expected=18;
+            foreach(int id in new[]{13,14,113})if(GetDlgItem(w,id)!=IntPtr.Zero)expected++;
+            if(pid==owner && Send(tip,0x40d,0,0).ToInt32()==expected)return true;
+        }
+        return false;
+    }
+    static bool ActivePage(IntPtr w,int id){
+        var button=GetDlgItem(w,id);
+        return IsWindowVisible(button)&&Send(button,0xf0,0,0).ToInt64()==1&&!IsWindowVisible(GetDlgItem(w,33));
+    }
+    static bool ExpandedNav(IntPtr w){
+        Rectangle r;
+        return IsWindowVisible(GetDlgItem(w,100))&&GetClientRect(GetDlgItem(w,100),out r)&&r.Width>80*GetDpiForWindow(w)/96;
+    }
+    public static void TestNavigation(string exe,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;
+                int dpi=(int)GetDpiForWindow(w);
+                Action<int> click=(id)=>Send(GetDlgItem(w,id),0xf5,0,0);
+                Action<int,int> size=(x,y)=>Check(SetWindowPos(w,IntPtr.Zero,0,0,x*dpi/96,y*dpi/96,0x16),"resize");
+                foreach(int id in new[]{13,14,17,18,24,113})
+                    Check(GetDlgItem(w,id)==IntPtr.Zero,"unused footer control at launch "+id);
+                Wait(()=>NavigationTips(w),"initial sidebar tooltips");
+                size(1160,750);
+                for(int pass=0;pass<3;pass++){
+                    if(pass==1){
+                        click(99);
+                        Post(GetDlgItem(w,101),0x200,0,0x00050005);
+                        Wait(()=>NavigationTips(w),"collapsed sidebar tooltips");
+                    }
+                    if(pass==2){click(99);size(770,530);}
+                    Rectangle original;GetWindowRect(w,out original);
+                    foreach(int dest in new[]{100,101,102,103,104,105,106,108,106,107,108,109,110,111,112,100}){
+                        click(dest);
+                        Wait(()=>ActivePage(w,dest),"navigate to "+dest+" in pass "+pass);
+                        Check(ExpandedNav(w)==(pass==0),"sidebar width changed on "+dest);
+                        Rectangle current;GetWindowRect(w,out current);
+                        Check(current==original,"navigation moved the window on "+dest);
+                        Rectangle prior=Rectangle.Empty;
+                        for(int id=99;id<=112;id++){
+                            Rectangle r;GetWindowRect(GetDlgItem(w,id),out r);
+                            Check(IsWindowVisible(GetDlgItem(w,id))&&r.Y>=prior.Height&&r.Height<=original.Height,"sidebar order or visibility "+id);
+                            if(id>99)Check(ActivePage(w,id)==(id==dest),"selection "+id);
+                            prior=r;
+                        }
+                        // Only the dedicated, filtered fixture may capture document titles.
+                        if(dest!=103&&!String.IsNullOrEmpty(image)){
+                            Thread.Sleep(260);
+                            Capture(w,System.IO.Path.ChangeExtension(image,pass+"."+dest+".png"));
+                        }
+                    }
+                }
+                size(1160,750);click(111);
+                Post(w,0x100,0x75,0);
+                Wait(()=>ActivePage(w,111)&&!ExpandedNav(w),"F6 in Services");
+                var users=GetDlgItem(w,112);
+                Post(GetDlgItem(w,111),0x100,0x28,0);
+                Wait(()=>ActivePage(w,111)&&(Send(users,0xf2,0,0).ToInt32()&8)!=0,"arrow focuses Users without opening it");
+                Post(users,0x100,13,0);
+                Wait(()=>ActivePage(w,112),"Enter opens Users");
+                click(109);click(104);click(112);click(106);click(110);click(100);
+                Thread.Sleep(650);
+                Check(ActivePage(w,100)&&IsWindowVisible(GetDlgItem(w,11))&&Count(GetDlgItem(w,11))>0,"late replies changed page");
+                var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                SetText(edit,12,0,"pid:"+app.Id);
+                Wait(()=>Count(list)==1,"one process for details");
+                Post(edit,0x100,0x28,0);
+                Wait(()=>IsWindowVisible(GetDlgItem(w,13))&&IsWindowVisible(GetDlgItem(w,113))&&NavigationTips(w),"selection buttons and tips");
+                foreach(int id in new[]{14,17,18,24})
+                    Check(GetDlgItem(w,id)==IntPtr.Zero,"details created on selection "+id);
+                Inspect(w);
+                Wait(()=>IsWindowEnabled(GetDlgItem(w,17))&&NavigationTips(w),"read process path and check first-use tips");
+                var path=GetDlgItem(w,18);
+                click(14);
+                Wait(()=>!IsWindowVisible(path),"collapse Details");
+                Inspect(w);
+                Wait(()=>GetDlgItem(w,18)==path&&IsWindowEnabled(GetDlgItem(w,17))&&NavigationTips(w),"reuse Details controls and tooltips");
+                click(99);
+                if(!String.IsNullOrEmpty(image)){
+                    Thread.Sleep(150);
+                    Capture(w,System.IO.Path.ChangeExtension(image,"details.png"));
+                }
+                size(770,530);
+                if(!String.IsNullOrEmpty(image)){
+                    Thread.Sleep(150);
+                    Capture(w,System.IO.Path.ChangeExtension(image,"details.small.png"));
+                }
+                Post(w,0x112,0xf030,0);
+                Wait(()=>IsZoomed(w),"maximize");
+                click(106);
+                Rectangle area;GetClientRect(w,out area);
+                Send(w,0x201,1,((70*dpi/96)<<16)|(area.Width-216*dpi/96));
+                Wait(()=>ActivePage(w,108)&&IsZoomed(w),"Disk and network chart link");
+                Send(w,0x201,1,((70*dpi/96)<<16)|(area.Width-90*dpi/96));
+                Wait(()=>ActivePage(w,106)&&IsZoomed(w),"overview link");
+                click(105);click(111);click(112);click(107);
+                Post(w,0x100,27,0);
+                Wait(()=>IsZoomed(w)&&ActivePage(w,100)&&Selected(list)==0&&Count(list)==1&&SearchText(edit)=="pid:"+app.Id&&IsWindowVisible(GetDlgItem(w,14)),"maximize, filter and details restore");
+                Console.WriteLine("All 13 pages passed expanded, collapsed and minimum width navigation, F6, rapid switching, maximized charts and detail restoration.");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    // Inspect both commands during the same popup. Send WM_COMMAND directly so the
+    // test does not move focus into More or synthesize another button click.
+    static bool WindowActions(IntPtr w){
+        Thread.Sleep(60);
+        Check(Post(w,0x111,12,0),"open window actions");
+        IntPtr menu=IntPtr.Zero;
+        Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"window actions popup");
+        uint activate=GetMenuState(menu,117,0),tree=GetMenuState(menu,37,0);
+        Post(w,0x1f,0,0);
+        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"close window actions");
+        Send(w,0,0,0);
+        Check(activate!=uint.MaxValue&&tree!=uint.MaxValue,"missing window commands");
+        Check((activate&3)==(tree&3),"inconsistent actions for responsive fixture");
+        return (activate&3)==0;
+    }
+    public static void TestLaunch(string exe,string fixture,string folder,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                string filter="pid:"+app.Id;
+                SetText(edit,12,0,filter);
+                Wait(()=>Count(list)==1,"initial filter");
+                Func<IntPtr> open=()=>{
+                    IntPtr d=IntPtr.Zero;
+                    Options(w,120,'k');
+                    Wait(()=>(d=OpenDialog(app.Id))!=IntPtr.Zero&&GetDlgItem(d,211)!=IntPtr.Zero,"Run new task dialog");
+                    Check(!IsWindowEnabled(w)&&SearchText(GetDlgItem(d,211))==""&&SearchText(GetDlgItem(d,212))=="","private empty launcher");
+                    Check(Send(GetDlgItem(d,215),0xf0,0,0).ToInt32()==1,"select new process default");
+                    return d;
+                };
+                Func<string[]> receipts=()=>System.IO.Directory.GetFiles(System.IO.Path.GetDirectoryName(fixture),"receipt-*.txt");
+                var dialog=open();
+                Thread.Sleep(180);
+                Capture(dialog,image);
+                Post(GetDlgItem(dialog,1),0xf5,0,0);
+                Wait(()=>Caption(GetDlgItem(dialog,216)).Contains("Choose a program"),"blank program validation");
+                SetText(GetDlgItem(dialog,211),12,0,"PulseMissingProgram_010101.exe");
+                SetText(GetDlgItem(dialog,212),12,0,"draft");
+                Post(GetDlgItem(dialog,1),0xf5,0,0);
+                Wait(()=>IsWindowEnabled(GetDlgItem(dialog,1))&&Caption(GetDlgItem(dialog,216)).Contains("not found"),"missing program recovery");
+                Check(SearchText(GetDlgItem(dialog,212))=="draft","keep fields on error");
+                if(!String.IsNullOrEmpty(image))Capture(dialog,System.IO.Path.ChangeExtension(image,"error.png"));
+                SetText(GetDlgItem(dialog,211),12,0,fixture);
+                SetText(GetDlgItem(dialog,213),12,0,"relative");
+                Post(GetDlgItem(dialog,1),0xf5,0,0);
+                Wait(()=>IsWindowEnabled(GetDlgItem(dialog,1))&&Caption(GetDlgItem(dialog,216)).Contains("full folder"),"reject relative working folder");
+                Post(GetDlgItem(dialog,211),0x100,27,0);
+                Wait(()=>IsWindowEnabled(w)&&OpenDialog(app.Id)==IntPtr.Zero,"cancel launch");
+                Check(SearchText(edit)==filter&&receipts().Length==0,"cancel preserved search");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                dialog=open();
+                SetText(GetDlgItem(dialog,211),12,0,@"C:\Program Files\Sample Studio\Studio.exe");
+                SetText(GetDlgItem(dialog,212),12,0,"\"Project notes.txt\"");
+                SetText(GetDlgItem(dialog,213),12,0,@"C:\Projects\Reports");
+                Thread.Sleep(150);
+                if(!String.IsNullOrEmpty(image))Capture(dialog,System.IO.Path.ChangeExtension(image,"filled.png"));
+                Send(GetDlgItem(dialog,211),0x102,1,0);
+                Check((Send(GetDlgItem(dialog,211),0xb0,0,0).ToInt32()>>16)==SearchText(GetDlgItem(dialog,211)).Length,"select all in program field");
+                SetText(GetDlgItem(dialog,211),12,0,"");
+                Post(GetDlgItem(dialog,214),0xf5,0,0);
+                // The launcher and the shell picker are both #32770 windows. Locate
+                // the test process's initialized picker independently of their Z order.
+                IntPtr picker=IntPtr.Zero,field=IntPtr.Zero;
+                var clock=Stopwatch.StartNew();
+                while(field==IntPtr.Zero){
+                    Check(clock.ElapsedMilliseconds<15000,"browse for executable");
+                    Thread.Sleep(30);
+                    picker=IntPtr.Zero;
+                    while((picker=FindWindowEx(IntPtr.Zero,picker,"#32770","Choose a program"))!=IntPtr.Zero){
+                        uint owner;
+                        GetWindowThreadProcessId(picker,out owner);
+                        if(owner!=app.Id||picker==dialog||!IsWindowVisible(picker))continue;
+                        field=GetDlgItem(picker,1148);
+                        if(field==IntPtr.Zero)field=GetDlgItem(picker,1152);
+                        if(field!=IntPtr.Zero)break;
+                    }
+                }
+                SetText(field,12,0,fixture);
+                Post(picker,0x111,1,0);
+                Wait(()=>IsWindowEnabled(dialog)&&SearchText(GetDlgItem(dialog,211))==fixture,"browse filled the program field");
+                SetText(GetDlgItem(dialog,212),12,0,"\"two words\" & \u03a9");
+                SetText(GetDlgItem(dialog,213),12,0,folder);
+                Post(GetDlgItem(dialog,213),0x100,13,0);
+                Wait(()=>receipts().Length==1,"Enter launched fixture");
+                Wait(()=>IsWindowEnabled(w)&&SearchText(edit)==""&&Selected(list)>=0,"reveal launched process");
+                string[] lines=System.IO.File.ReadAllLines(receipts()[0]);
+                Check(lines.Length==4&&String.Equals(lines[0],folder,StringComparison.OrdinalIgnoreCase)&&lines[1]=="two words"&&lines[2]=="&"&&lines[3]=="\u03a9","working folder, arguments and Unicode");
+                Inspect(w);
+                Wait(()=>String.Equals(SearchText(GetDlgItem(w,18)),fixture,StringComparison.OrdinalIgnoreCase),"exact launch selection");
+                Send(GetDlgItem(w,111),0xf5,0,0);
+                Wait(()=>ActivePage(w,111),"Services before launch");
+                dialog=open();
+                SetText(GetDlgItem(dialog,211),12,0,"\""+fixture+"\"");
+                Send(GetDlgItem(dialog,215),0xf5,0,0);
+                Check(Send(GetDlgItem(dialog,215),0xf0,0,0)==IntPtr.Zero,"keep current page");
+                Post(GetDlgItem(dialog,1),0xf5,0,0);
+                Wait(()=>IsWindowEnabled(w)&&receipts().Length==2,"second launch");
+                Check(ActivePage(w,111),"preserve Services when follow is unchecked");
+                bool found=false;
+                foreach(var file in receipts()){
+                    var record=System.IO.File.ReadAllLines(file);
+                    if(record.Length==1&&String.Equals(record[0],System.IO.Path.GetDirectoryName(fixture),StringComparison.OrdinalIgnoreCase))found=true;
+                }
+                Check(found,"quoted executable and default folder");
+                Console.WriteLine("Run new task passed validation, cancel, picker, Enter, arguments, working directory, exact process selection and page preservation.");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestWindows(string exe,string fixture,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true})){
+                try{
+                    Check(child.StandardOutput.ReadLine()=="ready","window fixture startup");
+                    var draft=FindWindowEx(IntPtr.Zero,IntPtr.Zero,null,"Budget draft - Sample Studio "+child.Id);
+                    var notes=FindWindowEx(IntPtr.Zero,IntPtr.Zero,null,"Project notes - Sample Studio "+child.Id);
+                    Wait(()=>IsIconic(draft)&&IsWindowVisible(notes)&&!IsIconic(notes),"fixture windows");
+                    using(var app=new Meter()){
+                        app.Open(exe);
+                        var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                        int dpi=(int)GetDpiForWindow(w);
+                        Action<int,int> size=(x,y)=>Check(SetWindowPos(w,IntPtr.Zero,0,0,x*dpi/96,y*dpi/96,0x16),"resize Windows");
+                        Action<int> click=(id)=>Send(GetDlgItem(w,id),0xf5,0,0);
+                        Func<bool> enabled=()=>WindowActions(w);
+                        string filter="pid:"+child.Id;
+                        SetText(edit,12,0,filter);
+                        Wait(()=>Count(list)==1,"fixture process");
+                        size(1120,730);
+                        Post(edit,0x100,0x28,0);
+                        Wait(()=>Selected(list)==0,"select window fixture");
+                        Send(w,0x111,15,0);
+                        Wait(()=>ActivePage(w,103)&&SearchText(edit)=="","open Windows");
+                        Wait(enabled,"process windows");
+                        Check((Options(w,119)&3)==0,"scoped to the selected process");
+                        SetText(edit,12,0,"studio "+child.Id);
+                        Wait(enabled,"filter windows by title and PID");
+                        if(seconds>0){
+                            app.Begin();
+                            Thread.Sleep(seconds*1000);
+                            app.End("Windows page, two filtered documents");
+                        }
+                        Thread.Sleep(180);
+                        Capture(w,image);
+                        size(770,530);
+                        Thread.Sleep(150);
+                        if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                        // The narrow sidebar is 56 logical pixels wide. Verify translated tab hits.
+                        Rectangle area;GetClientRect(w,out area);
+                        int top=(127*dpi/96)<<16;
+                        Action<int> tab=(x)=>{
+                            Check(Post(w,0x201,1,top|x)&&Post(w,0x202,0,top|x),"post category click");
+                            Thread.Sleep(100);
+                        };
+                        tab(area.Width-120*dpi/96);
+                        Check(!enabled(),"responding windows excluded from hung category");
+                        tab((area.Width+56*dpi/96)/2);
+                        Check(IsIconic(draft),"fixture remained minimized");
+                        if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"minimized.png"));
+                        Check(enabled(),"minimized category");
+                        Post(w,0x112,0xf020,0);
+                        Wait(()=>IsIconic(w),"minimize Windows page");
+                        Post(w,0x112,0xf120,0);
+                        Wait(()=>!IsIconic(w)&&ActivePage(w,103)&&SearchText(edit)=="studio "+child.Id,"restore Windows search");
+                        Wait(enabled,"refresh after resume");
+                        tab(158*dpi/96);
+                        SetText(edit,12,0,"absent-window-"+child.Id);
+                        Check(!enabled(),"no actions for an empty search");
+                        SetText(edit,12,0,"budget "+child.Id);
+                        Check(enabled(),"minimized window in search");
+                        Send(w,0x201,1,((70*dpi/96)<<16)|(300*dpi/96));
+                        Post(edit,0x100,13,0);
+                        Wait(()=>!IsIconic(draft)&&!IsIconic(notes),"restore selected window");
+                        child.StandardInput.WriteLine("minimize");child.StandardInput.Flush();
+                        Check(child.StandardOutput.ReadLine()=="minimized"&&IsIconic(draft),"minimize fixture again");
+                        int row=((196*dpi/96)<<16)|(225*dpi/96);
+                        Send(w,0x201,1,row);
+                        Send(w,0x203,1,row);
+                        Wait(()=>!IsIconic(draft),"double-click restore");
+                        // Only the two windows of our disposable fixture are in scope.
+                        uint pid;
+                        GetWindowThreadProcessId(draft,out pid);
+                        Check(pid==child.Id,"verify document owner");
+                        bool mouse=true;
+                        Func<IntPtr> confirm=()=>{
+                            Thread.Sleep(100);
+                            if(mouse){
+                                Check(Post(w,0x204,2,row)&&Post(w,0x205,0,row),"right-click window row");
+                                mouse=false;
+                            }else Check(PostContext(w,0x7b,w,-1),"post keyboard window menu");
+                            IntPtr menu=IntPtr.Zero,dialog=IntPtr.Zero;
+                            Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"window row menu");
+                            Check(GetMenuItemCount(menu)==3&&(GetMenuState(menu,118,0)&3)==0,"window-specific actions");
+                            Post(w,0x102,'c',1);
+                            Wait(()=>(dialog=OpenDialog(app.Id))!=IntPtr.Zero,"close window confirmation");
+                            bool verified=false;
+                            for(var label=FindWindowEx(dialog,IntPtr.Zero,"Static",null);label!=IntPtr.Zero;label=FindWindowEx(dialog,label,"Static",null)){
+                                string value=Caption(label);
+                                if(value.Contains(Caption(draft))&&value.Contains("WindowFixture.exe")&&value.Contains("PID "+child.Id))verified=true;
+                            }
+                            Check(verified,"unexpected close target");
+                            Check((Send(dialog,0x400,0,0).ToInt32()&65535)==2,"Cancel should be the default");
+                            return dialog;
+                        };
+                        var cancel=confirm();
+                        Post(GetDlgItem(cancel,2),0xf5,0,0);
+                        Wait(()=>OpenDialog(app.Id)==IntPtr.Zero,"cancel close request");
+                        Check(IsWindowVisible(draft)&&IsWindowVisible(notes),"cancellation kept both windows");
+                        var changed=confirm();
+                        child.StandardInput.WriteLine("rename");child.StandardInput.Flush();
+                        Check(child.StandardOutput.ReadLine()=="renamed","change document during confirmation");
+                        Post(GetDlgItem(changed,1),0xf5,0,0);
+                        Wait(()=>OpenDialog(app.Id)==IntPtr.Zero,"confirm stale title");
+                        Post(edit,0x100,0x74,0);
+                        Wait(()=>!enabled(),"new title no longer matches");
+                        Check(IsWindowVisible(draft)&&IsWindowVisible(notes),"stale title prevented close");
+                        SetText(edit,12,0,"revised "+child.Id);
+                        Wait(enabled,"renamed window visible");
+                        var close=confirm();
+                        Post(GetDlgItem(close,1),0xf5,0,0);
+                        Wait(()=>!IsWindowVisible(draft),"close only selected document");
+                        Check(!child.HasExited&&IsWindowVisible(notes),"sibling document unaffected");
+                        Post(edit,0x100,0x74,0);
+                        Wait(()=>!enabled(),"drop closed window");
+                        Post(edit,0x100,27,0);
+                        Wait(()=>ActivePage(w,103)&&SearchText(edit)=="","clear window search");
+                        Send(w,0x111,119,0);
+                        Check(ActivePage(w,103),"clear process scope");
+                        Post(edit,0x100,27,0);
+                        Wait(()=>ActivePage(w,100)&&SearchText(edit)==filter&&Count(list)==1,"restore previous process search");
+                        click(103);click(111);click(103);
+                        SetText(edit,12,0,"notes windowfixture "+child.Id);
+                        Wait(enabled,"window process search after rapid navigation");
+                        Send(w,0x111,37,0);
+                        Wait(()=>IsWindowVisible(list)&&SearchText(edit)==""&&Selected(list)>=0&&Send(GetDlgItem(w,21),0xf0,0,0).ToInt32()==1,"window owner in tree");
+                        Inspect(w);
+                        Wait(()=>String.Equals(SearchText(GetDlgItem(w,18)),fixture,StringComparison.OrdinalIgnoreCase),"correct window owner path");
+                        Console.WriteLine("Window search, restore, cancel, stale title, targeted close, sibling survival and owner jump passed.");
+                    }
+                }finally{
+                    child.StandardInput.Close();
+                    child.WaitForExit(3000);
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestWorkspace(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true})){
+                try{
+                    Check(child.StandardOutput.ReadLine()=="ready","mutex fixture startup");
+                    using(var app=new Meter()){
+                        app.Open(exe);
+                        var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                        int dpi=(int)GetDpiForWindow(w);
+                        Action<int,int> size=(width,height)=>Check(SetWindowPos(w,IntPtr.Zero,0,0,width*dpi/96,height*dpi/96,0x16),"resize navigation");
+                        Action<string> shot=(name)=>{Thread.Sleep(250);if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,name+".png"));};
+                        Func<bool> side=()=>ExpandedNav(w);
+                        Action<int> click=(id)=>Send(GetDlgItem(w,id),0xf5,0,0);
+                        Thread.Sleep(1250);
+                        Capture(w,image);
+                        size(1160,750);
+                        Wait(side,"sidebar");
+                        shot("wide");
+                        click(101);
+                        Wait(()=>SearchText(edit)=="is:hung","not responding shortcut");
+                        shot("filter");
+                        click(100);
+                        Wait(()=>SearchText(edit)==""&&Count(list)>0,"clear filter from sidebar");
+                        click(99);
+                        Wait(()=>!side(),"collapse navigation");
+                        click(99);
+                        Wait(side,"expand navigation");
+                        click(104);
+                        Wait(()=>Caption(w).EndsWith("App history"),"open history from sidebar");
+                        size(770,530);
+                        Send(w,0x111,98,0);
+                        Wait(()=>IsWindowVisible(list)&&!side(),"narrow restore");
+                        Post(edit,0x100,0x75,0);
+                        Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"F6 menu");
+                        Check(GetMenuState(ProcessMenu(w),101,0)!=uint.MaxValue,"missing narrow filter shortcut");
+                        Post(w,0x1f,0,0);
+                        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"close F6 menu");
+                        shot("compact");
+                        size(1070,710);
+                        string filter="pid:"+child.Id;
+                        SetText(edit,12,0,filter);
+                        Wait(()=>Count(list)==1,"one lock fixture");
+                        Post(edit,0x100,0x28,0);
+                        Wait(()=>Selected(list)==0 && IsWindowVisible(GetDlgItem(w,113)),"inspect threads action");
+                        shot("selected");
+                        PostContext(list,0x7b,list,-1);
+                        Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"process pin menu");
+                        Check((GetMenuState(ProcessMenu(w),114,0)&3)==0,"pin action missing");
+                        Post(w,0x1f,0,0);
+                        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss pin menu");
+                        Send(w,0x111,114,0);
+                        click(100);
+                        Wait(()=>Count(list)>1&&Selected(list)==0,"pin stays first when clearing search");
+                        shot("pinned");
+                        click(102);
+                        Wait(()=>Count(list)==1&&Selected(list)==0&&SearchText(edit)=="is:pinned","pinned page");
+                        shot("pins");
+                        Send(w,0x111,114,0);
+                        Wait(()=>Count(list)==0&&Selected(list)<0,"unpin in filtered view");
+                        SetText(edit,12,0,filter);
+                        Post(edit,0x100,0x28,0);
+                        Wait(()=>Selected(list)==0,"reselect pin fixture");
+                        Send(w,0x111,114,0);
+                        click(113);
+                        Func<bool> inspecting=()=>Caption(w).EndsWith("Threads and waits")&&!IsWindowVisible(list);
+                        Wait(inspecting,"inspect threads");
+                        Thread.Sleep(550);
+                        shot("threads");
+                        size(770,530);
+                        SwitchTheme(w);
+                        Post(back,0x100,0x20,0);
+                        shot("waiting");
+                        Post(w,0x112,0xf020,0);
+                        Wait(()=>IsIconic(w),"minimize threads");
+                        Post(w,0x112,0xf120,0);
+                        Wait(()=>!IsIconic(w)&&inspecting(),"resume threads");
+                        Thread.Sleep(450);
+                        child.StandardInput.WriteLine("release");child.StandardInput.Flush();
+                        Check(child.StandardOutput.ReadLine()=="released","release test mutex");
+                        Options(w,85,'r');
+                        Thread.Sleep(550);
+                        shot("released");
+                        Send(w,0x111,33,0);
+                        Wait(()=>!side()&&SearchText(edit)==filter&&Selected(list)==0,"return from inspection");
+                        size(1100,710);
+                        SetText(edit,12,0,"");
+                        Wait(()=>side()&&Count(list)>1,"restored navigation");
+                        shot("light");
+                        Send(w,0x111,113,0);
+                        Send(w,0x111,33,0);
+                        Thread.Sleep(400);
+                        Check(IsWindowVisible(list)&&side(),"late reply after closing");
+                        click(102);
+                        Wait(()=>Count(list)==1,"pin survived minimize and inspector");
+                        child.StandardInput.WriteLine("exit");child.StandardInput.Flush();
+                        Check(child.WaitForExit(3000),"exit pinned process");
+                        Wait(()=>Count(list)==0&&Selected(list)<0,"drop exited pin");
+                        click(105);
+                        SetText(edit,12,0,"is:pinned "+filter);
+                        Wait(()=>Count(list)==1,"pin at last sighting");
+                        Console.WriteLine("Navigation, pinning, exit tracking, compact menu, filter, wait inspector, refresh and return passed.");
+                    }
+                }finally{
+                    child.StandardInput.Close();
+                    child.WaitForExit(3000);
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestUsers(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        string marker="sample task \u03a9";
+        var args="child --title \""+marker+"\" --mode preview";
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true})){
+                try{
+                    using(var app=new Meter()){
+                        app.Open(exe);
+                        var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                        int dpi=(int)GetDpiForWindow(w);
+                        string filter="pid:"+child.Id;
+                        SetText(edit,12,0,filter);
+                        Wait(()=>Count(list)==1,"one fixture for Users");
+                        Post(edit,0x100,0x28,0);
+                        Wait(()=>Selected(list)==0,"selected fixture for Users");
+                        Options(w,95,'r');
+                        Wait(()=>Caption(w).EndsWith("Users")&&!IsWindowVisible(list),"open Users");
+                        Thread.Sleep(1250);
+                        Capture(w,image);
+                        Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize Users");
+                        SwitchTheme(w);
+                        Post(back,0x100,0x74,0);
+                        Thread.Sleep(400);
+                        Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                        Post(back,0x100,27,0);
+                        Wait(()=>IsWindowVisible(list)&&SearchText(edit)==filter&&Selected(list)==0,"restore selection from Users");
+                        Send(w,0x111,95,0);
+                        Wait(()=>Caption(w).EndsWith("Users"),"reopen Users");
+                        Post(back,0x100,0x23,0);
+                        Post(back,0x100,13,0);
+                        Wait(()=>IsWindowVisible(list)&&SearchText(edit)=="session:0"&&Count(list)>0,"open service session");
+                        SetText(edit,12,0,filter);
+                        Wait(()=>Count(list)==1,"find fixture again");
+                        Post(edit,0x100,0x28,0);
+                        Wait(()=>Selected(list)==0,"select command fixture");
+                        Post(w,0x111,91,0);
+                        Wait(()=>Caption(w).EndsWith("File information"),"file details");
+                        Check(GetDlgItem(w,94)==IntPtr.Zero,"command line visible before reveal");
+                        int point=((74*dpi/96)<<16)|(528*dpi/96);
+                        Send(w,0x201,1,point);
+                        Func<bool> ready=()=>{
+                            var box=GetDlgItem(w,94);
+                            if(box==IntPtr.Zero)return false;
+                            var value=new System.Text.StringBuilder(4096);
+                            ReadText(box,0xd,value.Capacity,value);
+                            return value.ToString().EndsWith(args);
+                        };
+                        Wait(ready,"quoted Unicode command line");
+                        Check((GetWindowStyle(GetDlgItem(w,94),-16)&0x800)!=0,"read-only command detail");
+                        SwitchTheme(w);
+                        Thread.Sleep(150);
+                        if(!String.IsNullOrEmpty(image))Capture(w,image.Replace(".users.",".command."));
+                        Post(w,0x112,0xf020,0);
+                        Wait(()=>IsIconic(w)&&GetDlgItem(w,94)==IntPtr.Zero,"hide command line on minimize");
+                        Post(w,0x112,0xf120,0);
+                        Wait(()=>!IsIconic(w)&&IsWindowVisible(back),"restore File information");
+                        Options(w,93,'m');
+                        Wait(ready,"second command reveal");
+                        Send(w,0x111,85,0);
+                        Check(GetDlgItem(w,94)==IntPtr.Zero,"refresh dropped command line");
+                        Send(w,0x111,93,0);
+                        Send(w,0x111,33,0);
+                        Thread.Sleep(350);
+                        Check(GetDlgItem(w,94)==IntPtr.Zero&&IsWindowVisible(list)&&SearchText(edit)==filter,"late command reply");
+                        Send(w,0x111,95,0);
+                        Wait(()=>Caption(w).EndsWith("Users"),"reopen for top process");
+                        Thread.Sleep(500);
+                        // Find the working-set link from the bottom of the current
+                        // page, keeping the clicks clear of the row chevrons.
+                        Rectangle area;GetClientRect(w,out area);
+                        int size=Math.Max(1,(area.Height-316*dpi/96)/((58*dpi+48)/96));
+                        for(int n=size;n>=1&&!IsWindowVisible(list);n--){
+                            int y=(200*dpi+48)/96+n*((58*dpi+48)/96);
+                            Send(w,0x201,1,(y<<16)|(area.Width*3/4));
+                        }
+                        Wait(()=>IsWindowVisible(list)&&SearchText(edit)==""&&Selected(list)>=0&&Send(GetDlgItem(w,21),0xf0,0,0).ToInt32()==1,"working set leader in Tree");
+                        Console.WriteLine("PASS Users, session drill-down, top process, selection, resize, command reveal, minimize, refresh and late replies");
+                    }
+                }finally{
+                    child.StandardInput.Close();
+                    if(!child.WaitForExit(3000))child.Kill();
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestResponsiveness(string exe,string fixture,string image,int inspectPid){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true})){
+                try{
+                    Action<string> expect=(state)=>{
+                        var ack=child.StandardOutput.ReadLineAsync();
+                        Check(ack.Wait(5000)&&ack.Result==state,"fixture "+state);
+                    };
+                    expect("ready");
+                    using(var app=new Meter()){
+                        app.Open(exe);
+                        var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                        string filter="pid:"+child.Id;
+                        SetText(edit,12,0,filter);
+                        Wait(()=>Count(list)==1,"one process");
+                        Send(w,0x111,22,0);
+                        Thread.Sleep(1250);
+                        Post(GetDlgItem(w,36),0xf5,0,0);
+                        Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"open filters");
+                        Post(w,0x102,'n',1);
+                        Wait(()=>SearchText(edit)=="is:hung","Not responding preset");
+                        SetText(edit,12,0,filter+" is:hung");
+                        Wait(()=>Count(list)==0,"responsive application");
+                        child.StandardInput.WriteLine("stall");
+                        expect("blocked");
+                        var timer=Stopwatch.StartNew();
+                        while(Count(list)!=1 && timer.ElapsedMilliseconds<15000) Thread.Sleep(100);
+                        Check(Count(list)==1,"Windows did not flag the stalled window");
+                        Console.WriteLine("Detected the stalled fixture in {0} ms",timer.ElapsedMilliseconds);
+                        SetText(edit,12,0,filter);
+                        Thread.Sleep(200);
+                        Capture(w,image);
+                        Send(w,0x111,20,0);
+                        SetText(edit,12,0,filter+" is:hung");
+                        Wait(()=>Count(list)==1,"filtered List");
+                        Thread.Sleep(1200);
+                        Check(Count(list)==1,"status persisted after refresh");
+                        Post(edit,0x100,0x28,0);
+                        Wait(()=>Selected(list)==0 && IsWindowVisible(GetDlgItem(w,113)),"inspect unresponsive process");
+                        Send(GetDlgItem(w,113),0xf5,0,0);
+                        Wait(()=>Caption(w).EndsWith("Threads and waits"),"unresponsive thread panel");
+                        Thread.Sleep(650);
+                        if(!String.IsNullOrEmpty(image))Capture(w,image.Replace(".hung.",".hung.threads."));
+                        Post(GetDlgItem(w,33),0x100,27,0);
+                        Wait(()=>IsWindowVisible(list)&&SearchText(edit)==filter+" is:hung","restore hung process filter");
+                        child.StandardInput.WriteLine("recover");
+                        expect("recovered");
+                        Wait(()=>Count(list)==0,"recovery did not clear status");
+                        SetText(edit,12,0,filter);
+                        Wait(()=>Count(list)==1,"recovered app still running");
+                        Console.WriteLine("Apps, filtered List, and automatic recovery passed.");
+                        // Read-only second capture for a signed test host.
+                        if(!String.IsNullOrEmpty(image)){
+                            SetText(edit,12,0,"pid:"+inspectPid);
+                            Wait(()=>Count(list)==1,"one script host");
+                            Post(edit,0x100,0x28,0);
+                            Wait(()=>Selected(list)==0,"select script host");
+                            Post(w,0x111,91,0);
+                            Wait(()=>IsWindowVisible(GetDlgItem(w,33))&&!IsWindowVisible(list),"host file information");
+                            Wait(()=>{Thread.Sleep(100);return (Options(w,17)&3)==0;},"host signature");
+                            Capture(w,image.Replace(".hung.",".signature."));
+                        }
+                    }
+                }finally{
+                    child.StandardInput.Close();
+                    if(!child.WaitForExit(3000))child.Kill();
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    [DllImport("dwmapi")] static extern int DwmFlush();
+    static void CheckFileLayout(IntPtr w,int dpi) {
+        // Compare the entire live content area with an explicit repaint.
+        // Exclude the native Back/More controls and their hover states.
+        using(var live=Painted(w)){
+            Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x101),"redraw file information");
+            using(var full=Painted(w)){
+                Check(live.Size==full.Size,"file panel changed size");
+                int differences=0;
+                for(int y=50*dpi/96;y<live.Height;y+=2){
+                    for(int x=0;x<live.Width;x+=2){
+                        if(live.GetPixel(x,y)!=full.GetPixel(x,y))differences++;
+                    }
+                }
+                Check(differences==0,"file panel differs from redraw by "+differences+" sampled pixels");
+                // The footer is specific to this view and must actually fit.
+                int ink=0;
+                var bg=full.GetPixel(4,full.Height-4);
+                for(int y=full.Height-32*dpi/96;y<full.Height-9*dpi/96;y++){
+                    for(int x=24*dpi/96;x<full.Width-20*dpi/96;x+=2){
+                        if(full.GetPixel(x,y)!=bg)ink++;
+                    }
+                }
+                Check(ink>100,"file verification footer missing");
+            }
+        }
+    }
+    public static void TestActivity(string exe,string fixture,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true})){
+                try{
+                    Console.WriteLine("Fixture graphics: "+child.StandardOutput.ReadLine());
+                    using(var app=new Meter()){
+                        app.Open(exe);
+                        var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                        int dpi=(int)GetDpiForWindow(w);
+                        string filter="pid:"+child.Id;
+                        Action select=()=>{
+                            SetText(edit,12,0,filter);
+                            Wait(()=>Count(list)==1,"one fixture");
+                            Post(edit,0x100,0x28,0);
+                            Wait(()=>Selected(list)==0,"select fixture");
+                        };
+                        Action<char> menu=(key)=>{
+                            Check(Count(list)==1&&Selected(list)==0&&SearchText(edit)==filter&&!child.HasExited,"fixture selection");
+                            PostContext(list,0x7b,list,-1);
+                            Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"open process menu");
+                            Post(w,0x102,key,1);
+                            Wait(()=>ProcessMenu(w)==IntPtr.Zero,"process menu dismissal");
+                        };
+                        Action leave=()=>{
+                            Post(back,0x100,27,0);
+                            Wait(()=>IsWindowVisible(list)&&Selected(list)==0&&SearchText(edit)==filter,"restore fixture");
+                        };
+                        Action<bool> suspend=(yes)=>{
+                            menu('u');
+                            ConfirmFixture(w,app.Id,child.Id,yes);
+                            Thread.Sleep(260);
+                        };
+                        Func<System.Threading.Tasks.Task<string>> ping=()=>{
+                            child.StandardInput.WriteLine("ping");child.StandardInput.Flush();
+                            return child.StandardOutput.ReadLineAsync();
+                        };
+                        select();
+                        menu('f');
+                        Wait(()=>IsWindowVisible(back)&&!IsWindowVisible(list),"file information");
+                        Wait(()=>{Thread.Sleep(65);return (Options(w,17)&3)==0;},"version data");
+                        var shot=String.IsNullOrEmpty(image)?null:image.Replace(".activity.",".fileinfo.");
+                        Capture(w,shot);
+                        Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize metadata");
+                        CheckFileLayout(w,dpi);
+                        SwitchTheme(w);
+                        Wait(()=>!GetUpdateRect(w,IntPtr.Zero,false),"pending theme paint");
+                        CheckFileLayout(w,dpi);
+                        // PrintWindow can return the compositor's previous frame.
+                        DwmFlush();
+                        Capture(w,System.IO.Path.ChangeExtension(shot,"small.png"));
+                        Post(back,0x100,0x74,0);
+                        leave();
+                        menu('g');
+                        Wait(()=>IsWindowVisible(back)&&!IsWindowVisible(list),"process GPU panel");
+                        Check(SetWindowPos(w,IntPtr.Zero,0,0,980*dpi/96,700*dpi/96,0x16),"resize GPU activity");
+                        SwitchTheme(w);
+                        Thread.Sleep(2350);
+                        if(seconds>0){app.Begin();Thread.Sleep(seconds*1000);app.End("Process GPU");}
+                        child.StandardInput.WriteLine("draw");child.StandardInput.Flush();
+                        var drawn=child.StandardOutput.ReadLineAsync();
+                        Thread.Sleep(3900);
+                        Capture(w,image);
+                        Check(drawn.Wait(5000)&&drawn.Result=="awake","GPU fixture work");
+                        Post(back,0x100,0x74,0);
+                        leave();
+                        suspend(false);
+                        Check(ping().Wait(2000),"cancel suspended fixture");
+                        suspend(true);
+                        var reply=ping();
+                        Check(!reply.Wait(350),"fixture did not stop");
+                        Capture(w,String.IsNullOrEmpty(image)?null:image.Replace(".activity.",".suspended."));
+                        menu('r');
+                        Check(reply.Wait(3000)&&reply.Result=="awake","resume from row");
+                        suspend(true);
+                        reply=ping();
+                        Check(!reply.Wait(350),"fixture did not stop again");
+                        SetText(edit,12,0,"pulse_no_match_45678");
+                        Wait(()=>Count(list)==0,"hide suspended fixture");
+                        Options(w,90,'e');
+                        Check(reply.Wait(3000),"resume all while filtered");
+                        select();
+                        suspend(true);
+                        reply=ping();
+                        Check(!reply.Wait(350),"fixture did not stop before exit");
+                        Post(w,0x10,0,0);
+                        Check(reply.Wait(3000),"closing Pulse did not release suspension");
+                    }
+                    // Ensure the kernel also releases our suspension if Pulse
+                    // cannot run its normal shutdown path. Only stop our Meter.
+                    using(var crash=new Meter()){
+                        crash.Open(exe);
+                        var w=crash.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                        SetText(edit,12,0,"pid:"+child.Id);
+                        Wait(()=>Count(list)==1,"one fixture for recovery");
+                        Post(edit,0x100,0x28,0);
+                        Wait(()=>Selected(list)==0,"recovery fixture selection");
+                        Post(w,0x111,88,0);
+                        ConfirmFixture(w,crash.Id,child.Id,true);
+                        Thread.Sleep(260);
+                        child.StandardInput.WriteLine("ping");child.StandardInput.Flush();
+                        var reply=child.StandardOutput.ReadLineAsync();
+                        Check(!reply.Wait(350),"fixture did not stop before forced exit");
+                        crash.StopTestInstance();
+                        Check(reply.Wait(3000)&&reply.Result=="awake","forced exit left fixture suspended");
+                    }
+                    Console.WriteLine("PASS file information, GPU activity, cancellation, suspend, resume, filtered resume all and release on normal and forced exit");
+                }finally{
+                    child.StandardInput.Close();
+                    if(!child.WaitForExit(3000)){child.Kill();child.WaitForExit();}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestThroughput(string exe,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe,true,false,null,true);
+                var w=app.Window;var list=GetDlgItem(w,11);var back=GetDlgItem(w,33);
+                int dpi=(int)GetDpiForWindow(w);
+                Check((Options(w,92)&8)!=0,"throughput mode");
+                int initial=GridPixels(w);
+                Wait(()=>{Thread.Sleep(120);return GridPixels(w)!=initial;},"no disk or network update");
+                Thread.Sleep(2100);
+                if(seconds>0){
+                    app.Begin();
+                    Thread.Sleep(seconds*1000);
+                    app.End("Disk and network");
+                }
+                Capture(w,image);
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,485*dpi/96,340*dpi/96,0x16),"resize throughput");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                Thread.Sleep(140);
+                Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                Rectangle r;Check(GetClientRect(w,out r),"monitor client");
+                Action<int> nav=(offset)=>Send(w,0x201,1,((73*dpi/96)<<16)|(r.Width-offset*dpi/96));
+                nav(80);
+                Check((Options(w,92)&8)==0,"overview link");
+                nav(215);
+                Check((Options(w,92)&8)!=0,"throughput link");
+                Post(w,0x112,0xf020,0);
+                Wait(()=>IsIconic(w),"minimize throughput");
+                Post(w,0x112,0xf120,0);
+                Wait(()=>!IsIconic(w)&&IsWindowVisible(back),"restore throughput");
+                Post(back,0x100,0x74,0);
+                Options(w,47,'p');
+                Check((Options(w,47)&8)!=0&&(Options(w,92)&8)==0,"switch to logical processors");
+                Options(w,92,'n');
+                Check((Options(w,47)&8)==0&&(Options(w,92)&8)!=0,"return from logical processors");
+                Check(Count(list)==0,"process enumeration during direct throughput");
+                Post(back,0x100,27,0);
+                Wait(()=>IsWindowVisible(list)&&Count(list)>0,"restore process table");
+                Options(w,92,'n');
+                // Menu dismissal can precede command dispatch and WM_SIZE.
+                Wait(()=>!IsWindowVisible(list)&&ActivePage(w,108),"open throughput from table");
+                Check((Options(w,92)&8)!=0,"throughput mode after opening from table");
+                Console.WriteLine("PASS direct throughput, live updates, themes, resize, minimize, CPU charts, return and menu navigation");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Policy {public uint version,control,state;}
+    [DllImport("kernel32")]
+    static extern bool GetProcessInformation(IntPtr process,int cls,ref Policy policy,int size);
+    static bool Eco(Process process){
+        var p=new Policy{version=1};
+        Check(GetProcessInformation(process.Handle,4,ref p,12),"power throttling query");
+        return (p.control&p.state&1)!=0;
+    }
+    public static void TestPerformance(string exe,string fixture,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture,"child"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true}))
+            using(var app=new Meter()){
+                try{
+                    app.Open(exe);
+                    var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                    var query="pid:"+child.Id;
+                    SetText(edit,12,0,query);
+                    Wait(()=>Count(list)==1,"one scheduling fixture");
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"select fixture");
+                    PostContext(list,0x7b,list,-1);
+                    Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"process menu");
+                    Post(w,0x102,'s',1);
+                    Wait(()=>IsWindowVisible(back)&&!IsWindowVisible(list)&&ProcessMenu(w)==IntPtr.Zero,"open CPU scheduling");
+                    int dpi=(int)GetDpiForWindow(w);
+                    Rectangle r;Check(GetClientRect(w,out r),"initial bounds");
+                    var priority=child.PriorityClass;var mask=child.ProcessorAffinity;
+                    var target=priority==ProcessPriorityClass.BelowNormal?ProcessPriorityClass.Normal:ProcessPriorityClass.BelowNormal;
+                    Thread.Sleep(350);
+                    Post(back,0x100,target==ProcessPriorityClass.Normal?0x33:0x32,0);
+                    Post(back,0x100,0x2e,0);
+                    Post(back,0x100,0x20,0);
+                    Thread.Sleep(120);
+                    var shot=String.IsNullOrEmpty(image)?null:image.Replace(".gpu.",".scheduling.");
+                    Capture(w,shot);
+                    SwitchTheme(w);
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize scheduling");
+                    Check(GetClientRect(w,out r),"panel bounds");
+                    Action<int> click=(offset)=>Send(w,0x201,1,((r.Height-40*dpi/96)<<16)|(r.Width-offset*dpi/96));
+                    click(80);
+                    Thread.Sleep(120);
+                    Capture(w,System.IO.Path.ChangeExtension(shot,"small.png"));
+                    child.Refresh();
+                    Check(child.PriorityClass==priority && child.ProcessorAffinity==mask,"staged changes applied prematurely");
+                    click(220);
+                    Wait(()=>{child.Refresh();return child.PriorityClass==target;},"apply priority");
+                    long bits=mask.ToInt64();
+                    if(Environment.ProcessorCount<=64)Check(child.ProcessorAffinity.ToInt64()==(bits & -bits),"apply affinity");
+                    var affinity=child.ProcessorAffinity;
+                    Thread.Sleep(200);
+                    Post(back,0x100,0x45,0);
+                    Thread.Sleep(100);
+                    click(80);
+                    child.Refresh();
+                    Check(child.PriorityClass==target&&!Eco(child),"efficiency changed before apply");
+                    Capture(w,String.IsNullOrEmpty(image)?null:image.Replace(".gpu.",".efficiency."));
+                    click(80); // Edit cancels the pending confirmation.
+                    Post(back,0x100,0x74,0);
+                    Thread.Sleep(200);
+                    child.Refresh();
+                    Check(child.PriorityClass==target&&!Eco(child),"cancelled efficiency review");
+                    Send(w,0x201,1,((75*dpi/96)<<16)|(r.Width-211*dpi/96));
+                    click(80);click(220);
+                    Wait(()=>{child.Refresh();return child.PriorityClass==ProcessPriorityClass.Idle&&Eco(child);},"enable efficiency");
+                    Thread.Sleep(170);
+                    Post(back,0x100,0x45,0);
+                    Thread.Sleep(100);
+                    click(80);click(220);
+                    Wait(()=>{child.Refresh();return child.PriorityClass==ProcessPriorityClass.Normal&&!Eco(child);},"return power to Windows");
+                    Check(child.ProcessorAffinity==affinity,"efficiency changed affinity");
+                    Post(back,0x100,27,0);
+                    Wait(()=>IsWindowVisible(list)&&Selected(list)==0&&SearchText(edit)==query,"restore after scheduling");
+                    SetText(edit,12,0,"");
+                    Wait(()=>Count(list)>1,"restore all rows");
+                    Options(w,83,'g');
+                    Wait(()=>ActivePage(w,109)&&!IsWindowVisible(list),"open GPU");
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,1000*dpi/96,700*dpi/96,0x16),"resize GPU");
+                    SwitchTheme(w);
+                    Thread.Sleep(2200);
+                    if(seconds>0){app.Begin();Thread.Sleep(seconds*1000);app.End("GPU panel");}
+                    Capture(w,image);
+                    Options(w,86,'p');
+                    SwitchTheme(w);
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"shrink GPU");
+                    Post(w,0x100,0x22,0);
+                    Thread.Sleep(150);
+                    Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                    Post(w,0x100,0x20,0);
+                    Post(w,0x112,0xf020,0);
+                    Wait(()=>IsIconic(w),"minimize GPU");
+                    Post(w,0x112,0xf120,0);
+                    Wait(()=>!IsIconic(w)&&ActivePage(w,109),"restore GPU");
+                    Post(w,0x100,0x74,0);
+                    Post(w,0x100,27,0);
+                    Wait(()=>IsWindowVisible(list)&&Count(list)>1,"restore after GPU");
+                    Console.WriteLine("PASS GPU panel, resize, themes, scheduling review, efficiency on/off, apply and return");
+                }finally{
+                    child.StandardInput.Close();
+                    if(!child.WaitForExit(3000)){child.Kill();child.WaitForExit();}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestCatalog(string exe,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                var original="pid:"+app.Id;
+                SetText(edit,12,0,original);
+                Wait(()=>Count(list)==1,"one process");
+                Post(edit,0x100,0x28,0);
+                Wait(()=>Selected(list)==0,"select current process");
+                Options(w,76,'v');
+                Wait(()=>!IsWindowVisible(list)&&ActivePage(w,111)&&IsWindowVisible(edit)&&SearchText(edit)=="","open Services");
+                Func<bool> hasEntry=()=>{Thread.Sleep(65);return (Options(w,80)&3)==0;};
+                Wait(hasEntry,"no services returned");
+                Capture(w,image);
+                if(seconds>0){
+                    app.Begin();
+                    Thread.Sleep(seconds*1000);
+                    app.End("Services");
+                }
+                SetText(edit,12,0,"pid:0");
+                Check(!hasEntry(),"invalid host PID");
+                Post(edit,0x100,27,0);
+                Wait(()=>SearchText(edit)==""&&ActivePage(w,111),"clear catalog search");
+                Options(w,79,'p');
+                int dpi=(int)GetDpiForWindow(w);
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize services");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                Post(edit,0x100,0x22,0);
+                Thread.Sleep(150);
+                Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                Send(w,0x111,78,0);
+                Post(w,0x112,0xf020,0);
+                Wait(()=>IsIconic(w),"minimize services");
+                Post(w,0x112,0xf120,0);
+                Wait(()=>!IsIconic(w)&&ActivePage(w,111),"restore services");
+                Post(w,0x100,27,0);
+                Wait(()=>IsWindowVisible(list)&&Selected(list)==0&&SearchText(edit)==original,"restore live filter and selection");
+                Options(w,75,'a');
+                Wait(()=>ActivePage(w,110)&&IsWindowVisible(edit)&&!IsWindowVisible(list),"open Startup apps");
+                Check((Options(w,77)&3)==0,"Windows Startup settings link");
+                SetText(edit,12,0,"SecurityHealth");
+                Thread.Sleep(400);
+                Capture(w,System.IO.Path.ChangeExtension(image,"startup.png"));
+                SetText(edit,12,0,"pulse_fixture_no_such_entry_647865");
+                Check(!hasEntry(),"startup filter");
+                Send(w,0x111,78,0);
+                Post(w,0x100,27,0);
+                Post(w,0x100,27,0);
+                Wait(()=>IsWindowVisible(list)&&Selected(list)==0&&SearchText(edit)==original,"return during startup reload");
+                Thread.Sleep(1200);
+                PostContext(list,0x7b,list,-1);
+                Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"process services context menu");
+                Post(w,0x102,'v',1);
+                Wait(()=>!IsWindowVisible(list)&&SearchText(edit)==original,"process services filter");
+                Thread.Sleep(200);
+                Check(!hasEntry(),"test app should host no services");
+                SetText(edit,12,0,"RpcSs");
+                Wait(hasEntry,"running service lookup");
+                Check((Options(w,81)&3)==0,"service host action disabled");
+                Send(w,0x111,81,0);
+                Thread.Sleep(450);
+                if(!IsWindowVisible(list))Capture(w,System.IO.Path.ChangeExtension(image,"jump.png"));
+                Wait(()=>IsWindowVisible(list)&&Selected(list)>=0&&SearchText(edit)==""&&Send(GetDlgItem(w,21),0xf0,0,0).ToInt32()==1,"service host jump to Tree");
+                Console.WriteLine("Services, search, pause, resize, Startup apps, process-to-services filter, verified process jump and selection restoration passed.");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestNetwork(string exe,string fixture,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture,"network"){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+            }))
+            using(var app=new Meter()){
+                try{
+                    Check(child.StandardOutput.ReadLine()=="ready","open test sockets");
+                    app.Open(exe);
+                    var w=app.Window;
+                    var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                    Check((Options(w,75)&3)==0,"Startup apps entry");
+                    string query="pid:"+child.Id;
+                    SetText(edit,12,0,query);
+                    Wait(()=>Count(list)==1,"one network fixture");
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"select network fixture");
+                    PostContext(list,0x7b,list,-1);
+                    Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"open process menu");
+                    Post(w,0x102,'n',1);
+                    Wait(()=>IsWindowVisible(back)&&!IsWindowVisible(list)&&ProcessMenu(w)==IntPtr.Zero,"network panel");
+                    Func<bool> hasEndpoint=()=>{Thread.Sleep(85);return (Options(w,74)&3)==0;};
+                    Wait(hasEndpoint,"network endpoints missing");
+                    Capture(w,image);
+                    if(seconds>0){
+                        app.Begin();
+                        Thread.Sleep(seconds*1000);
+                        app.End("Network panel");
+                    }
+                    Options(w,72,'p');
+                    Post(back,0x100,0x34,0);
+                    Check(hasEndpoint(),"UDP filter");
+                    child.StandardInput.WriteLine("drop");child.StandardInput.Flush();
+                    Check(child.StandardOutput.ReadLine()=="dropped","drop socket");
+                    Thread.Sleep(2600);
+                    Check(hasEndpoint(),"paused view changed");
+                    Post(back,0x100,0x74,0);
+                    Wait(()=>!hasEndpoint(),"F5 did not clear closed endpoint");
+                    child.StandardInput.WriteLine("add");child.StandardInput.Flush();
+                    Check(child.StandardOutput.ReadLine()=="added","restore socket");
+                    Post(back,0x100,0x20,0);
+                    Wait(hasEndpoint,"resume network updates");
+                    Post(back,0x100,0x31,0);
+                    int dpi=(int)GetDpiForWindow(w);
+                    if((Options(w,29)&3)==0)SwitchTheme(w);
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize network view");
+                    Post(back,0x100,0x23,0);
+                    Thread.Sleep(150);
+                    Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                    Post(w,0x112,0xf020,0);
+                    Wait(()=>IsIconic(w),"minimize network");
+                    Post(w,0x112,0xf120,0);
+                    Wait(()=>!IsIconic(w)&&IsWindowVisible(back),"restore network");
+                    Post(back,0x100,27,0);
+                    Wait(()=>IsWindowVisible(list)&&Selected(list)==0&&SearchText(edit)==query,"restore selection and filter");
+                    Thread.Sleep(1300);
+                    Send(w,0x111,71,0);
+                    Wait(()=>IsWindowVisible(back),"reopen network");
+                    Wait(hasEndpoint,"reopen results");
+                    child.StandardInput.Close();
+                    Check(child.WaitForExit(3000),"network fixture exit");
+                    Wait(()=>!hasEndpoint(),"discard exited network owner");
+                    Send(back,0xf5,0,0);
+                    Wait(()=>IsWindowVisible(list)&&Count(list)==0&&Selected(list)<0,"no stale network selection");
+                    Console.WriteLine("Network menu, loopback sockets, pause, UDP filter, refresh, resume, resize, exit and restore passed.");
+                }finally{
+                    if(!child.HasExited){child.StandardInput.Close();if(!child.WaitForExit(3000))child.Kill();}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    static IntPtr OpenAlerts(IntPtr w){
+        Check(Post(w,0x111,122,0),"open resource alerts");
+        IntPtr m=IntPtr.Zero;
+        Wait(()=>(m=ProcessMenu(w))!=IntPtr.Zero&&GetMenuState(m,2000,0)!=uint.MaxValue,"alerts popup");
+        return m;
+    }
+    static void ChooseAlert(IntPtr w,char key){
+        Check(Post(w,0x102,key,1),"choose alert option");
+        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss alerts");
+        Send(w,0,0,0);
+    }
+    public static void Alerts(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                int dpi=(int)GetDpiForWindow(w);
+                Action refresh=()=>Check(Post(edit,0x100,0x74,1),"post F5");
+                SetRate(w,3);
+                Func<IntPtr> open=()=>OpenAlerts(w);
+                Action<char> choose=key=>ChooseAlert(w,key);
+                Action clickBell=()=>{
+                    Rectangle client;
+                    Check(GetClientRect(w,out client),"header bounds");
+                    Func<int,int> px=v=>(v*dpi+48)/96;
+                    int side=px(ExpandedNav(w)?174:56);
+                    int card=Math.Min((client.Width-side-px(345))/2,px(278));
+                    int x=client.Width-px(46)-2*card-px(41);
+                    Send(w,0x201,1,(px(32)<<16)|x);
+                    Send(w,0x202,0,(px(32)<<16)|x);
+                };
+                Check(Post(GetDlgItem(w,12),0xf5,0,0),"open More");
+                IntPtr menu=IntPtr.Zero;
+                Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero&&GetMenuState(menu,122,0)!=uint.MaxValue,"alerts in More");
+                Post(w,0x102,'e',1);
+                Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero&&GetMenuState(menu,2000,0)!=uint.MaxValue,"More to alerts");
+                Check((GetMenuState(menu,2000,0)&3)!=0&&(GetMenuState(menu,2010,0)&8)!=0&&(GetMenuState(menu,2020,0)&8)!=0,"default limits");
+                if(!String.IsNullOrEmpty(image)){
+                    Thread.Sleep(180);
+                    using(var popup=Painted(MenuWindow(w)))popup.Save(System.IO.Path.ChangeExtension(image,"menu.png"),System.Drawing.Imaging.ImageFormat.Png);
+                }
+                choose('6');
+                using(var child=Process.Start(new ProcessStartInfo(fixture,"alert"){
+                    UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+                })){
+                    try{
+                        Check(child.StandardOutput.ReadLine()=="ready","alert fixture");
+                        string query="pid:"+child.Id;
+                        SetText(edit,12,0,query);
+                        refresh();
+                        Wait(()=>Count(list)==1,"initial sample");
+                        SetText(edit,12,0,query+" is:alert");
+                        Check(Count(list)==0,"small fixture exceeded RAM limit");
+                        child.StandardInput.WriteLine("grow");
+                        Check(child.StandardOutput.ReadLine()=="grown","grow fixture");
+                        Thread.Sleep(1250);
+                        Check(Count(list)==0,"manual alert triggered without refresh");
+                        refresh();
+                        Wait(()=>Count(list)==1,"RAM threshold did not trigger");
+                        if(!String.IsNullOrEmpty(image))Capture(w,image);
+                        menu=open();
+                        Check((GetMenuState(menu,2021,0)&8)!=0,"64 MiB unchecked");
+                        choose('m');
+                        Check(Count(list)==0,"raising threshold did not refilter");
+                        open();choose('6');
+                        Check(Count(list)==1,"restoring threshold did not refilter");
+                        SetText(edit,12,0,"mem>=64MiB");
+                        int hits=Count(list);
+                        SetText(edit,12,0,"");
+                        int all=Count(list);
+                        Check(hits>0&&hits<all,"invalid alert population");
+                        foreach(int width in new[]{810,1000,1300}){
+                            Check(SetWindowPos(w,IntPtr.Zero,0,0,width*dpi/96,630*dpi/96,0x16),"resize alerts");
+                            clickBell();Check(Count(list)==hits,"bell filter at "+width);
+                            clickBell();Check(Count(list)==all,"bell clear at "+width);
+                        }
+                        open();choose('s');
+                        Check(Count(list)==hits,"show matches from menu");
+                        open();choose('5');
+                        menu=open();
+                        Check((GetMenuState(menu,2012,0)&8)!=0&&(GetMenuState(menu,2021,0)&8)!=0,"independent CPU and RAM limits");
+                        choose('c');
+                        Check(Count(list)==hits,"disabling CPU changed RAM alerts");
+                        open();choose('o');
+                        Check(Count(list)==all,"disable all did not leave alert view");
+                        SetText(edit,12,0,query+" is:alert");
+                        Check(Count(list)==0,"disabled alert still matched");
+                        open();choose('6');
+                        Check(Count(list)==1,"reenable on compound filter");
+                        child.StandardInput.Close();
+                        Check(child.WaitForExit(3000),"alert fixture exit");
+                        Check(Count(list)==1,"held alert lost before sampling");
+                        SetRate(w,1);
+                        Wait(()=>Count(list)==0,"alert survived exit on live refresh");
+                        Console.WriteLine("Alerts passed | Manual and live | CPU + RAM | {0} RAM hits in {1} rows | 3 header widths | exit cleared",hits,all);
+                    }finally{if(!child.HasExited){child.StandardInput.Close();child.WaitForExit(3000);}}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+
+    public static void Manual(string exe,string fixture,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                var combo=GetDlgItem(w,19);
+                Action refresh=()=>Check(Post(edit,0x100,0x74,1),"post F5");
+                SetRate(w,3);
+                using(var child=Process.Start(new ProcessStartInfo(fixture,"child"){
+                    UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true
+                })){
+                    try{
+                        string query="pid:"+child.Id;
+                        SetText(edit,12,0,query);
+                        Send(w,6,0,0);Send(w,6,1,0);
+                        Thread.Sleep(1450);
+                        Check(Count(list)==0,"a later process appeared without a refresh");
+                        refresh();
+                        Wait(()=>Count(list)==1,"F5 did not collect the new process");
+                        Post(edit,0x100,0x28,1);
+                        Wait(()=>Selected(list)==0&&IsWindowEnabled(GetDlgItem(w,113)),"fresh selection");
+                        CheckMenu(w,list,false,false,false,actionable:true);
+                        Thread.Sleep(300);
+                        app.Begin();
+                        Thread.Sleep(seconds*1000);
+                        app.End("Manual");
+                        Wait(()=>!IsWindowEnabled(GetDlgItem(w,113)),"old snapshot still actionable");
+                        Check(Count(list)==1&&Selected(list)==0,"manual selection moved");
+                        if(!String.IsNullOrEmpty(image))Capture(w,image);
+                        Check(PostContext(list,0x7b,list,-1),"stale process menu");
+                        IntPtr menu=IntPtr.Zero;
+                        Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"stale menu missing");
+                        try{
+                            foreach(uint id in new uint[]{15,16,17,24,34,84,88,113}){
+                                uint state=GetMenuState(menu,id,0);
+                                Check(state!=uint.MaxValue&&(state&3)!=0,"stale action enabled "+id);
+                            }
+                            Check((GetMenuState(menu,25,0)&3)==0,"copy PID unavailable");
+                        }finally{Post(w,0x1f,0,0);}
+                        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss stale menu");
+                        refresh();
+                        Wait(()=>IsWindowEnabled(GetDlgItem(w,113))&&Selected(list)==0,"F5 did not restore fresh actions");
+                        if(!String.IsNullOrEmpty(image)){
+                            Thread.Sleep(200);
+                            Capture(w,System.IO.Path.ChangeExtension(image,"fresh.png"));
+                        }
+                        // A gap of at least eight seconds breaks rate continuity.
+                        SetText(edit,12,0,query+" cpu>=0%");
+                        Check(Count(list)==0,"manual CPU crossed a long gap");
+                        refresh();
+                        Wait(()=>Count(list)==1,"consecutive F5 readings did not restore CPU");
+                        SetText(edit,12,0,query);
+                        child.StandardInput.Close();
+                        Check(child.WaitForExit(3000),"manual fixture exit");
+                        Send(w,0x111,21,0);Send(w,0x111,22,0);Send(w,0x111,20,0);
+                        SetText(edit,12,0,"is:hung");SetText(edit,12,0,query);
+                        Thread.Sleep(1400);
+                        Check(Count(list)==1,"filter or view change refreshed Manual");
+                        Options(w,121,'o');
+                        Wait(()=>Count(list)==0&&Selected(list)<0,"Refresh now did not remove the exited process");
+                        Check(Send(combo,0x147,0,0).ToInt32()==3,"manual rate changed");
+                        Send(GetDlgItem(w,107),0xf5,0,0);
+                        Wait(()=>ActivePage(w,107),"CPU history from Manual");
+                        Send(GetDlgItem(w,100),0xf5,0,0);
+                        Wait(()=>ActivePage(w,100)&&IsWindowVisible(combo),"return to Manual");
+                        Check(Send(combo,0x147,0,0).ToInt32()==3,"return lost Manual");
+                        SetText(edit,12,0,"pid:"+app.Id);
+                        Post(w,0x112,0xf020,0);
+                        Wait(()=>IsIconic(w),"manual minimize");
+                        Post(w,0x112,0xf120,0);
+                        Wait(()=>!IsIconic(w)&&Count(list)==1,"restore manual view");
+                        Post(edit,0x100,0x28,1);
+                        Wait(()=>Selected(list)==0,"select after restore");
+                        Check(!IsWindowEnabled(GetDlgItem(w,113)),"restore used pre-pause data for actions");
+                        SetRate(w,1);
+                        Wait(()=>IsWindowEnabled(GetDlgItem(w,113)),"automatic sampling did not resume");
+                        Console.WriteLine("Manual refresh, idle selection, stale menu, F5, Refresh now, view changes, restore and live resume passed.");
+                    }finally{
+                        if(!child.HasExited){child.StandardInput.Close();child.WaitForExit(3000);}
+                    }
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestGrowth(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true}))
+            using(var app=new Meter()){
+                try{
+                    app.Open(exe);
+                    var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                    var id="pid:"+child.Id;
+                    int dpi=(int)GetDpiForWindow(w);
+                    Action<int> resize=width=>Check(SetWindowPos(w,IntPtr.Zero,0,0,width*dpi/96,665*dpi/96,0x16),"resize growth layout");
+                    Action<string> shot=name=>{
+                        if(String.IsNullOrEmpty(image))return;
+                        Thread.Sleep(150);
+                        Capture(w,name==""?image:System.IO.Path.ChangeExtension(image,name+".png"));
+                    };
+                    Action<char,string> preset=(key,query)=>{
+                        Post(GetDlgItem(w,36),0xf5,0,0);
+                        Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"comparison filters");
+                        Post(w,0x102,key,1);
+                        Wait(()=>SearchText(edit)==query,"comparison preset "+query);
+                    };
+                    resize(1110);
+                    SetText(edit,12,0,"PulseFixture.exe");
+                    Wait(()=>Count(list)==3,"growth fixture family");
+                    SetText(edit,12,0,id+" privatedelta:0");
+                    Check(Count(list)==0,"missing baseline must not match zero");
+                    shot("start");
+                    Post(edit,0x100,13,1);
+                    Wait(()=>Count(list)==1,"Enter starts comparison");
+                    // Remove both change columns while sorting by a different column.
+                    Send(w,0x111,144,0);
+                    Check(Count(list)==1,"comparison stays active with one change column");
+                    Send(w,0x111,143,0);
+                    Check(Count(list)==0,"hiding both changes must immediately refilter");
+                    Send(w,0x111,55,0);
+                    preset('g',"privatedelta>=10MiB");
+                    SetText(edit,12,0,"PulseFixture.exe privatedelta>=10MiB");
+                    Check(Count(list)==0,"baseline initially empty");
+                    shot("watch");
+                    child.StandardInput.WriteLine("grow");
+                    child.StandardInput.Flush();
+                    Wait(()=>Count(list)>=1,"automatic growth match");
+                    SetText(edit,12,0,id+" privatedelta>=10MiB");
+                    Wait(()=>Count(list)==1,"parent grew at least 10 MiB");
+                    Post(edit,0x100,0x72,1);
+                    Wait(()=>Selected(list)==0,"F3 selects growing process");
+                    shot("");
+                    preset('r',"ramdelta>=10MiB");
+                    SetText(edit,12,0,id+" privatedelta>+8192KiB");
+                    Check(Count(list)==1 && Selected(list)==0,"switching presets replaced the baseline");
+                    Send(w,0x111,58,0);
+                    Wait(()=>Count(list)==0 && Selected(list)<0 && !IsWindowVisible(GetDlgItem(w,13)),"baseline reset clears stale selection");
+                    preset('b',"is:new");
+                    using(var later=Process.Start(new ProcessStartInfo(fixture,"child"){
+                        UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true})){
+                        try{
+                            var exact="is:new pid:"+later.Id;
+                            SetText(edit,12,0,exact);
+                            Wait(()=>Count(list)==1,"new process found");
+                            resize(770);
+                            shot("new");
+                            SetText(edit,12,0,exact+" ramdelta>=0");
+                            Check(Count(list)==0,"new process cannot match a numeric change");
+                            SetText(edit,12,0,exact);
+                            Send(w,0x111,39,0);
+                            Wait(()=>ActivePage(w,105),"exit review");
+                            Post(GetDlgItem(w,36),0xf5,0,0);
+                            IntPtr menu=IntPtr.Zero;
+                            Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"exit filters");
+                            Check(GetMenuState(menu,1100,0)==uint.MaxValue,"live-only comparison shown in exit history");
+                            Post(w,0x102,'3',1);
+                            Wait(()=>SearchText(edit)=="age<30s","close exit filters");
+                            Send(w,0x111,39,0);
+                            Wait(()=>SearchText(edit)==exact && Count(list)==1,"restore new process after exit review");
+                            Send(w,0x111,58,0);
+                            Check(Count(list)==0,"rebase incorporates new process");
+                        }finally{if(!later.HasExited){later.StandardInput.Close();later.WaitForExit(3000);}}
+                    }
+                    Console.WriteLine("Comparison presets, typed activation, live growth, signed thresholds, new processes, rebase, release and exit isolation passed.");
+                }finally{if(!child.HasExited){child.StandardInput.Close();child.WaitForExit(3000);}}
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestMemory(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true}))
+            using(var app=new Meter()){
+                try{
+                    app.Open(exe);
+                    var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                    var head=Send(list,0x101f,0,0);
+                    var id="pid:"+child.Id;
+                    int dpi=(int)GetDpiForWindow(w);
+                    Action<int> resize=width=>Check(SetWindowPos(w,IntPtr.Zero,0,0,width*dpi/96,680*dpi/96,0x16),"resize memory layout");
+                    Action<char,bool> menu=(key,tracking)=>{
+                        Post(head,0x205,0,(10<<16)|35);
+                        IntPtr popup=IntPtr.Zero;
+                        Wait(()=>(popup=ProcessMenu(w))!=IntPtr.Zero,"memory layout menu");
+                        Check((GetMenuState(popup,58,0)!=uint.MaxValue)==tracking,"reset baseline availability");
+                        Check(((GetMenuState(popup,144,0)&8)!=0)==tracking,"private change column check");
+                        Post(w,0x102,key,1);
+                        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"memory layout command");
+                        Send(w,0,0,0);
+                        Thread.Sleep(150);
+                    };
+                    resize(1110);
+                    SetText(edit,12,0,"PulseFixture.exe");
+                    Wait(()=>Count(list)==3,"memory test family");
+                    SetText(edit,12,0,id);
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"select fixture");
+                    SetRate(w,2);
+                    menu('m',false);
+                    Check(Count(list)==1 && Selected(list)==0 && SearchText(edit)==id,"memory view retained target");
+                    int zero=CellPixels(list,5);
+                    child.Refresh();
+                    long original=child.PrivateMemorySize64;
+                    child.StandardInput.WriteLine("grow");
+                    child.StandardInput.Flush();
+                    Wait(()=>{child.Refresh();return child.PrivateMemorySize64>=original+8*1024*1024;},"fixture allocation");
+                    Post(list,0x100,0x74,1);
+                    Wait(()=>{Thread.Sleep(85);return CellPixels(list,5)!=zero;},"private change repaint");
+                    SetText(edit,12,0,"PulseFixture.exe");
+                    Wait(()=>Count(list)==3 && Selected(list)==0,"growing parent leads private change sort");
+                    Thread.Sleep(230);
+                    Capture(w,image);
+                    resize(770);
+                    Thread.Sleep(200);
+                    Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                    resize(1110);
+                    SetText(edit,12,0,id);
+                    Send(w,0x111,39,0);
+                    Wait(()=>ActivePage(w,105),"leave memory comparison");
+                    Send(w,0x111,39,0);
+                    Wait(()=>SearchText(edit)==id && Selected(list)==0,"restore comparison");
+                    Thread.Sleep(150);
+                    Check(CellPixels(list,5)!=zero,"baseline retained across navigation");
+                    menu('b',true);
+                    Check(Selected(list)==0 && SearchText(edit)==id,"reset baseline retained selection");
+                    Wait(()=>CellPixels(list,5)==zero,"reset private change to zero");
+                    menu('d',true);
+                    menu('n',false);
+                    Check(Selected(list)==0 && Count(list)==1,"switching presets cleared selection");
+                    Console.WriteLine("Memory growth, sort, active query, selection, navigation, narrow window, baseline reset and release passed.");
+                }finally{
+                    if(!child.HasExited){child.StandardInput.Close();child.WaitForExit(3000);}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestAge(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true}))
+            using(var app=new Meter()){
+                try{
+                    app.Open(exe);
+                    var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                    var head=Send(list,0x101f,0,0);
+                    var id="pid:"+child.Id;
+                    int dpi=(int)GetDpiForWindow(w);
+                    Action<int> resize=width=>Check(SetWindowPos(w,IntPtr.Zero,0,0,width*dpi/96,730*dpi/96,0x16),"resize age layout");
+                    Action<char,string> preset=(key,query)=>{
+                        Post(GetDlgItem(w,36),0xf5,0,0);
+                        Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"age filters");
+                        Post(w,0x102,key,1);
+                        Wait(()=>SearchText(edit)==query,"age preset "+query);
+                    };
+                    resize(1100);
+                    preset('5',"age<5m");
+                    SetText(edit,12,0,"PulseFixture.exe age<5m");
+                    Wait(()=>Count(list)==3,"live family");
+                    Post(head,0x205,0,(10<<16)|35);
+                    Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"column choices");
+                    Post(w,0x102,'n',1);
+                    Wait(()=>ProcessMenu(w)==IntPtr.Zero && Send(list,0x101d,4,0).ToInt32()>155*dpi/96,"newest layout");
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"select newest");
+                    Post(list,0x100,0x23,0);
+                    Wait(()=>Selected(list)==2,"select oldest");
+                    int before=CellPixels(list,5);
+                    Wait(()=>{Thread.Sleep(100);return CellPixels(list,5)!=before;},"age did not advance");
+                    Inspect(w);
+                    Thread.Sleep(200);
+                    Capture(w,image);
+                    resize(770);
+                    Thread.Sleep(200);
+                    Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                    SetText(edit,12,0,id);
+                    Check(Count(list)==1 && Selected(list)==0,"parent was not the oldest process");
+                    int threshold=(int)(DateTime.Now-child.StartTime).TotalSeconds+2;
+                    SetText(edit,12,0,id+" age<"+threshold+"s");
+                    Check(Count(list)==1,"parent before threshold");
+                    Wait(()=>Count(list)==0 && Selected(list)<0,"expire row at age threshold");
+                    SetText(edit,12,0,id+" age>="+threshold+"s");
+                    Wait(()=>Count(list)==1,"inclusive age threshold");
+                    child.StandardInput.Close();
+                    Check(child.WaitForExit(3000),"family exit");
+                    Wait(()=>Count(list)==0,"remove exited parent");
+                    Send(w,0x111,39,0);
+                    Wait(()=>ActivePage(w,105),"recent exits");
+                    preset('3',"age<30s");
+                    SetText(edit,12,0,id+" age<5m");
+                    Wait(()=>Count(list)==1,"retained age");
+                    Post(edit,0x100,0x72,1);
+                    Wait(()=>Selected(list)==0 && !IsWindowVisible(GetDlgItem(w,13)),"F3 on read-only exit");
+                    Console.WriteLine("Age presets, newest order, live repaint, age cutoff, narrow details and recorded exit passed.");
+                }finally{
+                    if(!child.HasExited){child.StandardInput.Close();child.WaitForExit(3000);}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestColumns(string exe,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;
+                int dpi=(int)GetDpiForWindow(w);
+                var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                var head=Send(list,0x101f,0,0);
+                Func<int> columns=()=>Send(head,0x1200,0,0).ToInt32();
+                Check(columns()==6 && (Options(w,53)&3)==0,"default columns and More entry");
+                Check(Post(head,0x205,0,(10<<16)|35),"right click header");
+                IntPtr popup=IntPtr.Zero;
+                Wait(()=>(popup=ProcessMenu(w))!=IntPtr.Zero,"column choices");
+                Check((GetMenuState(popup,130,0)&9)==9 && (GetMenuState(popup,136,0)&11)==0,"column checks");
+                Post(w,0x102,'i',1);
+                Wait(()=>ProcessMenu(w)==IntPtr.Zero,"choose I/O layout");
+                Send(w,0,0,0);
+                Check(columns()==6,"I/O layout");
+                var query="pid:"+Process.GetCurrentProcess().Id;
+                SetText(edit,12,0,query);
+                Wait(()=>Count(list)==1,"one process for transfer test");
+                Thread.Sleep(2100);
+                int initial=CellPixels(list,5);
+                var file=System.IO.Path.GetTempFileName();
+                try{
+                    System.IO.File.WriteAllBytes(file,new byte[2*1024*1024]);
+                    Wait(()=>{Thread.Sleep(85);return CellPixels(list,5)!=initial;},"write rate repaint");
+                }finally{System.IO.File.Delete(file);}
+                SetText(edit,12,0,"");
+                Wait(()=>Count(list)>1,"clear query");
+                int x=20;
+                for(int i=0;i<5;i++)x+=Send(list,0x101d,i,0).ToInt32();
+                Send(head,0x201,1,(10<<16)|x);
+                Send(head,0x202,0,(10<<16)|x);
+                Thread.Sleep(150);
+                Capture(w,image);
+                if(seconds>0){
+                    app.Begin();
+                    Thread.Sleep(seconds*1000);
+                    app.End("I/O layout 1s");
+                }
+                SetText(edit,12,0,query);
+                Post(edit,0x100,0x28,0);
+                Wait(()=>Selected(list)==0,"select process");
+                foreach(int cmd in new[]{134,135,138,139,140,141,142,143,144})Send(w,0x111,cmd,0);
+                Check(columns()==15 && Selected(list)==0,"all optional columns");
+                Options(w,39,'x');
+                Wait(()=>columns()==6 && SearchText(edit)=="","exit columns");
+                Send(w,0x111,33,0);
+                Wait(()=>columns()==15 && SearchText(edit)==query && Selected(list)==0,"restore columns, selection and filter");
+                SetText(edit,12,0,"");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize table");
+                Send(list,0x1014,900*dpi/96,0);
+                Thread.Sleep(150);
+                Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                for(int i=131;i<=144;i++)Send(w,0x111,i,0);
+                Check(columns()==1 && Count(list)>1,"name only");
+                Check(Post(GetDlgItem(w,12),0xf5,0,0),"open More for column reset");
+                Wait(()=>(popup=ProcessMenu(w))!=IntPtr.Zero,"More menu");
+                Post(w,0x102,'c',1);
+                Wait(()=>{var menu=ProcessMenu(w);return menu!=IntPtr.Zero && GetMenuState(menu,55,0)!=uint.MaxValue;},"open picker from More");
+                Post(w,0x102,'d',1);
+                Wait(()=>columns()==6 && ProcessMenu(w)==IntPtr.Zero,"restore default columns");
+                Console.WriteLine("Column menu, I/O preset, live transfer repaint, sorting, exit history, narrow layout and reset passed.");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestSpikes(string exe,string image,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;
+                int dpi=(int)GetDpiForWindow(w);
+                var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                var query="pid:"+app.Id;
+                SetText(edit,12,0,query);
+                Wait(()=>Count(list)==1,"one process");
+                Post(edit,0x100,0x28,0);
+                Inspect(w);
+                Wait(()=>IsWindowEnabled(GetDlgItem(w,17)),"details enabled");
+                Thread.Sleep(5200);
+                Options(w,49,'i');
+                Wait(()=>ActivePage(w,107)&&!IsWindowVisible(list)&&!IsWindowVisible(edit),"open CPU history");
+                Rectangle client;GetClientRect(w,out client);
+                Send(w,0x201,1,(132*dpi/96<<16)|(client.Width*2/3));
+                Thread.Sleep(130);
+                if(seconds>0){
+                    app.Begin();
+                    Thread.Sleep(seconds*1000);
+                    app.End("CPU history 1s");
+                }
+                int pinned=SpikeHeader(w,dpi);
+                Post(w,0x100,0x25,0);
+                Wait(()=>SpikeHeader(w,dpi)!=pinned,"step back through CPU history");
+                Post(w,0x100,0x24,0);
+                Thread.Sleep(150);
+                Capture(w,image);
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"resize CPU history");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                Post(w,0x100,0x23,0);
+                Thread.Sleep(220);
+                if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                Send(w,0x111,23,0);
+                Check(ActivePage(w,107)&&!IsWindowVisible(list)&&SearchText(edit)==query,"live commands blocked during review");
+                Options(w,50,'c');
+                Check(ActivePage(w,107)&&!IsWindowVisible(list),"clear history without leaving review");
+                Post(w,0x100,27,0);
+                Wait(()=>IsWindowVisible(list)&&Selected(list)==0&&Count(list)==1&&SearchText(edit)==query&&IsWindowVisible(GetDlgItem(w,14)),"restore selection, search and details");
+                Thread.Sleep(1250);
+                GetClientRect(w,out client);
+                int card=Math.Min((client.Width-((ExpandedNav(w)?174:56)+345)*dpi/96)/2,278*dpi/96);
+                int spark=client.Width-46*dpi/96-card-15*dpi/96;
+                Send(w,0x201,1,(32*dpi/96<<16)|spark);
+                Wait(()=>ActivePage(w,107)&&!IsWindowVisible(list),"open from a point on the small CPU graph");
+                Post(w,0x112,0xf020,0);
+                Wait(()=>IsIconic(w),"minimize history");
+                Post(w,0x112,0xf120,0);
+                Wait(()=>!IsIconic(w)&&ActivePage(w,107),"restore history");
+                Thread.Sleep(1800);
+                Post(w,0x100,0x23,0);
+                Thread.Sleep(100);
+                GetClientRect(w,out client);
+                int step=Math.Min(53*dpi/96,Math.Max(33*dpi/96,(client.Height-301*dpi/96)/5));
+                int first=client.Height-44*dpi/96-step*5+step/2;
+                for(int i=0;i<5&&!IsWindowVisible(list);i++){
+                    Send(w,0x201,1,((first+i*step)<<16)|(client.Width-80*dpi/96));
+                }
+                Wait(()=>IsWindowVisible(list)&&Selected(list)>=0&&SearchText(edit)==""&&Send(GetDlgItem(w,21),0xf0,0,0).ToInt32()==1,"reveal live process in tree");
+                Console.WriteLine("CPU history timeline, navigation, resize, filter and selection restore, pause and tree jump passed.");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestExits(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var family=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true}))
+            using(var app=new Meter()){
+                try{
+                    app.Open(exe);
+                    var w=app.Window;
+                    var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
+                    SetText(edit,12,0,"pulsefixture.exe");
+                    Wait(()=>Count(list)==3,"live family");
+                    family.StandardInput.WriteLine("grow");
+                    family.StandardInput.WriteLine("work");
+                    family.StandardInput.Flush();
+                    Thread.Sleep(2100);
+                    var original="pid:"+app.Id;
+                    SetText(edit,12,0,original);
+                    Post(edit,0x100,0x28,0);
+                    Inspect(w);
+                    Wait(()=>IsWindowEnabled(GetDlgItem(w,17)),"live details ready");
+                    Options(w,39,'x');
+                    Wait(()=>ActivePage(w,105)&&!IsWindowVisible(GetDlgItem(w,20))&&SearchText(edit)=="","open recent exits");
+                    SetText(edit,12,0,"pulsefixture.exe");
+                    Check(Count(list)==0,"live rows in history");
+                    family.StandardInput.Close();
+                    Check(family.WaitForExit(4000),"family exit");
+                    Wait(()=>Count(list)==3,"record three exits while reviewing");
+                    SetText(edit,12,0,"pulsefixture.exe pid:"+family.Id+" mem>1MiB");
+                    Check(Count(list)==1,"combined exit search");
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"select historical row");
+                    SetText(edit,12,0,"pulsefixture.exe");
+                    Check(Selected(list)>=0,"lost exit on search");
+                    var head=Send(list,0x101f,0,0);
+                    Send(head,0x201,1,0xa0014);
+                    Send(head,0x202,0,0xa0014);
+                    Check(Selected(list)>=0,"lost exit on sort");
+                    Post(list,0x100,13,0);
+                    PostContext(list,0x7b,list,-1);
+                    Thread.Sleep(350);
+                    Check(ProcessMenu(w)==IntPtr.Zero && !IsWindowVisible(GetDlgItem(w,13)) && !IsWindowVisible(GetDlgItem(w,14)),"live actions available in exit history");
+                    Capture(w,image);
+                    int dpi=(int)GetDpiForWindow(w);
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,775*dpi/96,535*dpi/96,0x16),"resize exit history");
+                    if((Options(w,29)&3)==0)SwitchTheme(w);
+                    Thread.Sleep(350);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                    Post(edit,0x100,27,0);
+                    Wait(()=>ActivePage(w,105)&&SearchText(edit)=="","first Escape clears exit search");
+                    Post(edit,0x100,27,0);
+                    Wait(()=>!ActivePage(w,105)&&Selected(list)==0&&Count(list)==1&&SearchText(edit)==original,"restore live filter and selection");
+                    Wait(()=>IsWindowVisible(GetDlgItem(w,14))&&IsWindowEnabled(GetDlgItem(w,17)),"restore live details");
+                    Options(w,39,'x');
+                    Wait(()=>ActivePage(w,105),"reopen Recent exits after restoring details");
+                    SetText(edit,12,0,"pulsefixture.exe");
+                    Check(Count(list)==3,"exit records lost after switching");
+                    Options(w,46,'c');
+                    Wait(()=>Count(list)==0,"clear retained exits");
+                    Send(w,0x111,39,0);
+                    Wait(()=>!ActivePage(w,105)&&IsWindowVisible(GetDlgItem(w,20))&&Count(list)==1,"return from exits");
+                    using(var shortLived=Process.Start(new ProcessStartInfo(fixture,"child"){
+                        UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true})){
+                        try{
+                            string id="pid:"+shortLived.Id;
+                            SetText(edit,12,0,id);
+                            Wait(()=>Count(list)==1,"second live process");
+                            Post(edit,0x100,0x28,0);
+                            Wait(()=>Selected(list)==0,"second live selection");
+                            Options(w,39,'x');
+                            Wait(()=>ActivePage(w,105),"enter Recent exits before fixture shutdown");
+                            SetText(edit,12,0,id);
+                            Check(Count(list)==0,"still-running fixture appeared in Recent exits");
+                            shortLived.StandardInput.Close();
+                            Check(shortLived.WaitForExit(3000),"second fixture exit");
+                            Wait(()=>Count(list)==1,"record exit of selected process");
+                            Send(w,0x111,39,0);
+                            Wait(()=>Count(list)==0&&Selected(list)<0&&!IsWindowVisible(GetDlgItem(w,13)),"exited process regained selection");
+                            Options(w,39,'x');
+                            Wait(()=>ActivePage(w,105),"reopen Recent exits before minimize");
+                            SetText(edit,12,0,id);
+                            Check(Count(list)==1,"exit lost before minimize");
+                            Post(w,0x112,0xf020,0);
+                            Wait(()=>IsIconic(w),"minimize history");
+                            Post(w,0x112,0xf120,0);
+                            Wait(()=>!IsIconic(w)&&ActivePage(w,105)&&Count(list)==0,"pause did not reset history");
+                            Thread.Sleep(1250);
+                            Check(Count(list)==0,"restored snapshot revived an exit");
+                        }finally{
+                            if(!shortLived.HasExited){shortLived.StandardInput.Close();shortLived.WaitForExit(3000);}
+                        }
+                    }
+                    Console.WriteLine("Recent exits, search, sort, read-only state, resize, clear, selection and pause passed.");
+                }finally{
+                    if(!family.HasExited){family.StandardInput.Close();family.WaitForExit(3000);}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestWatch(string exe,string fixture,int seconds,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var family=Process.Start(new ProcessStartInfo(fixture){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true}))
+            using(var app=new Meter()){
+                try{
+                    app.Open(exe);
+                    var w=app.Window;
+                    var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                    SetText(edit,12,0,family.Id.ToString());
+                    Wait(()=>Count(list)==1,"fixture in list");
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"watch target");
+                    Rectangle before,compact,after;
+                    GetWindowRect(w,out before);
+                    StartWatch(w,list);
+                    Thread.Sleep(1300);
+                    GetWindowRect(w,out compact);
+                    Check(compact.Width-compact.X<before.Width-before.X,"window did not shrink");
+                    var initial=WatchValue(w,true);
+                    var cpu=WatchValue(w,false);
+                    family.StandardInput.WriteLine("work");
+                    family.StandardInput.WriteLine("grow");family.StandardInput.Flush();
+                    Wait(()=>{Thread.Sleep(100);return WatchValue(w,true)!=initial;},"watch memory unchanged");
+                    Wait(()=>WatchValue(w,false)!=cpu,"watch CPU unchanged");
+                    app.Begin();
+                    Thread.Sleep(seconds*1000);
+                    app.End("Watch 1s");
+                    if(!String.IsNullOrEmpty(image))Capture(w,image);
+                    int dpi=(int)GetDpiForWindow(w);
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,485*dpi/96,340*dpi/96,0x16),"resize watch");
+                    if((Options(w,29)&3)==0)SwitchTheme(w);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                    Post(w,0x112,0xf020,0);
+                    Wait(()=>IsIconic(w),"minimize watch");
+                    Post(w,0x112,0xf120,0);
+                    Wait(()=>!IsIconic(w)&&IsWindowVisible(GetDlgItem(w,33)),"restore watch");
+                    Thread.Sleep(1300);
+                    Post(GetDlgItem(w,33),0x100,27,0);
+                    Wait(()=>IsWindowVisible(list)&&Selected(list)==0,"return to process");
+                    GetWindowRect(w,out after);
+                    Check(before==after&&Count(list)==1,"restore window and filter");
+                    Thread.Sleep(750);
+                    Post(w,0x112,0xf030,0);
+                    Wait(()=>IsZoomed(w),"maximize before watch");
+                    StartWatch(w,list);
+                    Check(!IsZoomed(w),"maximized window did not shrink");
+                    Thread.Sleep(1200);
+                    family.StandardInput.Close();
+                    Check(family.WaitForExit(4000),"fixture exit");
+                    Wait(()=>{
+                        var title=new System.Text.StringBuilder(256);
+                        ReadText(w,0xd,title.Capacity,title);
+                        return title.ToString().Contains("Watch stopped");
+                    },"watch did not stop after exit");
+                    Thread.Sleep(150);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"exit.png"));
+                    Send(GetDlgItem(w,33),0xf5,0,0);
+                    Wait(()=>IsWindowVisible(list)&&Count(list)==0,"return and remove exited process");
+                    Check(IsZoomed(w),"original maximized state not restored");
+                    Console.WriteLine("Watch updates, resize, minimize, restore, exit, and return passed.");
+                }finally{
+                    if(!family.HasExited){family.StandardInput.Close();family.WaitForExit(3000);}
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    static int[] RowPixels(IntPtr list){
+        using(var b=Painted(list)){
+            int h=Math.Min(b.Height,130*(int)GetDpiForWindow(list)/96);
+            var bits=b.LockBits(new Rectangle(0,0,b.Width,h),System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try{
+                var pixels=new int[h*b.Width];
+                for(int y=0;y<h;y++)Marshal.Copy(IntPtr.Add(bits.Scan0,y*bits.Stride),pixels,y*b.Width,b.Width);
+                return pixels;
+            }finally{b.UnlockBits(bits);}
+        }
+    }
+    static void CheckRowPixels(IntPtr list,string change){
+        var partial=RowPixels(list);
+        Check(RedrawWindow(list,IntPtr.Zero,IntPtr.Zero,0x101),"full row redraw");
+        var full=RowPixels(list);
+        if(!System.Linq.Enumerable.SequenceEqual(partial,full)){
+            Rectangle r;GetClientRect(list,out r);
+            int left=r.Width,top=r.Height,right=0,bottom=0,diff=0;
+            for(int j=0;j<partial.Length;j++)if(partial[j]!=full[j]){
+                int px=j%r.Width,py=j/r.Width;
+                left=Math.Min(px,left);right=Math.Max(px,right);top=Math.Min(py,top);bottom=Math.Max(py,bottom);diff++;
+            }
+            throw new Exception(String.Format("{0}, {1} pixels differ in x={2}..{3} y={4}..{5}",change,diff,left,right,top,bottom));
+        }
+    }
+    static void CheckReorder(IntPtr w,IntPtr list,IntPtr edit,Process family){
+        // The parent stays selected while the two children overtake it.
+        // The second jump also moves two unselected rows relative to one another.
+        SetRate(w,2);
+        family.Refresh();
+        var original=family.Threads.Count;
+        family.StandardInput.WriteLine("prepare-order");
+        family.StandardInput.Flush();
+        Wait(()=>{family.Refresh();return family.Threads.Count>=original+4;},"fixture threads ready");
+        Post(edit,0x100,0x74,0);
+        var head=Send(list,0x101f,0,0);
+        int x=10;
+        for(int i=0;i<4;i++)x+=Send(list,0x101d,i,0).ToInt32();
+        int point=(10<<16)|x;
+        Send(head,0x201,1,point);Send(head,0x202,0,point);
+        Wait(()=>Selected(list)==0,"parent must lead the initial thread sort");
+        for(int i=0;i<2;i++){
+            family.StandardInput.WriteLine(i==0?"move-first":"move-second");
+            family.StandardInput.Flush();
+            var ack=family.StandardOutput.ReadLineAsync();
+            Wait(()=>ack.IsCompleted,"fixture worker did not acknowledge thread creation");
+            Check(ack.Result=="ready","fixture worker failed to start threads");
+            Post(edit,0x100,0x74,0);
+            Wait(()=>Selected(list)==i+1,"selected fixture did not move to position "+(i+1));
+            Thread.Sleep(250);
+            CheckRowPixels(list,"process reorder "+i);
+        }
+        Check(Selected(list)==2,"parent did not follow reordered rows");
+        Post(edit,0x100,0x28,0);
+        Wait(()=>Selected(list)==0,"select first process from search");
+        Thread.Sleep(100);
+        CheckRowPixels(list,"search selection");
+        Post(list,0x100,0x28,0);
+        Wait(()=>Selected(list)==1,"move keyboard selection");
+        Thread.Sleep(100);
+        CheckRowPixels(list,"keyboard selection");
+        Send(head,0x201,1,0xa0014);Send(head,0x202,0,0xa0014);
+        SetRate(w,1);
+        Console.WriteLine("Reordered rows and selection match a full redraw.");
+    }
+    static string SearchText(IntPtr edit){
+        var s=new System.Text.StringBuilder(513);
+        ReadText(edit,0xd,s.Capacity,s);
+        return s.ToString();
+    }
+    static void ChooseRowCommand(IntPtr w,IntPtr list,uint command,char key){
+        PostContext(list,0x7b,list,-1);
+        IntPtr menu=IntPtr.Zero;
+        Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"navigation menu");
+        Check((GetMenuState(menu,command,0)&3)==0,"navigation command disabled");
+        Post(w,0x102,key,1);
+        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss navigation menu");
+    }
+    // Compare the live heading and footer against the same window forced
+    // through a full redraw. Exclude time-varying charts and the edit caret.
+    static void CheckSearchPaint(IntPtr w,IntPtr list,IntPtr edit,Process family){
+        int dpi=(int)GetDpiForWindow(w),side=(ExpandedNav(w)?174:56)*dpi/96;
+        string query="pulsefixture.exe";
+        foreach(string value in new[]{"","p",query,"pid:"+family.Id,"pid:0 age<0","age>","is:pinned",query}){
+            SetText(edit,12,0,value);
+            Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"finish incremental search paint");
+            using(var live=Painted(w)){
+                Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x181),"redraw search");
+                using(var full=Painted(w)){
+                    foreach(var box in new[]{new Rectangle(side,0,274*dpi/96,60*dpi/96),
+                        new Rectangle(0,live.Height-36*dpi/96,310*dpi/96,36*dpi/96)}){
+                        for(int y=box.Top;y<box.Bottom;y++)for(int x=box.Left;x<box.Right;x++)
+                            if(live.GetPixel(x,y)!=full.GetPixel(x,y))
+                                throw new Exception("Search heading or footer differs at "+x+","+y+" after "+value);
+                    }
+                }
+            }
+        }
+        Check(Count(list)==3,"fixture search restored");
+        Console.WriteLine("Live search heading and footer match full redraws.");
+    }
+    static void CheckFilters(IntPtr w,IntPtr list,IntPtr edit,Process family,string image){
+        var filters=GetDlgItem(w,36);
+        Check(IsWindowVisible(filters),"quick filter control missing");
+        Post(filters,0xf5,0,0);
+        IntPtr menu=IntPtr.Zero;
+        Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"quick filter menu");
+        Check(GetMenuItemCount(menu)==15,"missing filter presets");
+        if(!String.IsNullOrEmpty(image)){
+            Thread.Sleep(180);
+            Capture(MenuWindow(w),System.IO.Path.ChangeExtension(image,"presets.png"));
+        }
+        Post(w,0x102,'w',1);
+        Wait(()=>SearchText(edit)=="mem>=500MiB","working set preset");
+        Check(Send(filters,0xf0,0,0).ToInt32()==1,"filter indicator");
+        SetText(edit,12,0,"cpu>");
+        Check(Count(list)==0,"partial comparison");
+        SetText(edit,12,0,"PulseFixture.exe threads>=1 mem>0MiB");
+        Check(Count(list)==3,"compound filter");
+        if(!String.IsNullOrEmpty(image)){
+            Thread.Sleep(150);
+            Capture(w,System.IO.Path.ChangeExtension(image,"filters.png"));
+        }
+        SetText(edit,12,0,"parent:"+family.Id+" pulsefixture");
+        Check(Count(list)==2,"reported parent filter");
+        Post(edit,0x100,0x28,0);
+        Wait(()=>Selected(list)>=0,"select child");
+        ChooseRowCommand(w,list,38,'a');
+        Wait(()=>Send(GetDlgItem(w,21),0xf0,0,0).ToInt32()==1 && SearchText(edit)=="" && Selected(list)>=0,"parent jump");
+        Check(Send(filters,0xf0,0,0).ToInt32()==0,"active indicator after jump");
+        SetText(edit,12,0,"pid:"+family.Id);
+        Check(Selected(list)>=0,"jump selected the wrong parent");
+        Send(GetDlgItem(w,20),0xf5,0,0);
+        Check(Count(list)==1&&Selected(list)==0,"exact PID in list");
+        ChooseRowCommand(w,list,37,'t');
+        Wait(()=>Send(GetDlgItem(w,21),0xf0,0,0).ToInt32()==1 && SearchText(edit)=="" && Selected(list)>=0,"show in tree");
+        SetText(edit,12,0,"pid:"+family.Id);
+        Send(GetDlgItem(w,20),0xf5,0,0);
+        Check(Selected(list)==0,"tree jump lost process");
+        SetText(edit,12,0,"pulsefixture.exe");
+        Console.WriteLine("Quick filters, exact PID, compound search, parent and tree navigation passed.");
+    }
+    static void Hierarchy(IntPtr w,IntPtr list,IntPtr edit,string fixture,string image,bool checkPaint){
+        // Background Auto can take the entire five-second wait between scans.
+        // This fixture tests row updates and hierarchy, independent of activation.
+        SetRate(w,1);
+        using(var family=Process.Start(new ProcessStartInfo(fixture){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true})){
+            try{
+                SetText(edit,12,0,"pulsefixture.exe");
+                Wait(()=>Count(list)==3,"three fixture processes");
+                if(checkPaint)CheckSearchPaint(w,list,edit,family);
+                CheckFilters(w,list,edit,family,image);
+                Post(edit,0x100,0x74,0);
+                Thread.Sleep(400);
+                if(checkPaint){
+                    int ids=CellPixels(list,1),memory=CellPixels(list,3);
+                    family.StandardInput.WriteLine("grow");
+                    family.StandardInput.Flush();
+                    Thread.Sleep(200);
+                    Post(edit,0x100,0x74,0);
+                    Wait(()=>{Thread.Sleep(100);return CellPixels(list,3)!=memory;},"working set cell did not repaint");
+                    Check(Count(list)==3&&CellPixels(list,1)==ids,"PID column changed during partial update");
+                    Console.WriteLine("Live working set repaint passed.");
+                    SetText(edit,12,0,"pid:"+family.Id);
+                    Wait(()=>Count(list)==1,"exact fixture parent");
+                    Post(edit,0x100,0x28,0);
+                    Inspect(w);
+                    Wait(()=>IsWindowEnabled(GetDlgItem(w,24)),"details for parent");
+                    Thread.Sleep(250);
+                    int initial=PrivatePixels(w);
+                    family.StandardInput.WriteLine("grow");
+                    family.StandardInput.Flush();
+                    Thread.Sleep(200);
+                    Post(edit,0x100,0x74,0);
+                    Wait(()=>{Thread.Sleep(100);return PrivatePixels(w)!=initial;},"private memory did not repaint");
+                    Send(GetDlgItem(w,14),0xf5,0,0);
+                    SetText(edit,12,0,"pulsefixture.exe");
+                    Console.WriteLine("Live Details private memory repaint passed.");
+                    CheckReorder(w,list,edit,family);
+                    family.Refresh();
+                    string limit="pid:"+family.Id+" threads<"+(family.Threads.Count+2);
+                    SetText(edit,12,0,limit);
+                    Check(Count(list)==1,"thread filter before growth");
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==0,"select within live filter");
+                    family.StandardInput.WriteLine("prepare-order");
+                    family.StandardInput.Flush();
+                    Wait(()=>Count(list)==0 && Selected(list)<0 && !IsWindowVisible(GetDlgItem(w,13)),"live filter did not drop changed row");
+                    Check(!family.HasExited,"fixture exited during filter test");
+                    SetText(edit,12,0,limit.Replace("<",">="));
+                    Check(Count(list)==1 && Selected(list)<0,"live filter revived selection");
+                    SetText(edit,12,0,"pulsefixture.exe");
+                    Console.WriteLine("Live filter membership and deselection passed.");
+                }
+                Send(GetDlgItem(w,21),0xf5,0,0);
+                Check(Count(list)>=3,"tree with ancestors");
+                if(!String.IsNullOrEmpty(image)) Thread.Sleep(260);
+                if(!String.IsNullOrEmpty(image)) Capture(w,System.IO.Path.ChangeExtension(image,"tree.png"));
+                Send(GetDlgItem(w,22),0xf5,0,0);
+                Check(Count(list)==4,"summary and three matching members");
+                if(!String.IsNullOrEmpty(image)) Thread.Sleep(260);
+                if(!String.IsNullOrEmpty(image)) Capture(w,System.IO.Path.ChangeExtension(image,"apps.png"));
+                // Exercise the disclosure arrow in the first row and restore it.
+                int dpi=(int)GetDpiForWindow(w);
+                int point=((40*dpi/96)<<16) | (13*dpi/96);
+                Post(list,0x201,1,point);Post(list,0x202,0,point);
+                Wait(()=>Count(list)==1,"mouse collapse");
+                Post(list,0x201,1,point);Post(list,0x202,0,point);
+                Wait(()=>Count(list)==4,"mouse expand");
+                Post(edit,0x100,0x28,0);
+                Wait(()=>Selected(list)==1,"search selects a real matching member");
+                foreach(int expected in new[]{2,3,1}){
+                    Post(list,0x100,0x72,1); // F3
+                    Wait(()=>Selected(list)==expected,"F3 must skip the group and wrap");
+                }
+                Check(SearchText(edit)=="pulsefixture.exe","F3 changed the query");
+                Console.WriteLine("F3 match navigation and wrap passed.");
+                CheckMenu(w,list,false,false,false,footer:true,actionable:true);
+                Post(list,0x100,0x25,0); // Left to header
+                Wait(()=>Send(list,0x100c,-1,2).ToInt32()==0,"group selected");
+                CheckMenu(w,list,true,false,false);
+                SetText(edit,12,0,"");
+                Check(Send(list,0x100c,-1,2).ToInt32()>=0,"group selection survives clearing search");
+                int groupIndex=Selected(list);
+                Post(list,0x100,0x27,0); // Right opens group
+                Post(list,0x100,0x27,0); // Right enters first child
+                Wait(()=>Selected(list)>groupIndex,"expanded member");
+                Post(list,0x100,0x25,0);
+                Wait(()=>Selected(list)==groupIndex,"return to group header");
+                CheckMenu(w,list,true,false,false,footer:true);
+                Post(list,0x100,0x25,0); // collapse
+                Send(GetDlgItem(w,20),0xf5,0,0);
+                Check(Selected(list)<0,"summary cannot turn into a process");
+                Console.WriteLine("Tree and Apps checks passed.");
+            }finally{
+                family.StandardInput.Close();family.WaitForExit(3000);
+            }
+        }
+    }
+    [DllImport("user32")] static extern bool GetUpdateRect(IntPtr h,IntPtr rect,bool erase);
+    [DllImport("user32", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)]
+    static extern IntPtr ReadText(IntPtr w,int msg,int capacity,System.Text.StringBuilder text);
+    // Measure the first keyboard selection and the first opening of Details.
+    // Wait for the controls and the verified path, then flush pending paints.
+    static double FirstUse(IntPtr w,IntPtr target,int key,Func<bool> ready){
+        var watch=Stopwatch.StartNew();
+        Check(Post(target,0x100,key,1),"post first-use key");
+        while(!ready()){
+            Check(watch.ElapsedMilliseconds<5000,"first-use control timeout");
+            if(watch.ElapsedMilliseconds<25)Thread.Yield();
+            else Thread.Sleep(5);
+        }
+        Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"finish first-use paint");
+        Send(w,0,0,0);
+        return watch.Elapsed.TotalMilliseconds;
+    }
+    public static double[] Startup(string exe,bool search,bool inspect){
+        using(var p=new Process()){
+            p.StartInfo=new ProcessStartInfo(exe){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
+            var t=Stopwatch.StartNew();
+            p.Start();
+            IntPtr w=IntPtr.Zero;
+            try{
+                Wait(()=>{p.Refresh();w=p.MainWindowHandle;return w!=IntPtr.Zero;},"window missing");
+                var list=GetDlgItem(w,11);
+                Wait(()=>Count(list)>0,"no data");
+                var ready=t.Elapsed.TotalMilliseconds;
+                if(!search)return new[]{ready};
+                var edit=GetDlgItem(w,10);
+                int all=Count(list);
+                // Pulse itself matches. Post a character through the message loop
+                // so this works without injecting keyboard input into other apps.
+                Check(Post(edit,0x102,'p',1),"post search character");
+                var text=new System.Text.StringBuilder(8);
+                Wait(()=>{
+                    ReadText(edit,0xd,text.Capacity,text);
+                    if(text.ToString()!="p")return false;
+                    int matches=Count(list);
+                    if(matches<1||matches>=all)return false;
+                    if(GetUpdateRect(edit,IntPtr.Zero,false)||GetUpdateRect(list,IntPtr.Zero,false))return false;
+                    // BeginPaint clears the update region. Wait for the UI thread
+                    // to respond again in case it was still drawing the rows.
+                    return Count(list)==matches;
+                },"first search did not settle");
+                var filtered=t.Elapsed.TotalMilliseconds;
+                if(!inspect)return new[]{ready,filtered};
+                Check(SetText(edit,12,0,"pid:"+p.Id)!=IntPtr.Zero && Count(list)==1,"select Pulse by PID");
+                Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"paint PID filter");
+                var select=FirstUse(w,edit,0x28,()=>IsWindowVisible(GetDlgItem(w,13))&&IsWindowVisible(GetDlgItem(w,113)));
+                Check(Selected(list)==0,"first selection identity");
+                var details=FirstUse(w,list,13,()=>IsWindowVisible(GetDlgItem(w,18))&&IsWindowEnabled(GetDlgItem(w,17)));
+                Check(String.Equals(SearchText(GetDlgItem(w,18)),exe,StringComparison.OrdinalIgnoreCase),"first Details path");
+                return new[]{ready,filtered,select,details};
+            }finally{
+                if(w!=IntPtr.Zero)Post(w,0x10,0,0);
+                if(!p.WaitForExit(3000)){p.Kill();p.WaitForExit();}
+            }
+        }
+    }
+    public static void Run(string exe,int seconds,string image,string fixture,bool checkPaint){
+        var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        Process p = new Process();
+        p.StartInfo=new ProcessStartInfo(exe){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
+        Stopwatch t=Stopwatch.StartNew();
+        p.Start();
+        IntPtr w=IntPtr.Zero;
+        try {
+            Wait(()=>{p.Refresh();w=p.MainWindowHandle;return w!=IntPtr.Zero;},"window missing");
+            var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+            Wait(()=>Count(list)>0,"no data");
+            Console.WriteLine("First nonempty list query after {0} ms, {1} rows",t.ElapsedMilliseconds,Count(list));
+            Check(!IsWindowVisible(GetDlgItem(w,13)),"Actions visible without selection");
+            if(!String.IsNullOrEmpty(image)){
+                Thread.Sleep(2400);
+                Capture(w,System.IO.Path.ChangeExtension(image,"overview.png"));
+                if((Options(w,29)&3)==0){
+                    SwitchTheme(w);
+                    Thread.Sleep(1100);
+                    Capture(w,System.IO.Path.ChangeExtension(image,"alternate.png"));
+                    Options(w,29,'s');
+                }
+            }
+            SetText(edit,12,0,"pulse_no_match_45678");
+            Check(Count(list)==0,"no-match filter");
+            SetText(edit,12,0,"pulse_no_match_456789");
+            Check(Count(list)==0 && IsWindowVisible(GetDlgItem(w,23)),"extend empty result");
+            SetText(edit,12,0,"pulse.ex");
+            Check(Count(list)>0,"backspace restores matches");
+            SetText(edit,12,0,"PULSE.EXE");
+            Check(Count(list)>=1,"case-insensitive name");
+            SetText(edit,12,0,p.Id.ToString());
+            Check(Count(list)>=1,"PID filter");
+            Post(edit,0x100,0x28,0);
+            Wait(()=>Selected(list)>=0,"keyboard selection");
+            int selectedBefore=Selected(list);
+            SetText(edit,12,0," "+p.Id.ToString()+" ");
+            Check(Selected(list)==selectedBefore && IsWindowVisible(GetDlgItem(w,13)),"unchanged results lost selection");
+            CheckMenu(w,list,false,false,true,true);
+            SetText(edit,12,0,p.Id.ToString());
+            Wait(()=>Count(list)>=1,"restore target after menu");
+            CheckMenu(w,list,false,true,true);
+            Wait(()=>IsWindowVisible(GetDlgItem(w,18)) && IsWindowEnabled(GetDlgItem(w,17)),"details and path");
+            Wait(()=>IsWindowVisible(GetDlgItem(w,24))&&IsWindowEnabled(GetDlgItem(w,24)),"open location unavailable");
+            Console.WriteLine("Mouse and keyboard menu checks passed.");
+            CheckMenu(w,list,false,false,false,footer:true);
+            Options(w,27,'f');
+            Check((Options(w,27)&8)!=0,"freeze order");
+            Options(w,28,'t');
+            Check((Options(w,28,'t')&8)!=0,"always on top");
+            Check((Options(w,28)&8)==0,"unpin");
+            Thread.Sleep(1200);
+            Check(IsWindowEnabled(GetDlgItem(w,17)),"selection across refresh");
+            if(checkPaint){CheckGraphs(w);CheckButtons(w);}
+            Capture(w,image);
+            if((Options(w,29)&3)==0){
+                int original=Send(list,0x1000,0,0).ToInt32();
+                bool dark=(original&255)<128;
+                if(!String.IsNullOrEmpty(image)) Capture(w,System.IO.Path.ChangeExtension(image,dark?"dark.png":"light.png"));
+                SwitchTheme(w);
+                Thread.Sleep(250);
+                Check(((Send(list,0x1000,0,0).ToInt32()&255)<128)!=dark,"theme switch");
+                Check(IsWindowEnabled(GetDlgItem(w,17))&&Selected(list)>=0,"theme changed action state");
+                if(checkPaint){CheckGraphs(w);CheckButtons(w);}
+                if(!String.IsNullOrEmpty(image)) Capture(w,System.IO.Path.ChangeExtension(image,dark?"light.png":"dark.png"));
+                Options(w,29,'s');
+                Check((Options(w,29)&8)!=0,"use system theme");
+                Check(Send(list,0x1000,0,0).ToInt32()==original,"theme restore");
+                Console.WriteLine("Light and dark theme checks passed.");
+            }
+            SetText(edit,12,0,"pulse_no_match_45678");
+            Check(!IsWindowEnabled(GetDlgItem(w,17))&&Selected(list)<0&&!IsWindowEnabled(GetDlgItem(w,24)),"filtered target still actionable");
+            if(!String.IsNullOrEmpty(image)){
+                Thread.Sleep(150);
+                Capture(w,System.IO.Path.ChangeExtension(image,"empty.png"));
+            }
+            Send(GetDlgItem(w,23),0xf5,0,0);
+            Check(Count(list)>1&&!IsWindowVisible(GetDlgItem(w,23)),"clear search control");
+            SetText(edit,12,0,"pulse_no_match_45678");
+            Post(edit,0x100,0x1b,0);
+            Wait(()=>Count(list)>1&&!IsWindowVisible(GetDlgItem(w,23)),"Escape clears filter");
+            var header=Send(list,0x101f,0,0);
+            Check(header!=IntPtr.Zero, "missing list header");
+            // Name column click must sort and release frozen order.
+            Send(header,0x201,1,0xa0014);
+            Send(header,0x202,0,0xa0014);
+            Check((Options(w,27)&8)==0,"header click");
+            Send(GetDlgItem(w,14),0xf5,0,0);
+            Hierarchy(w,list,edit,fixture,image,checkPaint);
+            var filters=new double[100];
+            for(int i=0;i<100;i++){
+                var timer=Stopwatch.StartNew();
+                SetText(edit,12,0,i%2==0?"pulse.exe":"");
+                filters[i]=timer.Elapsed.TotalMilliseconds;
+            }
+            Array.Sort(filters);
+            Console.WriteLine("Synchronous filter time p50 {0:F3} ms, p95 {1:F3} ms (excludes paint)",filters[49],filters[94]);
+            Send(header,0x201,1,0xa0014);Send(header,0x202,0,0xa0014);
+            Check(Send(header,0x1200,0,0).ToInt32()==6,"peak CPU column");
+            SetRate(w,1);
+            Thread.Sleep(500);
+            Measure(p,seconds,"Every 1 s");
+            Send(GetDlgItem(w,21),0xf5,0,0);
+            Measure(p,Math.Max(3,seconds/2),"Tree 1 s");
+            Send(GetDlgItem(w,22),0xf5,0,0);
+            Measure(p,Math.Max(3,seconds/2),"Apps 1 s");
+            Send(GetDlgItem(w,20),0xf5,0,0);
+            SetRate(w,2);
+            Post(edit,0x100,0x74,0); // F5
+            Thread.Sleep(500);
+            Measure(p,seconds,"Every 5 s");
+            if(!String.IsNullOrEmpty(image)){
+                SetText(edit,12,0,"host.exe");
+                Thread.Sleep(400);
+                Capture(w,System.IO.Path.ChangeExtension(image,"history.png"));
+                SetText(edit,12,0,"");
+            }
+            SetRate(w,0);
+            Post(w,0x112,0xf020,0);
+            Thread.Sleep(500);
+            Measure(p,3,"Minimized");
+            Post(w,0x112,0xf120,0);Thread.Sleep(600);
+            Check(Count(list)>1,"restore");
+            Console.WriteLine("Smoke test passed.");
+        }finally{
+            if(w!=IntPtr.Zero)Post(w,0x10,0,0);
+            if(!p.WaitForExit(3000)){p.Kill();p.WaitForExit();}
+            p.Dispose();
+            SetThreadDpiAwarenessContext(old);
+        }
+    }
+}

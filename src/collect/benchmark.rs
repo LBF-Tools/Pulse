@@ -1,0 +1,338 @@
+//! Optional local collector comparison. Only aggregate counts and timings
+//! are printed. PDH and WTS are lower bounds before identity verification.
+use super::*;
+use std::{
+    hint::black_box,
+    ptr::{null, null_mut},
+};
+use windows_sys::Win32::System::{Performance::*, RemoteDesktop::*};
+
+struct Counters {
+    query: PDH_HQUERY,
+    counters: [PDH_HCOUNTER; 6],
+    buf: Vec<u64>,
+}
+
+impl Drop for Counters {
+    fn drop(&mut self) {
+        unsafe {
+            PdhCloseQuery(self.query);
+        }
+    }
+}
+
+impl Counters {
+    fn open() -> Result<Self, u32> {
+        let mut query = null_mut();
+        let status = unsafe { PdhOpenQueryW(null(), 0, &mut query) };
+        if status != 0 {
+            return Err(status);
+        }
+        let mut pdh = Self {
+            query,
+            counters: [null_mut(); 6],
+            buf: vec![0; 128 * 1024],
+        };
+        let fields = [
+            "Process ID",
+            "% Processor Time",
+            "Working Set",
+            "Thread Count",
+            "Creating Process ID",
+            "Elapsed Time",
+        ];
+        for (counter, field) in pdh.counters.iter_mut().zip(fields) {
+            let path: Vec<u16> = format!(r"\Process V2(*)\{field}")
+                .encode_utf16()
+                .chain(Some(0))
+                .collect();
+            let status = unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, counter) };
+            if status != 0 {
+                return Err(status);
+            }
+        }
+        Ok(pdh)
+    }
+
+    fn read(&mut self) -> Result<usize, u32> {
+        let status = unsafe { PdhCollectQueryData(self.query) };
+        if status != 0 {
+            return Err(status);
+        }
+        let mut least = usize::MAX;
+        for (i, &counter) in self.counters.iter().enumerate() {
+            let mut count = 0;
+            let mut required = 0;
+            let status =
+                unsafe { PdhGetRawCounterArrayW(counter, &mut required, &mut count, null_mut()) };
+            if status != PDH_MORE_DATA || required == 0 {
+                return Err(status);
+            }
+            if required > 32 * 1024 * 1024 {
+                return Err(PDH_MORE_DATA);
+            }
+            let words = (required as usize).div_ceil(8) * 2;
+            if words > self.buf.len() {
+                self.buf.resize(words, 0);
+            }
+            loop {
+                let mut size = (self.buf.len() * 8) as u32;
+                let status = unsafe {
+                    PdhGetRawCounterArrayW(
+                        counter,
+                        &mut size,
+                        &mut count,
+                        self.buf.as_mut_ptr().cast(),
+                    )
+                };
+                if status == PDH_MORE_DATA && self.buf.len() < 8 * 1024 * 1024 {
+                    self.buf.resize(self.buf.len() * 2, 0);
+                    continue;
+                }
+                if status != 0 {
+                    return Err(status);
+                }
+                break;
+            }
+            // Only inspect the inline records, never follow instance names.
+            let n = count as usize;
+            assert!(n <= self.buf.len() * 8 / size_of::<PDH_RAW_COUNTER_ITEM_W>());
+            let items = unsafe {
+                std::slice::from_raw_parts(self.buf.as_ptr().cast::<PDH_RAW_COUNTER_ITEM_W>(), n)
+            };
+            let mut valid = 0;
+            let mut found = false;
+            for item in items {
+                let v = item.RawValue;
+                if matches!(v.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA) {
+                    valid += 1;
+                    found |= black_box(v.FirstValue) == std::process::id() as i64;
+                }
+            }
+            if valid == 0 || (i == 0 && !found) {
+                return Err(PDH_NO_DATA);
+            }
+            least = least.min(valid);
+        }
+        Ok(least)
+    }
+}
+
+fn wts() -> Result<usize, u32> {
+    let mut level = 1;
+    let mut data = null_mut();
+    let mut count = 0;
+    // WTS_CURRENT_SERVER_HANDLE and WTS_ANY_SESSION, local machine only.
+    unsafe {
+        if WTSEnumerateProcessesExW(null_mut(), &mut level, u32::MAX, &mut data, &mut count) == 0 {
+            return Err(GetLastError());
+        }
+        let mut rows = 0;
+        let mut found = false;
+        if level == 1 && !data.is_null() {
+            for r in std::slice::from_raw_parts(data.cast::<WTS_PROCESS_INFO_EXW>(), count as usize)
+            {
+                if r.ProcessId == 0 {
+                    continue;
+                }
+                black_box((
+                    r.KernelTime,
+                    r.UserTime,
+                    r.WorkingSetSize,
+                    r.NumberOfThreads,
+                ));
+                found |= r.ProcessId == std::process::id();
+                rows += 1;
+            }
+        }
+        WTSFreeMemoryExW(WTSTypeProcessInfoLevel1, data.cast(), count);
+        if !found {
+            return Err(ERROR_NOT_FOUND);
+        }
+        Ok(rows)
+    }
+}
+
+// Model early exits without launching processes or moving the record buffer.
+// The spare has extra rows ahead of the survivors, as it would after exits.
+#[test]
+#[ignore]
+fn profile_row_reuse() {
+    let count = 512;
+    let key = Key { pid: 1, born: 1 };
+    let mut bytes = vec![0u8; count * 320];
+    for (i, record) in bytes.as_chunks_mut::<320>().0.iter_mut().enumerate() {
+        let pid = i as u32 + 1;
+        if i + 1 < count {
+            record[..4].copy_from_slice(&320u32.to_le_bytes());
+        }
+        record[80..84].copy_from_slice(&pid.to_le_bytes());
+        record[32] = 1;
+        let name = format!("Process-{pid:04}.exe");
+        record[56] = (name.len() * 2) as u8;
+        let ptr = record.as_ptr() as usize + 256;
+        record[64..72].copy_from_slice(&ptr.to_le_bytes());
+        for (pair, ch) in record[256..]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(name.encode_utf16())
+        {
+            pair.copy_from_slice(&ch.to_le_bytes());
+        }
+    }
+    let mut rows = parse(&bytes, key, Vec::new()).unwrap();
+    for gap in [0, 1, 4] {
+        let mut results = Vec::new();
+        for _ in 0..9 {
+            let mut elapsed = Duration::ZERO;
+            for _ in 0..500 {
+                for _ in 0..gap {
+                    rows.insert(0, Row::default());
+                }
+                let start = Instant::now();
+                rows = black_box(parse(black_box(&bytes), key, rows).unwrap());
+                elapsed += start.elapsed();
+            }
+            results.push(elapsed);
+        }
+        results.sort_unstable();
+        assert_eq!(rows.len(), count);
+        assert!(rows
+            .iter()
+            .enumerate()
+            .all(|(i, r)| r.search == format!("process-{:04}.exe", i + 1)));
+        eprintln!(
+            "{count} rows, {gap} leading exits: {:.2} us/parse",
+            results[4].as_secs_f64() * 1_000_000. / 500.
+        );
+    }
+}
+fn thread_time() -> u64 {
+    let [mut c, mut e, mut k, mut u] = [FILETIME::default(); 4];
+    assert_ne!(
+        unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u) },
+        0
+    );
+    filetime(k) + filetime(u)
+}
+
+#[test]
+#[ignore]
+fn compare_collectors() {
+    let pid = std::process::id();
+    let key = Key {
+        pid,
+        born: times(&open(pid, 0).unwrap()).unwrap().0,
+    };
+    let mut buf = Vec::new();
+    let data = query(&mut buf).unwrap();
+    let mut rows = parse(data, key, Vec::new()).unwrap();
+    // Keep the original buffer stable. Image names point inside its records.
+    let mut parsed = parse(data, key, Vec::new()).unwrap();
+    let mut query_buffer = Vec::new();
+    query(&mut query_buffer).unwrap();
+    let mut batch = Batch::default();
+    let _ = batch.read(key, Vec::new()).unwrap();
+    eprintln!(
+        "after first scan: {} bytes retained",
+        batch.words.capacity() * 8
+    );
+    let valid = |r: &&Row| r.ticks.is_some() && r.memory.is_some() && r.key.born != 0;
+    eprintln!(
+        "native: {} bytes, {} of {} rows with times and memory",
+        data.len(),
+        rows.iter().filter(valid).count(),
+        rows.len()
+    );
+    let fallback = documented().unwrap();
+    eprintln!(
+        "Tool Help: {} of {} rows with times and memory",
+        fallback.iter().filter(valid).count(),
+        fallback.len()
+    );
+    let mut pdh = Counters::open().and_then(|mut p| {
+        p.read()?;
+        Ok(p)
+    });
+    let mut tests = vec![
+        "native",
+        "query only (bytes)",
+        "parse only",
+        "empty buffer",
+        "seeded buffer",
+        "Tool Help",
+        "system counts",
+    ];
+    match &pdh {
+        Ok(_) => tests.push("PDH Process V2"),
+        Err(code) => eprintln!("PDH unavailable: {code:#x}"),
+    }
+    match wts() {
+        Ok(_) => tests.push("WTS level 1"),
+        Err(code) => eprintln!("WTS unavailable: {code:#x}"),
+    }
+    // Rotate batches to distribute desktop activity. Accumulate CPU time
+    // across repetitions because GetThreadTimes uses coarse accounting.
+    let mut totals = std::collections::BTreeMap::new();
+    for _ in 0..tests.len() {
+        tests.rotate_left(1);
+        for &name in &tests {
+            let mut count = 0;
+            let start = Instant::now();
+            let cpu = thread_time();
+            for _ in 0..12 {
+                count = black_box(match name {
+                    "native" => {
+                        rows = batch.read(key, rows).unwrap();
+                        rows.len()
+                    }
+                    "query only (bytes)" => query(&mut query_buffer).unwrap().len(),
+                    "parse only" => {
+                        parsed = parse(black_box(data), key, parsed).unwrap();
+                        parsed.len()
+                    }
+                    "empty buffer" => {
+                        let mut fresh = Vec::new();
+                        parse(query(&mut fresh).unwrap(), key, Vec::new())
+                            .unwrap()
+                            .len()
+                    }
+                    "seeded buffer" => Batch::default().read(key, Vec::new()).unwrap().len(),
+                    "Tool Help" => documented().unwrap().len(),
+                    "system counts" => {
+                        let mut perf = PERFORMANCE_INFORMATION::default();
+                        assert_ne!(
+                            unsafe {
+                                K32GetPerformanceInfo(
+                                    &mut perf,
+                                    size_of::<PERFORMANCE_INFORMATION>() as u32,
+                                )
+                            },
+                            0
+                        );
+                        black_box(perf.ThreadCount);
+                        perf.ProcessCount as usize
+                    }
+                    "PDH Process V2" => pdh.as_mut().unwrap().read().unwrap(),
+                    "WTS level 1" => wts().unwrap(),
+                    _ => unreachable!(),
+                });
+            }
+            let ticks = thread_time() - cpu;
+            let elapsed = start.elapsed().as_secs_f64();
+            let total = totals.entry(name).or_insert((0u64, 0., 0, 0));
+            total.0 += ticks;
+            total.1 += elapsed;
+            total.2 += 12;
+            total.3 = count;
+        }
+    }
+    for (name, (ticks, elapsed, n, count)) in totals {
+        eprintln!(
+            "{name}: {:.3} ms calling thread CPU, {:.3} ms wall, last count {count}, n={n}",
+            ticks as f64 / 10000. / n as f64,
+            elapsed * 1000. / n as f64
+        );
+    }
+}

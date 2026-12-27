@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A fast Windows task manager • Research and first-release plan</title>
+<style>
+:root{--ink:#13293e;--dim:#40586b;--accent:#006b60;--line:#cad7db;--sheet:#fff;--tint:#edf6f4}
+*{box-sizing:border-box}html{scroll-padding-top:1em}
+body{margin:0;background:var(--sheet);color:var(--ink);font:17px/1.58 "Segoe UI",system-ui,sans-serif}
+main,header>div,nav{width:min(100% - 40px,990px);margin:auto}
+header{background:#102a3d;color:white;padding:3.2rem 0 2.7rem;border-top:7px solid #35c4a7}
+h1,h2,h3,p{margin:0 0 1rem}h1,h2,h3{line-height:1.14;letter-spacing:-.025em}
+h1{font-size:clamp(2.3rem,6vw,4.2rem);max-width:21ch;margin-top:1.4rem}
+h2{font-size:clamp(1.75rem,4vw,2.4rem)}h3{margin-top:1.6rem;font-size:1.25rem}
+header p{font-size:1.17rem;color:#daeaf3;max-width:68ch;margin-bottom:0}
+.eyebrow,small{font:700 .78rem/1.4 Consolas,monospace;letter-spacing:.09em;text-transform:uppercase;color:var(--accent)}
+header .eyebrow{color:#80ebd6}nav{display:flex;gap:.55rem 1.4rem;flex-wrap:wrap;padding:1rem 0;font-size:.91rem;font-weight:600}
+section{padding:2.4rem 0;border-top:1px solid var(--line)}small{display:block;margin-bottom:.7rem}
+p,li{max-width:84ch}a{color:var(--accent);text-underline-offset:.18em}a:hover{color:#924310}
+aside{background:var(--tint);padding:1.1rem 1.3rem;border-left:4px solid var(--accent);margin:1.2rem 0}
+aside p:last-child,section>:last-child{margin-bottom:0}
+li{margin:.5rem 0}ol,ul{padding-left:1.45rem}
+table{width:100%;border-collapse:collapse;line-height:1.42;font-size:.94rem;font-variant-numeric:tabular-nums}
+.wrap{overflow-x:auto;margin:1.15rem 0}td,th{text-align:left;padding:.72rem .68rem;vertical-align:top;border-bottom:1px solid var(--line)}thead{background:var(--tint)}
+tbody th{width:21%}.data td,.data th{white-space:nowrap;text-align:right}.data th:first-child,.data td:first-child{text-align:left}
+.note,footer{font-size:.9rem;color:var(--dim)}code,pre{font: .91em/1.5 Consolas,monospace;overflow-wrap:anywhere}
+pre{background:#102a3d;color:white;overflow:auto;padding:1rem}
+footer{padding:1rem 0 3rem}.bar{display:flex;align-items:center;margin:.7rem 0;gap:1rem;font-variant-numeric:tabular-nums}
+.bar span{width:10rem;font-size:.9rem}.bar div{flex:1;background:#e8eef1}.bar i{display:block;background:#00796d;height:1rem}.bar b{width:5.3rem;text-align:right}
+@media(max-width:640px){body{font-size:16px}td,th{padding:.6rem .4rem}table:not(.data){min-width:540px}.bar{gap:.4rem}.bar span{width:7.4rem}.bar b{width:4.7rem}header{padding:2rem 0}}
+@media print{body{font-size:10pt}main,header>div{width:100%}header{background:white;color:var(--ink);padding:.7rem 0 1rem}header p,header .eyebrow{color:var(--ink)}h1{font-size:28pt}h2{font-size:19pt}nav{display:none}section{padding:1rem 0}tr,aside,pre,.bar{break-inside:avoid}h2,h3,small{break-after:avoid}.wrap{overflow:visible}table{font-size:9pt}a{text-decoration:none}pre{white-space:pre-wrap;color:var(--ink)}}
+</style></head>
+<body>
+<header id="top"><div><div class="eyebrow">Windows utilities &nbsp; / &nbsp; 15 December 2026</div>
+<h1>A task manager for a PC under pressure</h1>
+<p>How quickly can someone find the right process, understand the slowdown and act safely while the machine is struggling?</p></div></header>
+<nav aria-label="Report sections"><a href="#scope">First release</a><a href="#field">Alternatives</a><a href="#argus">Argus data</a><a href="#probe">Local results</a><a href="#design">Architecture</a><a href="#tests">Benchmarks</a><a href="#next">Build order</a></nav>
+<main>
+<section id="scope"><small>01 / Recommendation</small>
+<h2>Make the first screen useful immediately</h2>
+<p>Start with a portable Windows 11 x64 utility that runs as a standard user. Open directly into a keyboard-searchable process list. Let the user type while counters arrive. Keep the chosen process selected as the list reorders and explicitly mark missing or stale data.</p>
+<aside><p><strong>The product bet</strong> is that reliable selection, honest readings and low delay under load matter more than an extra performance graph. A lightweight native process list already exists in <a href="https://github.com/ilyafainberg/FastTask">FastTask</a>. Use it as the closest baseline. If the new app cannot measurably improve the recovery workflow, reconsider a separate product.</p></aside>
+<h3>Three jobs to test with users</h3>
+<div class="wrap"><table><thead><tr><th>Situation</th><th>First interaction</th><th>What success looks like</th></tr></thead><tbody>
+<tr><th>A window stops responding</th><td>Type part of its name, inspect matching instances, then request a normal close.</td><td>The window can still offer to save. Force end is a separate, confirmed action on a verified instance.</td></tr>
+<tr><th>The whole PC slows down</th><td>Sort by CPU or working set. Freeze the order, inspect a row and resume live sorting.</td><td>The highlighted row survives refresh. The user can tell whether values are current and when a sample was missed.</td></tr>
+<tr><th>Many processes share a name</th><td>Search a PID or inspect the path, start time and parent when available.</td><td>Exited entries lose actions immediately. A new process with the same PID never inherits a pending action.</td></tr>
+</tbody></table></div>
+<p><strong>First screen.</strong> Search focused on launch, a visible freeze-order control, summary CPU and available memory, then Name, PID, CPU %, Working set and Threads. Enter opens details. Escape clears search. Keep focus and scroll anchored. Display “Sampling…”, “Access denied” and “Last updated 4 s ago” as distinct states. Keep zero for a measured zero.</p>
+<p><strong>First release boundaries.</strong> One process per row, incremental search, sortable columns, optional always-on-top, copy path, normal close where possible and single-process force end after validation. No resident agent, default replacement, service, driver, online lookup, persistent history or automatic optimization. Closing exits. A session-only view cannot reconstruct activity from before launch.</p>
+<p class="note">The scope, platform and targets are recommendations. The evidence combines public project documentation and code, Chinese and English issue discussions, Windows API documentation and a local experiment. It does not measure market share, user prevalence or every available product.</p>
+</section>
+<section id="field"><small>02 / Competitive landscape</small><h2>What existing tools already solve</h2>
+<p>These are design references. Comparisons describe documented capabilities. Only the Argus dataset below contains application timings, all collected by that project.</p>
+<div class="wrap"><table><thead><tr><th>Reference</th><th>Relevant behavior</th><th>Decision for this project</th></tr></thead><tbody>
+<tr><th><a href="https://blogs.windows.com/windows-insider/2023/02/21/releasing-windows-11-build-22621-1343-to-the-release-preview-channel/">Windows Task Manager</a></th><td>Binary name, PID and publisher filtering, with Alt+F to focus.</td><td>Keep familiar shortcuts. Add publisher search only when asynchronous metadata is reliable.</td></tr>
+<tr><th><a href="https://github.com/Ray-lea/Argus">Argus</a></th><td>Rust and GPUI Kit, app groups, trees, historical top processes, connection and file-lock tools.</td><td>Borrow the separation of data and display. Leave historical monitoring out of launch.</td></tr>
+<tr><th><a href="https://github.com/ilyafainberg/FastTask">FastTask</a></th><td>Rust, Win32, virtual list, live filtering and one-second refresh. The author advertises an approximately 400 KB executable.</td><td>Treat size as a useful comparison. Verify actual shipped bytes and private memory separately.</td></tr>
+<tr><th><a href="https://github.com/CyberGems/CyberManager">CyberManager</a></th><td>.NET 10 and WPF with differential snapshots, a virtual grid, background icons and a separate freeze-order mode.</td><td>Try freezing row positions while values continue. Include a managed implementation in comparisons if development speed matters.</td></tr>
+<tr><th><a href="https://github.com/trypsynth/taskmon">Taskmon</a></th><td>Zig Windows utility with a keyboard-oriented manual and optional installer.</td><td>Make a portable build and keyboard workflow part of the first test.</td></tr>
+<tr><th><a href="https://github.com/PlummersSoftwareLLC/tm">tm</a></th><td>C++ console utility with one-shot and repeating snapshots using Tool Help and per-process counters.</td><td>Maintain a headless collector benchmark so UI regressions can be isolated.</td></tr>
+<tr><th><a href="https://github.com/gsass1/NTop">NTop</a></th><td>Windows console tool with explicit follow-selection behavior during sorting.</td><td>Offer a predictable way to follow a row without moving the cursor to a different process.</td></tr>
+<tr><th><a href="https://learn.microsoft.com/en-us/sysinternals/downloads/process-explorer">Process Explorer</a></th><td>Selected-process handle or DLL detail and reverse lookup.</td><td>Use an on-demand details pane. Keep expensive investigations off the refresh path.</td></tr>
+<tr><th><a href="https://github.com/winsiderss/systeminformer">System Informer</a></th><td>Rich resource graphs and process diagnostics. Its <a href="https://github.com/winsiderss/systeminformer/blob/master/SystemInformer/procprv.c">process provider</a> stages expensive work and retains records for history.</td><td>Keep stable identity for any short-lived history. Put limits on retained records.</td></tr>
+<tr><th><a href="https://github.com/DavidXanatos/TaskExplorer">Task Explorer</a></th><td>Panels expose threads, stacks and memory in context.</td><td>Reserve one optional details pane. Avoid opening a chain of dialogs.</td></tr>
+<tr><th><a href="https://learn.microsoft.com/en-us/sysinternals/downloads/procmon">Process Monitor</a></th><td>Detailed file, registry and process events with filtering.</td><td>Refer advanced investigations to an event tracer. Polling can miss processes between ticks.</td></tr>
+<tr><th><a href="https://bitsum.com/process-lasso-faq/">Process Lasso</a></th><td>The policy engine can run independently of its management console.</td><td>A policy engine entails continuing work after the window closes. Exclude it.</td></tr>
+<tr><th><a href="https://www.softwareok.com/?seite=Freeware%2FProcessKO">ProcessKO</a></th><td>Shortcuts for programs that repeatedly hang.</td><td>Reduce steps to find a target. Never silently reuse an old target.</td></tr>
+<tr><th><a href="https://learn.microsoft.com/windows/powertoys/file-locksmith">File Locksmith</a></th><td>Starts from a file or directory and identifies users of that resource.</td><td>Keep file-first investigation separate from continuous collection.</td></tr>
+<tr><th><a href="https://support.apple.com/guide/activity-monitor/quit-a-process-actmntr1002/mac">Activity Monitor</a></th><td>On macOS, distinguishes Quit from Force Quit and provides hierarchical context.</td><td>Explain the difference between a request to close and the risk of losing unsaved work.</td></tr>
+</tbody></table></div>
+<h3>Where users run into trouble</h3>
+<ul><li><a href="https://learn.microsoft.com/en-ie/answers/questions/1347243/can-i-pause-process-explorer-from-jumping-around-w">A Process Explorer question</a> and <a href="https://www.reddit.com/r/sysadmin/comments/1uplqmn/til_holding_the_ctrl_key_in_windows_task_manager/">a sysadmin discussion</a> describe rows jumping when sorted by CPU. A hidden keyboard trick is hard to discover. Show the current sort state and pause movement during selection and context menus.</li>
+<li>Argus reports about <a href="https://github.com/Ray-lea/Argus/issues/496">resize stutter</a> and <a href="https://github.com/Ray-lea/Argus/issues/539">memory growth after locking the machine</a> suggest specific regression tests. These are individual reports with particular configurations, not typical resource figures.</li>
+<li>In <a href="https://github.com/Ray-lea/Argus/issues/543">a CUDA workload report</a>, the maintainer explains why Windows engine counters may miss activity visible through a vendor API. Defer GPU until the source and coverage can be explained. Avoid waking a sleeping discrete GPU.</li></ul>
+</section>
+<section id="argus"><small>03 / Published measurements</small><h2>When can the user actually type?</h2>
+<p>I recalculated the medians below from the Argus project's <a href="https://raw.githubusercontent.com/Ray-lea/Argus/main/website/src/data/windows-interaction.json">11 December 2026 dataset</a>. Its <a href="https://github.com/Ray-lea/Argus/blob/main/website/src/data/README.md">measurement notes</a> distinguish a frame containing complete rows from a later frame showing a typed search character. The second milestone is closer to a usable tool.</p>
+<div class="wrap"><table class="data"><thead><tr><th>Median time (ms)</th><th>Argus<br>desktop</th><th>Windows<br>desktop</th><th>Argus<br>busy laptop</th><th>Windows<br>busy laptop</th></tr></thead><tbody>
+<tr><th>Complete rows</th><td>739</td><td>2,970</td><td>1,015</td><td>6,215</td></tr>
+<tr><th>Typed character visible</th><td>861</td><td>3,185</td><td>1,245</td><td>8,519</td></tr>
+<tr><th>Paired delay after rows</th><td>124</td><td>215</td><td>225</td><td>2,579</td></tr>
+<tr><th>Sort by PID</th><td>52</td><td>871</td><td>73</td><td>2,550</td></tr>
+<tr><th>Select another row</th><td>28</td><td>251</td><td>71</td><td>4,858</td></tr>
+<tr><th>Restore window</th><td>177</td><td>253</td><td>117</td><td>1,246</td></tr>
+</tbody></table></div>
+<p class="note">Source measurements belong to the Argus team. Within each dataset and tool, pool both rounds of each operation, combine both sort directions, and take the midpoint of the two middle values. For the paired delay calculate <code>readyMs[i] − ms[i]</code> for each launch before taking the median. This includes the test's input scheduling. It is not isolated keystroke latency.</p>
+<p>Six launches and restores, twelve sorts and selections per tool per machine. The authors used Windows Graphics Capture, an administrator token, 1240 × 800 logical pixels, Argus list view and Windows Details. Their “cold” run starts a new process with file caches warm. They repeated failed trials. The busy laptop's Windows selection times span 118 ms to 26.5 seconds, so a single median hides important variation.</p>
+<p>Both machines reported Windows 11 build 26300.9974. Argus was 0.8.0+1736. The desktop used a Ryzen 9 9950X at 11.5% median CPU, 94 GiB and 165 Hz. The laptop used a Core i5-13500HX at 76.2%, 96 GiB and 100 Hz. Task Manager builds were 10.0.26100.9949 and .9818 respectively. Hardware, display and workload all changed. The data cannot isolate the effect of load, establish performance on an 8 GB laptop or predict a new app's speed. See the <a href="https://github.com/Ray-lea/Argus/blob/main/docs/start/comparison.md">project comparison</a>.</p>
+<h3>What to borrow from the implementations</h3>
+<p><a href="https://github.com/Ray-lea/Argus/blob/main/docs/architecture/README.md">Argus's architecture</a> passes immutable snapshots to the UI and indexes into rows for different views. Its <a href="https://github.com/Ray-lea/Argus/blob/main/crates/argus-core/src/lib.rs">core module</a> keeps collection separate from presentation. Its <a href="https://github.com/Ray-lea/Argus/blob/main/docs/development/README.md">development tests</a> deliberately delay counters to check that stale responses cannot restore exited rows. Replicate that test early.</p>
+<p>In the reviewed <a href="https://github.com/ilyafainberg/FastTask/blob/main/src/main.rs">FastTask code</a>, collection uses Tool Help and per-process queries. Its previous CPU samples use PID keys and the confirmation flow reopens by PID. This suggests two targeted improvements for a new implementation. Match samples by instance and verify the exact target even when a confirmation stays open for several seconds.</p>
+<p class="note">Argus identifies its license as AGPL-3.0 and FastTask as GPL-3.0. Use them as design references. Review licensing before reusing any implementation or asset. The included probe was written independently.</p>
+</section>
+<section id="probe"><small>04 / Locally measured</small><h2>How expensive is a process snapshot?</h2>
+<p>On the available Windows x64 host, the native full snapshot had the lowest median and 95th percentile in each of three runs. The machine reported an Intel Core i9-14900K, 32 logical processors and Windows build 26100.4351. The counts ranged from 585 to 626 entries. These are wall-clock measurements from a restricted session with normal background activity.</p>
+<h3>95th percentile per pass · lower is better</h3>
+<div class="bar"><span>NT full walk</span><div><i style="width:38.605%"></i></div><b>15.44 ms</b></div>
+<div class="bar"><span>Tool Help</span><div><i style="width:67.535%"></i></div><b>27.01 ms</b></div>
+<div class="bar"><span>With counters¹</span><div><i style="width:92.145%"></i></div><b>36.86 ms</b></div>
+<div class="wrap"><table class="data"><thead><tr><th>300 timed passes each</th><th>p50</th><th>p95</th><th>p99</th><th>Maximum</th></tr></thead><tbody>
+<tr><th>NT full walk</th><td>9.615 ms</td><td>15.442 ms</td><td>16.384 ms</td><td>17.300 ms</td></tr>
+<tr><th>Tool Help</th><td>16.676 ms</td><td>27.014 ms</td><td>38.803 ms</td><td>39.968 ms</td></tr>
+<tr><th>Tool Help + counters¹</th><td>21.400 ms</td><td>36.858 ms</td><td>51.273 ms</td><td>51.661 ms</td></tr>
+</tbody></table></div>
+<p class="note">¹ Tool Help plus an attempt to open each process with limited query rights, read CPU times and memory counters, then close the handle. Both reads succeeded for 45.85% of all enumerated entries across those passes. The median was 275 successes and 600 entries. Failures were not classified. Access restrictions and process exits can both matter. This is not an estimate of ordinary desktop coverage.</p>
+<aside><p><strong>What the figures support.</strong> Put collection on a worker. A 60 Hz display has about 16.7 ms per frame, and even the fastest measured path can consume most of that interval before sorting or drawing. At one refresh per second a few milliseconds saved per query cannot, by themselves, explain seconds of startup delay.</p></aside>
+<p><strong>What was timed.</strong> <code>nt_full</code> asks for <code>SystemProcessInformation</code>, reuses aligned storage and walks record offsets. The median payload was 1,205,936 bytes. <code>toolhelp</code> creates, walks and closes a process snapshot. Neither test decodes names or builds a display model. Only the third path attempts separate metric reads. Comparing these paths measures the cost of specific operations, not equivalent finished tables. No app startup, UI speed, CPU consumption or RAM footprint was measured here.</p>
+<p><strong>Compatibility finding.</strong> A runtime probe for <code>SystemBasicProcessInformation</code> returned <code>0xC0000003</code> in all three runs. <a href="https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation">Microsoft documents availability from 26100.4770</a>, later than this host. Where available it can return names, PIDs, parents and sequence numbers without timing synchronization. It still needs a counter source. Benchmark it on a supported build before choosing a two-stage launch.</p>
+<h3>Reproduce the experiment</h3>
+<p>Windows x64, Rust MSVC 1.98.0, <code>windows-sys</code> 0.61.2. Each run rotates method order, discards five warm-up rounds and times 100 consecutive rounds per method. Pooled percentiles use nearest rank. The three run medians for NT were 8.789, 9.242 and 10.479 ms. Back-to-back calls favor warm caches. Do not extrapolate to wakeups or battery life at a one-second cadence.</p>
+<pre><code>Set-Location tools/snapshot-probe
+cargo test --locked
+cargo run --release --locked | Set-Content -Encoding ascii fresh.csv
+.\summarize.ps1 -Path .\fresh.csv
+.\summarize.ps1  # summarize the three supplied runs</code></pre>
+<p class="note">Open the <a href="tools/snapshot-probe/src/main.rs">probe</a>, <a href="tools/snapshot-probe/summarize.ps1">summary script</a> or original observations from <a href="tools/snapshot-probe/sample.csv">run 1</a>, <a href="tools/snapshot-probe/sample-2.csv">run 2</a> and <a href="tools/snapshot-probe/sample-3.csv">run 3</a>. Output contains counts, bytes and elapsed times only. Zero in a field irrelevant to a method means it was not collected.</p>
+</section>
+<section id="design"><small>05 / Technical design</small><h2>Keep expensive work out of the window</h2>
+<p><strong>Prototype Rust with Win32 common controls.</strong> This is a practical first choice for a Windows-only portable executable. Rust is already installed here, and the probe exercises the Windows bindings. The hypothesis is that one native window, a search edit and a virtual list will be enough. The experiment has not compared UI frameworks.</p>
+<p>C++ with the same controls is a credible alternative for a team fluent in C++. WPF offers faster layout iteration for a .NET team. GPUI is compelling for richer charts, but Argus <a href="https://github.com/Ray-lea/Argus">requires DirectX 11</a>. Check startup, device loss, remote sessions, accessibility and memory with the identical workload before adopting a custom renderer. Keep the collector independent of the window toolkit.</p>
+<h3>Data flow and refresh policy</h3>
+<ol>
+<li><strong>Start the UI and the sampler independently.</strong> Make the edit box usable before enumeration completes. Apply any text already entered to the first snapshot. Never block startup on settings locks, shell metadata, update checks or icons.</li>
+<li><strong>Publish a complete snapshot.</strong> One worker owns the query buffer. Publish timestamped, immutable rows with a generation number. Keep only the latest pending snapshot and coalesce notifications. Do not hold a shared lock during OS calls, sorting or painting.</li>
+<li><strong>Sort indices and preserve identity.</strong> Use a stable secondary key, restore selection, focus and top visible row by instance, and freeze order while a menu is open. For an exited selection, disable commands and show its exit. Avoid selecting a neighbor automatically.</li>
+<li><strong>Draw visible rows.</strong> With <a href="https://learn.microsoft.com/en-us/windows/win32/controls/list-view-controls-overview">LVS_OWNERDATA</a>, handle display requests from memory and implement sorting in the model. Redraw affected visible ranges. Bound both metadata workers and cache size. Discard delayed results when the instance or generation changes.</li>
+<li><strong>Sample on demand.</strong> Take a baseline immediately, try a second sample after 250 ms, then settle to 1 Hz. Measure real intervals. Suspend polling when minimized or session-locked, refresh immediately on return and reset deltas after gaps. Make gaps visible. Skip missed ticks rather than queueing catch-up work.</li>
+</ol>
+<h3>Which Windows data source?</h3>
+<div class="wrap"><table><thead><tr><th>Candidate</th><th>Reason to consider it</th><th>Limit and decision</th></tr></thead><tbody>
+<tr><th><a href="https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation">SystemProcessInformation</a></th><td>One native query can return many records with working set, PID and thread count. Best local enumeration time.</td><td>Microsoft warns the API can change. Its public layout reserves several timing fields. Isolate any <a href="https://ntdoc.m417z.com/system_process_information">community-documented fields</a>, validate offsets and lengths, cap retries and compare against documented APIs. Fall back on errors or incompatible layouts.</td></tr>
+<tr><th><a href="https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation">SystemBasicProcessInformation</a></th><td>Lightweight identity list, including an instance sequence. The <a href="https://ntdoc.m417z.com/system_information_class">community header reference</a> identifies class 252.</td><td>Detect support at runtime. Try only if a separate list stage measurably improves readiness. Never join delayed counters to a new PID occupant.</td></tr>
+<tr><th><a href="https://learn.microsoft.com/en-us/windows/win32/toolhelp/taking-a-snapshot-and-viewing-processes">Tool Help</a> and Win32 queries</th><td>Documented enumeration, <a href="https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes">process times</a> and <a href="https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo">memory</a>.</td><td>Implement this reference path first. Handle partial access explicitly. Benchmark bounded handle caching against opening on every tick.</td></tr>
+<tr><th><a href="https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-enumprocesses">EnumProcesses</a> or <a href="https://learn.microsoft.com/en-us/windows/win32/perfctrs/handling-duplicate-instance-names">PDH Process V2</a></th><td>PID enumeration or independent performance counter checks. V2 includes PID to disambiguate duplicate names.</td><td>IDs alone need enrichment. A PID still has a limited lifetime. Use counters for validation before considering them as the primary feed.</td></tr>
+<tr><th>ETW and hardware providers</th><td>Event streams can address short-lived activity that periodic polling misses.</td><td>Consider an explicitly enabled recording mode later. Argus documents <a href="https://github.com/Ray-lea/Argus/blob/main/docs/known-issues.md">network attribution, privileges and service latency</a>. Keep the base tool functional without these dependencies.</td></tr>
+</tbody></table></div>
+<h3>Define every number before drawing it</h3>
+<ul>
+<li><strong>Process CPU</strong> is the share of all logical processor time. Use <code>100 × Δ(kernel + user) / (elapsed × logical processors)</code> with identical time units. On 32 logical processors, a thread consuming one full processor for a second should read about 3.125%. This measures scheduled time, not useful work or clock speed. Suppress first, negative, stale and mismatched deltas. Confirm the sampling interval on low-activity tasks.</li>
+<li><strong>Machine CPU</strong> on one processor group is <code>100 × (1 − Δidle / Δ(kernel + user))</code>. Kernel includes idle. <a href="https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes">GetSystemTimes</a> is group-scoped above 64 processors. Require a group-aware source or mark this value unavailable there. Record the OS build because <a href="https://blogs.windows.com/windows-insider/2025/08/14/releasing-windows-11-build-26100-5061-to-the-release-preview-channel/">Microsoft changed Task Manager CPU reporting</a>.</li>
+<li><strong>Working set</strong> is resident memory and includes shared pages. Summing rows can count the same pages multiple times. <a href="https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex">Private commit</a> describes private committed memory, which may be nonresident. Use MiB and separate labels. Source machine-wide memory independently.</li>
+<li><strong>I/O</strong> from <a href="https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getprocessiocounters">GetProcessIoCounters</a> is process I/O accounting. Do not label it physical disk throughput. Delay disk and network columns until their counts can be explained and tested.</li>
+</ul>
+<h3>Prevent a fast mistake</h3>
+<p>Windows <a href="https://learn.microsoft.com/en-us/windows/win32/procthread/process-handles-and-identifiers">process IDs are lifetime-bound</a>. Store PID plus creation time for action-capable rows. If only a sequence number is known, establish a verified mapping before enabling actions. Show the executable, PID and available context. Use a minimal-rights handle, verify its creation time against the selected instance, check <a href="https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-isprocesscritical">critical status</a>, then act on that same handle. Reject self, critical, exited, inaccessible and unverifiable targets. Never retry blindly by PID.</p>
+<p>Offer <a href="https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close">a normal close</a> only for an identified application window. Recheck its owner and use a <a href="https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendmessagetimeoutw">bounded request</a> outside the UI thread. A timeout never triggers force end. For explicit force end, default to Cancel, warn about unsaved work and confirm completion asynchronously because <a href="https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-terminateprocess">termination can be pending</a>. Do not elevate on launch or record sensitive command lines.</p>
+</section>
+<section id="tests"><small>06 / Proposed acceptance tests</small><h2>Set a budget for the whole interaction</h2>
+<p>These are initial engineering targets, not achieved results. Start on a Windows 11 x64 SSD laptop with 4 cores, 8 logical processors, 8 GB RAM and 300–600 processes. Repeat on the current workstation and on a newer Windows build. Calibrate once against a real prototype before making public claims.</p>
+<div class="wrap"><table><thead><tr><th>Milestone</th><th>Proposed limit</th><th>Measurement rule</th></tr></thead><tbody>
+<tr><th>Searchable list</th><td>p95 ≤ 250 ms idle, ≤ 500 ms under load</td><td>New process, warm file cache, to a visible matching set with a typed character echoed. An empty shell fails. Record first launch after reboot separately.</td></tr>
+<tr><th>First useful CPU result</th><td>p95 ≤ 750 ms idle, ≤ 1.5 s loaded</td><td>Time from start to a valid second sample on a known busy test process. Also time complete rows for comparison to Argus.</td></tr>
+<tr><th>Filter, sort and select</th><td>Each p95 ≤ 50 ms idle, ≤ 100 ms loaded</td><td>Input to first correct visible frame. Repeat while scrolling, sorting by CPU and receiving snapshots.</td></tr>
+<tr><th>Visible cost at 1 Hz</th><td>≤ 5 ms CPU time per second on average, ≤ 25 MiB private commit</td><td>After warm-up, measure ten minutes on a stable desktop. Sum kernel and user CPU time across all app processes. Report working set and GPU separately.</td></tr>
+<tr><th>Minimized or locked</th><td>Zero recurring samples, ≤ 0.5 ms CPU time per second on average</td><td>Trace ten minutes per state. Exercise repeated restore, sleep, DPI changes and a two-hour churn test. Check handle counts and retained memory after settling.</td></tr>
+<tr><th>Distribution</th><td>≤ 3 MiB portable payload</td><td>Sum unpacked release files required on a clean supported system. Record dependencies, downloaded size and signing overhead separately.</td></tr>
+<tr><th>Correctness</th><td>Zero wrong targets, stale revivals or fabricated zeros</td><td>Replay PID reuse, denied access, delayed metadata, resets, sleep and exit during confirmation. Test actions only on disposable child fixtures.</td></tr>
+</tbody></table></div>
+<h3>Fair comparison protocol</h3>
+<ol>
+<li>Compare with Task Manager Details, FastTask, Argus list view and optionally Process Explorer. Match permissions, window size, DPI, refresh period, visible columns and theme where possible. Record differences and defaults including hidden services. Separate standard and elevated runs.</li>
+<li>On each machine, test idle and repeatable 75–85% total CPU load. Separately test disk contention and low available memory on a disposable test machine. Record observed load, power mode, refresh rate, Windows build, tool versions and process count. Do not disable security software.</li>
+<li>Alternate tool order across runs. Collect at least 50 launches and 100 interactions per tool and condition. Keep process-cold launches, post-reboot launches and restores separate. Publish all observations, failures, p50, p95 and maxima. Flag small samples rather than estimating tail behavior from six trials.</li>
+<li>Use <a href="https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps">QueryPerformanceCounter</a> for internal stages and external frame capture for user-facing timing. Log enumeration, delta calculation, sorting, publication and paint independently. Use <a href="https://learn.microsoft.com/en-us/troubleshoot/windows-server/support-tools/support-tools-xperf-wpa-wpr">WPR and WPA</a> to explain scheduling stalls, disk reads and CPU time in separate profiling runs. Keep traces private.</li>
+<li>Replay synthetic snapshots with 300, 1,000 and 5,000 rows to isolate UI cost. Include duplicate names, mixed scripts, right-to-left labels and long paths. Test keyboard-only use, Narrator, high contrast, 100–200% scaling and Remote Desktop. Synthetic rows do not simulate kernel enumeration.</li>
+</ol>
+</section>
+<section id="next"><small>07 / Development sequence</small><h2>What to build first</h2>
+<ol>
+<li><strong>Prove the list.</strong> Build a read-only native window, live search and a virtual table backed by deterministic replay. Simulate a two-second sampler stall. Verify that typing, scrolling and cancellation keep working.</li>
+<li><strong>Prove the numbers.</strong> Add documented Win32 collection and an isolated NT adapter. Compare time, coverage, private memory and handles at 1 Hz. Bracket reference reads with two samples of the same instance and verify monotonic counters fall between them. Check memory with tolerance because it can decrease. Test newer and older query capabilities.</li>
+<li><strong>Prove recovery.</strong> Add details and safe close, then confirmed force end behind identity tests. Ask six to eight Windows users to find a named window, identify a CPU-heavy duplicate and recover a disposable hung app. Counterbalance the tools. Record completion time, wrong selections, abandonment and confidence. Treat this as qualitative discovery.</li>
+<li><strong>Decide whether to expand.</strong> Compare loaded search and selection with the closest lightweight competitor. Keep a separate product only if users complete the task faster or more reliably within the resource targets. Consider a small in-memory recent-activity buffer next if users repeatedly miss spikes. Measure its cost and disclose its time window.</li>
+</ol>
+<aside><p><strong>First decision gate</strong> — Can a user type, find a row and keep the correct instance selected under load, without running a background service? Answer that before investing in charts, historical storage or system-wide integration.</p></aside>
+</section>
+<footer>Research snapshot · 15 December 2026 · Linked repositories can change. Measurements and proposals are distinguished above. &nbsp; <a href="#top">Back to top</a></footer>
+</main></body></html>

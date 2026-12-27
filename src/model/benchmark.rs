@@ -1,0 +1,153 @@
+use super::*;
+use std::hint::black_box;
+
+fn median_us(repeats: usize, mut run: impl FnMut()) -> f64 {
+    run();
+    let mut samples = [0.; 7];
+    for sample in &mut samples {
+        let start = Instant::now();
+        for _ in 0..repeats {
+            run();
+        }
+        *sample = start.elapsed().as_secs_f64() * 1e6 / repeats as f64;
+    }
+    samples.sort_unstable_by(f64::total_cmp);
+    samples[3]
+}
+
+#[test]
+#[ignore = "release benchmark, see README"]
+fn profile_alerts() {
+    for n in [300usize, 1_000, 5_000] {
+        let rows = (0..n)
+            .map(|i| Row {
+                cpu: Some(if i.is_multiple_of(137) { 5. } else { 0.1 }),
+                memory: Some(((i * 13 % 525) as u64) << 20),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        let limits = alerts::Limits {
+            cpu: Some(5),
+            memory_mib: Some(512),
+        };
+        let us = median_us(1_000_000 / n, || {
+            black_box(black_box(limits).count(black_box(&rows)));
+        });
+        println!(
+            "{n} rows, {} matches, {us:.3} us per alert count",
+            limits.count(&rows)
+        );
+    }
+}
+
+#[test]
+#[ignore = "release benchmark, see README"]
+fn profile_view() {
+    for n in [300usize, 1_000, 5_000] {
+        let names = [
+            "worker.exe",
+            "browser.exe",
+            "webview.exe",
+            "service.exe",
+            "host.exe",
+            "editor.exe",
+            "shell.exe",
+            "server.exe",
+        ];
+        let rows = (0..n)
+            .map(|i| {
+                let name = names[i % names.len()];
+                Row {
+                    key: Key {
+                        pid: 12345 + i as u32 * 4,
+                        born: 1,
+                    },
+                    name: name.into(),
+                    search: name.into(),
+                    memory: Some((i as u64 * 7919) % 10007),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let mut view = View {
+            snap: Some(Snapshot {
+                rows,
+                at: Instant::now(),
+                cpu: None,
+                ram: None,
+                fallback: false,
+            }),
+            ..Default::default()
+        };
+        let repeats = 60_000 / n;
+        let mut build = |frozen| {
+            view.set_frozen(frozen);
+            median_us(repeats, || {
+                view.snap.as_mut().unwrap().rows.rotate_left(1);
+                view.rebuild();
+                black_box(&view.order);
+            })
+        };
+        let normal = build(false);
+        let frozen = build(true);
+        let mut type_query = |query: &str, expected: usize| {
+            let elapsed = median_us(repeats, || {
+                for i in 1..=query.len() {
+                    view.filter.clear();
+                    view.filter.push_str(&query[..i]);
+                    view.refilter();
+                    black_box(&view.order);
+                }
+                assert_eq!(view.matches, expected);
+                view.filter.clear();
+                view.refilter();
+                black_box(&view.order);
+            });
+            assert_eq!(view.matches, n);
+            elapsed
+        };
+        let name = type_query("worker.exe", n.div_ceil(names.len()));
+        let pid = type_query("12345", 1);
+        view.filter = "worker.exe pid>=12345 mem<1mib".into();
+        let combined = median_us(repeats, || {
+            view.refilter();
+            black_box(&view.order);
+        });
+        assert_eq!(view.matches, n.div_ceil(names.len()));
+        // Measure the extra history work separately from collection and sorting.
+        let mut history = spikes::Log::default();
+        let snapshot = view.snap.as_mut().unwrap();
+        for (i, row) in snapshot.rows.iter_mut().enumerate() {
+            row.cpu = Some(((i * 197) % 101) as f64 / n as f64);
+        }
+        let interval = Duration::from_secs(1);
+        let history_us = median_us(repeats.max(100), || {
+            snapshot.at += interval;
+            history.record(black_box(snapshot), Some(interval));
+            black_box(&history);
+        });
+        // Isolate filter work from baseline capture, projection and painting.
+        // Every fourth process grows and all others keep their original reading.
+        for row in &mut snapshot.rows {
+            row.details = Some(Details {
+                handles: 0,
+                session: 1,
+                private_bytes: 32 << 20,
+            });
+        }
+        view.reset_baseline();
+        for row in view.snap.as_mut().unwrap().rows.iter_mut().step_by(4) {
+            row.details.as_mut().unwrap().private_bytes += 16 << 20;
+        }
+        view.filter = "privatedelta>=10mib".into();
+        view.rebuild();
+        let growth = median_us(repeats, || {
+            view.refilter();
+            black_box(&view.order);
+        });
+        assert_eq!(view.matches, n.div_ceil(4));
+        eprintln!(
+            "{n} rows (us)  rebuild {normal:.2}  frozen {frozen:.2}  name {name:.2}  PID {pid:.2}  combined pass {combined:.2}  growth pass {growth:.2}  CPU history {history_us:.2}"
+        );
+    }
+}

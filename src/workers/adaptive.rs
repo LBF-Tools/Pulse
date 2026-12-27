@@ -1,0 +1,602 @@
+use super::*;
+use crate::model::busy_percent;
+
+const SETTLE: Duration = Duration::from_secs(6);
+const QUIET_START: Duration = Duration::from_secs(3);
+const FOLLOW_UP: Duration = Duration::from_secs(2);
+const MAX_GAP: Duration = Duration::from_secs(5);
+const JUMP: f64 = 12.;
+// A wavering load must not keep an unattended window doing a full scan
+// every second. Allow an initial burst, then earn one scan per three seconds.
+const REFILL: Duration = Duration::from_secs(3);
+const CAPACITY: Duration = Duration::from_secs(6);
+const STABLE_FOR: Duration = Duration::from_secs(8);
+const STABLE_RANGE: f64 = 8.;
+
+// Track the whole range rather than consecutive differences so a gradual
+// climb cannot masquerade as a steady workload.
+struct HighLoad {
+    since: Instant,
+    min: f64,
+    max: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Reading {
+    pub cpu: (u64, u64),
+    pub available: u64,
+}
+
+// Probe once per second even when full process snapshots are spaced out.
+// The probe and the visible CPU deltas must never share a baseline.
+pub(super) struct Adaptive {
+    previous: Option<Reading>,
+    pub(super) load: Option<f64>,
+    active_until: Instant,
+    quiet_at: Option<Instant>,
+    recovery_limit: Option<f64>,
+    high: Option<HighLoad>,
+    pub slow: bool,
+    budget_at: Instant,
+    credit: Duration,
+    pub seconds: u64,
+}
+impl Adaptive {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            previous: None,
+            load: None,
+            active_until: now + SETTLE,
+            quiet_at: Some(now + QUIET_START),
+            recovery_limit: None,
+            high: None,
+            slow: false,
+            budget_at: now + SETTLE,
+            credit: CAPACITY,
+            seconds: 1,
+        }
+    }
+    pub fn wake(&mut self, now: Instant) {
+        self.quiet_at = None;
+        self.recovery_limit = None;
+        self.high = None;
+        self.active_until = now + SETTLE;
+        self.budget_at = self.active_until;
+        self.credit = CAPACITY;
+        self.seconds = 1;
+        self.slow = false;
+    }
+    // Apply the budget after updating the one-second activity model, so
+    // suppressed scans still contribute to the graph and pressure detection.
+    pub fn sample(
+        &mut self,
+        now: Instant,
+        last: Option<Instant>,
+        reading: Option<Reading>,
+    ) -> bool {
+        let before = self.load;
+        let drop = self
+            .previous
+            .zip(reading)
+            .map_or(0, |(a, b)| a.available.saturating_sub(b.available));
+        if !self.collect(now, last, reading) {
+            return false;
+        }
+        let urgent = drop >= 1024 * 1024 * 1024
+            || before
+                .zip(self.load)
+                .is_some_and(|(a, b)| b - a >= 25. || (a < 85. && b >= 85.));
+        if now >= self.budget_at {
+            self.credit = (self.credit + now.duration_since(self.budget_at)).min(CAPACITY);
+            self.budget_at = now;
+            if self.credit < REFILL
+                && !urgent
+                && last.is_some_and(|t| now.saturating_duration_since(t) < REFILL)
+            {
+                return false;
+            }
+            if last.is_some_and(|t| now.saturating_duration_since(t) < MAX_GAP) {
+                self.credit = self.credit.saturating_sub(REFILL);
+            }
+        }
+        self.seconds = if self.slow {
+            5
+        } else if self.credit < REFILL {
+            3
+        } else {
+            1
+        };
+        true
+    }
+    fn collect(&mut self, now: Instant, last: Option<Instant>, reading: Option<Reading>) -> bool {
+        let old = std::mem::replace(&mut self.previous, reading);
+        // The first valid probe establishes a baseline. Missing readings
+        // and any interaction cancel the shorter warm-up for this session.
+        if old.is_none() && reading.is_some() && self.quiet_at.is_some() {
+            self.active_until = now + SETTLE;
+            self.quiet_at = Some(now + QUIET_START);
+            return true;
+        }
+        let Some((prev, current)) = old.zip(reading) else {
+            self.load = None;
+            self.wake(now);
+            return true;
+        };
+        let Some(load) = busy_percent(prev.cpu, current.cpu) else {
+            self.load = None;
+            self.wake(now);
+            return true;
+        };
+        let before = self.load.replace(load);
+        let recovered = self
+            .recovery_limit
+            .take()
+            .is_some_and(|limit| load <= limit);
+        let memory_pressure = prev.available.saturating_sub(current.available) >= 256 * 1024 * 1024;
+        let leaving_high = self.slow && self.high.is_some() && load < 60.;
+        let steady = if load < 60. || memory_pressure {
+            self.high = None;
+            false
+        } else {
+            let fresh = || HighLoad {
+                since: now,
+                min: load,
+                max: load,
+            };
+            let band = self.high.get_or_insert_with(fresh);
+            band.min = band.min.min(load);
+            band.max = band.max.max(load);
+            if band.max - band.min > STABLE_RANGE {
+                *band = fresh();
+            }
+            now.saturating_duration_since(band.since) >= STABLE_FOR
+        };
+        let pressure = memory_pressure || leaving_high || (load >= 60. && !steady);
+        let jump = before.is_some_and(|v| load - v >= JUMP);
+        if pressure || jump || load >= 15. {
+            self.quiet_at = None;
+        } else if self.quiet_at.is_some_and(|at| now >= at) {
+            self.quiet_at = None;
+            self.active_until = now;
+        }
+        if pressure || jump {
+            // Only an isolated, moderate jump from slow mode is eligible.
+            // Any input, F5, new spike or missing counter cancels recovery.
+            if self.slow && !pressure {
+                self.recovery_limit = before.map(|v| v + JUMP / 2.);
+            }
+            self.active_until = self.active_until.max(now + FOLLOW_UP);
+            self.slow = false;
+        } else if recovered {
+            // The transition itself still publishes this follow-up scan.
+            self.active_until = now;
+        }
+        let entering = !self.slow && now >= self.active_until;
+        self.slow = now >= self.active_until;
+        // Publish one complete reading on each transition, including the
+        // very first slow tick. Thereafter skip only the intervening ones.
+        !self.slow || entering || last.is_none_or(|t| now.saturating_duration_since(t) >= MAX_GAP)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample(i: u64) -> Reading {
+        Reading {
+            cpu: (i * 80, i * 100),
+            available: 1024 * 1024 * 1024,
+        }
+    }
+    fn quiet(t: Instant) -> Adaptive {
+        let mut a = Adaptive::new(t);
+        for i in 0..=6 {
+            let at = t + Duration::from_secs(i);
+            assert!(a.collect(at, at.checked_sub(Duration::from_secs(1)), Some(sample(i))));
+            assert_eq!(a.slow, i == 6);
+        }
+        a
+    }
+    #[test]
+    fn quiet_launch_keeps_probes_and_preserves_input_grace() {
+        let t = Instant::now();
+        for case in 0..6 {
+            let mut a = Adaptive::new(t);
+            let mut last = None;
+            let mut scans = vec![];
+            let mut idle = 0;
+            for i in 0..=13 {
+                let now = t + Duration::from_secs(i);
+                if case == 1 && i == 2 {
+                    a.wake(now);
+                }
+                let load = match (case, i) {
+                    (2, 2) => 15,
+                    (3, 2) => 14,
+                    (_, 1) => 1,
+                    _ => 4,
+                };
+                if i > 0 {
+                    idle += 100 - load;
+                }
+                let mut reading = Reading {
+                    cpu: (idle, i * 100),
+                    ..sample(i)
+                };
+                if case == 4 && i == 2 {
+                    reading.available /= 2;
+                }
+                if a.collect(now, last, (!(case == 5 && i == 2)).then_some(reading)) {
+                    scans.push(i);
+                    last = Some(now);
+                }
+                assert!(now.duration_since(last.unwrap()) < MAX_GAP);
+            }
+            if case == 0 {
+                assert_eq!(scans, [0, 1, 2, 3, 8, 13]);
+            } else {
+                assert!(scans.starts_with(&[0, 1, 2, 3, 4, 5, 6]));
+            }
+            if case == 1 {
+                assert!(scans.contains(&8));
+            }
+        }
+    }
+    #[test]
+    fn quiet_skips_only_four_then_collects() {
+        let t = Instant::now();
+        let mut a = quiet(t);
+        for i in 7..=11 {
+            assert_eq!(
+                a.collect(
+                    t + Duration::from_secs(i),
+                    Some(t + SETTLE),
+                    Some(sample(i))
+                ),
+                i == 11
+            );
+        }
+        assert!(a.slow);
+    }
+    #[test]
+    fn spikes_and_missing_counters_wake_on_next_probe() {
+        let t = Instant::now();
+        for reading in [
+            Some(Reading {
+                cpu: (540, 700),
+                ..sample(7)
+            }),
+            Some(Reading {
+                available: 700 * 1024 * 1024,
+                ..sample(7)
+            }),
+            None,
+            Some(sample(6)),
+        ] {
+            let mut a = quiet(t);
+            assert!(a.collect(t + Duration::from_secs(7), Some(t + SETTLE), reading));
+            assert!(!a.slow);
+        }
+    }
+    #[test]
+    fn interaction_restarts_grace_period() {
+        let t = Instant::now();
+        let mut a = quiet(t);
+        a.wake(t + Duration::from_secs(7));
+        for i in 7..13 {
+            assert!(a.collect(
+                t + Duration::from_secs(i),
+                Some(t + SETTLE),
+                Some(sample(i))
+            ));
+            assert!(!a.slow);
+        }
+    }
+    #[test]
+    fn stable_high_load_backs_off_but_still_checks_every_second() {
+        let t = Instant::now();
+        let mut a = Adaptive::new(t);
+        let mut last = None;
+        let mut scans = vec![];
+        for i in 0..=60 {
+            let now = t + Duration::from_secs(i);
+            let r = Reading {
+                cpu: (i * 30, i * 100),
+                ..sample(i)
+            };
+            if a.collect(now, last, Some(r)) {
+                scans.push(i);
+                last = Some(now);
+            }
+            assert!(now.duration_since(last.unwrap()) < MAX_GAP);
+        }
+        assert_eq!(
+            scans,
+            (0..=10).chain((15..=60).step_by(5)).collect::<Vec<_>>()
+        );
+        assert!(a.slow);
+    }
+
+    #[test]
+    fn stable_high_load_reacts_to_changes_and_memory_pressure() {
+        let t = Instant::now();
+        for (next, mem) in [(79, 1024), (61, 1024), (59, 1024), (70, 768)] {
+            let mut a = Adaptive::new(t);
+            let mut last = None;
+            let mut idle = 0;
+            for i in 0..=12 {
+                let now = t + Duration::from_secs(i);
+                if i > 0 {
+                    idle += if i == 12 { 100 - next } else { 30 };
+                }
+                let reading = Reading {
+                    cpu: (idle, 100 * i),
+                    available: if i == 12 {
+                        mem * 1024 * 1024
+                    } else {
+                        1024 * 1024 * 1024
+                    },
+                };
+                let scan = a.collect(now, last, Some(reading));
+                if scan {
+                    last = Some(now);
+                }
+                if i == 11 {
+                    assert!(a.slow && !scan);
+                }
+                if i == 12 {
+                    assert!(!a.slow && scan);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn varying_high_load_keeps_requesting_full_scans() {
+        let t = Instant::now();
+        let mut a = Adaptive::new(t);
+        let mut idle = 0;
+        for i in 0..40 {
+            if i > 0 {
+                idle += 35 - (i % 10) * 3;
+            }
+            let r = Reading {
+                cpu: (idle, i * 100),
+                ..sample(i)
+            };
+            assert!(a.collect(t + Duration::from_secs(i), Some(t), Some(r)));
+            assert!(!a.slow);
+        }
+    }
+
+    #[test]
+    fn recovered_spike_gets_a_follow_up_and_returns_to_slow_mode() {
+        let t = Instant::now();
+        let mut a = quiet(t);
+        let mut last = t + SETTLE;
+        let mut scans = Vec::new();
+        for i in 7..=14 {
+            let now = t + Duration::from_secs(i);
+            let reading = Reading {
+                cpu: (i * 80 - 20, i * 100),
+                ..sample(i)
+            };
+            if a.collect(now, Some(last), Some(reading)) {
+                scans.push(i);
+                last = now;
+            }
+        }
+        assert_eq!(scans, [7, 8, 13]);
+    }
+
+    #[test]
+    fn recovery_never_shortens_input_or_sustained_load() {
+        let t = Instant::now();
+        for (load, available, input, expected_slow) in [
+            (26, sample(8).available, false, true),
+            (27, sample(8).available, false, false),
+            (40, sample(8).available, false, false),
+            (65, sample(8).available, false, false),
+            (20, 600 * 1024 * 1024, false, false),
+            (20, sample(8).available, true, false),
+        ] {
+            let mut a = quiet(t);
+            let spike = t + Duration::from_secs(7);
+            let r = Reading {
+                cpu: (540, 700),
+                ..sample(7)
+            };
+            assert!(a.collect(spike, Some(t + SETTLE), Some(r)));
+            if input {
+                a.wake(spike + Duration::from_millis(500));
+            }
+            let next = Reading {
+                cpu: (640 - load, 800),
+                available,
+            };
+            assert!(a.collect(spike + Duration::from_secs(1), Some(spike), Some(next)));
+            assert_eq!(a.slow, expected_slow);
+        }
+    }
+
+    #[test]
+    fn high_cpu_and_memory_pressure_keep_both_follow_ups() {
+        let t = Instant::now();
+        for (idle, available) in [(520, sample(7).available), (540, 768 * 1024 * 1024)] {
+            let mut a = quiet(t);
+            let mut last = t + SETTLE;
+            for i in 0..=2 {
+                let now = t + Duration::from_secs(7 + i);
+                let r = Reading {
+                    cpu: (idle + i * 80, 700 + i * 100),
+                    available,
+                };
+                assert!(a.collect(now, Some(last), Some(r)));
+                assert_eq!(a.slow, i == 2);
+                last = now;
+            }
+        }
+    }
+
+    #[test]
+    fn spike_cannot_shorten_the_interaction_window() {
+        let t = Instant::now();
+        let mut a = quiet(t);
+        a.wake(t + Duration::from_secs(7));
+        for i in 7..=13 {
+            let now = t + Duration::from_secs(i);
+            let reading = Reading {
+                cpu: (i * 80 - 20, i * 100),
+                ..sample(i)
+            };
+            assert!(a.collect(now, now.checked_sub(Duration::from_secs(1)), Some(reading)));
+            assert_eq!(a.slow, i == 13);
+        }
+    }
+
+    #[test]
+    fn noisy_load_limits_queries_but_never_skips_an_interaction_or_emergency() {
+        let start = Instant::now();
+        let mut a = Adaptive::new(start);
+        let mut last = None;
+        let mut idle = 0;
+        let mut scans = vec![];
+        for i in 0..=60 {
+            let at = start + Duration::from_secs(i);
+            if i > 0 {
+                idle += if i % 2 == 0 { 30 } else { 19 };
+            }
+            let reading = Reading {
+                cpu: (idle, 100 * i),
+                available: 4 << 30,
+            };
+            if a.sample(at, last, Some(reading)) {
+                last = Some(at);
+                scans.push(i);
+            }
+            assert!(at.duration_since(last.unwrap()) < REFILL);
+        }
+        assert!(scans.len() <= 26);
+        assert_eq!(a.seconds, 3);
+        let at = start + Duration::from_secs(61);
+        assert!(a.sample(
+            at,
+            last,
+            Some(Reading {
+                cpu: (idle + 1, 6100),
+                available: 4 << 30
+            })
+        ));
+        assert!(a.sample(
+            at + Duration::from_secs(1),
+            Some(at),
+            Some(Reading {
+                cpu: (idle + 15, 6200),
+                available: 2 << 30
+            })
+        ));
+        a.wake(at + Duration::from_secs(1));
+        assert_eq!(a.seconds, 1);
+        assert!(a.sample(
+            at + Duration::from_secs(2),
+            Some(at + Duration::from_secs(1)),
+            Some(Reading {
+                cpu: (idle + 32, 6300),
+                available: 2 << 30
+            })
+        ));
+    }
+
+    #[test]
+    fn quiet_budget_keeps_five_second_gap_and_first_spike() {
+        let t = Instant::now();
+        let mut a = Adaptive::new(t);
+        let mut last = None;
+        let mut scans = vec![];
+        for i in 0..=17 {
+            let now = t + Duration::from_secs(i);
+            let mut r = sample(i);
+            if i == 17 {
+                r.cpu.0 -= 12;
+            }
+            if a.sample(now, last, Some(r)) {
+                scans.push(i);
+                last = Some(now);
+            }
+        }
+        assert_eq!(scans, [0, 1, 2, 3, 4, 5, 6, 11, 16, 17]);
+        assert_eq!(a.seconds, 1);
+    }
+
+    // Use tools/record-load.ps1 first. Run all policies against the same
+    // counter sequence with no desktop or wall-clock dependency during replay.
+    #[test]
+    #[ignore]
+    fn replay_load() {
+        let path = std::env::var_os("PULSE_LOAD_TRACE")
+            .unwrap_or_else(|| "artifacts/system-load.txt".into());
+        let data = std::fs::read_to_string(path).expect("run tools/record-load.ps1 first");
+        let trace: Vec<_> = data
+            .lines()
+            .map(|line| {
+                let fields: Vec<u64> = line
+                    .split_whitespace()
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                let [idle, total, available] = fields[..] else {
+                    panic!("expected three aggregate counters")
+                };
+                Reading {
+                    cpu: (idle, total),
+                    available,
+                }
+            })
+            .collect();
+        assert!(trace.len() > 6);
+        let start = Instant::now();
+        for budget in [false, true] {
+            let mut a = Adaptive::new(start);
+            let mut last = None;
+            let mut scans = 0;
+            for (i, &r) in trace.iter().enumerate() {
+                let now = start + Duration::from_secs(i as u64);
+                let due = if budget {
+                    a.sample(now, last, Some(r))
+                } else {
+                    a.collect(now, last, Some(r))
+                };
+                if due {
+                    scans += 1;
+                    last = Some(now);
+                }
+                assert!(now.duration_since(last.unwrap()) < MAX_GAP);
+            }
+            eprintln!(
+                "budget = {budget}: {scans} scans across {} probes",
+                trace.len()
+            );
+        }
+    }
+    #[test]
+    fn quiet_minute_limits_scans_and_reacts_to_an_intervening_spike() {
+        let t = Instant::now();
+        let mut policy = quiet(t);
+        let mut last = t + SETTLE;
+        let mut scans = vec![];
+        for i in 7..=66 {
+            let now = t + Duration::from_secs(i);
+            if policy.collect(now, Some(last), Some(sample(i))) {
+                scans.push(i);
+                last = now;
+            }
+        }
+        assert_eq!(scans, (11..=66).step_by(5).collect::<Vec<_>>());
+        // Exactly 12 percentage points above the previous 20% reading.
+        let spike = Reading {
+            cpu: (66 * 80 + 68, 6700),
+            ..sample(67)
+        };
+        assert!(policy.collect(t + Duration::from_secs(67), Some(last), Some(spike)));
+        assert!(!policy.slow);
+    }
+}

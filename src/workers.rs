@@ -1,0 +1,588 @@
+use crate::{
+    actions,
+    collect::{Collector, SystemSample},
+    model::{Key, Row, Snapshot},
+};
+use std::{
+    sync::{
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        Arc, Mutex, OnceLock,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::HWND,
+    UI::WindowsAndMessaging::{PostMessageW, WM_APP},
+};
+
+mod adaptive;
+use adaptive::Adaptive;
+use adaptive::Reading;
+
+pub const SAMPLE: u32 = WM_APP + 1;
+pub const DONE: u32 = WM_APP + 2;
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Pace {
+    Auto,
+    Live,
+    Eco,
+    Manual,
+}
+impl Pace {
+    pub fn effective(self, active: bool) -> Self {
+        if self == Self::Auto && !active {
+            Self::Eco
+        } else {
+            self
+        }
+    }
+    pub fn period(self) -> Option<Duration> {
+        match self {
+            Self::Auto | Self::Live => Some(Duration::from_secs(1)),
+            Self::Eco => Some(Duration::from_secs(5)),
+            Self::Manual => None,
+        }
+    }
+}
+pub enum Control {
+    Set(Option<Pace>),
+    Io(bool),
+    CheckWindows(bool),
+    StartIcons(Box<dyn FnOnce() + Send>),
+    Interact,
+    Refresh,
+}
+use crate::{
+    actions::scheduling::{self, Settings},
+    gpu,
+};
+pub enum Request {
+    Adapters(std::sync::Weak<()>),
+    Gpu(std::sync::Weak<()>, Arc<gpu::Adapter>, Option<Key>),
+    Suspend(Key),
+    Threads(std::sync::Weak<Key>),
+    Image(std::sync::Weak<Key>),
+    Command(std::sync::Weak<Key>),
+    Windows(std::sync::Weak<()>),
+    Sessions(std::sync::Weak<()>),
+    Scheduling(std::sync::Weak<Key>, Option<(Settings, Settings)>),
+    Catalog(std::sync::Weak<crate::catalog::Kind>),
+    ServiceHost(std::sync::Weak<(String, Key)>),
+    ShowStartupItem(String),
+    Network(std::sync::Weak<Key>),
+    StartupApps,
+    Owners(std::sync::Weak<std::path::PathBuf>),
+    Traffic(u64),
+    StopTraffic,
+    System(u64, bool),
+    Watch(Key, u64),
+    Path(Key),
+    CopyPath(Key),
+    Reveal(Key),
+    Launch(actions::launch::Launch, Sender<actions::launch::Outcome>),
+    Close(crate::desktops::Target, String),
+    End(Key),
+}
+pub enum Reply {
+    Adapters(Arc<()>, Vec<gpu::Adapter>),
+    Gpu(Arc<()>, Result<gpu::Sample, &'static str>),
+    Windows(Arc<()>, Option<Vec<crate::desktops::Window>>),
+    WindowClose(&'static str),
+    Sessions(Arc<()>, Option<Vec<crate::sessions::Session>>),
+    Command(Arc<Key>, Result<String, &'static str>),
+    Threads(Arc<Key>, actions::threads::Report),
+    Image(Arc<Key>, Result<Box<actions::image::Info>, &'static str>),
+    Suspended(Result<actions::suspension::Suspension, &'static str>),
+    Scheduling(Arc<Key>, Result<Settings, &'static str>),
+    Catalog(Arc<crate::catalog::Kind>, crate::catalog::Inventory),
+    ServiceHost(Arc<(String, Key)>, Result<(), &'static str>),
+    Network(Arc<Key>, crate::network::Outcome),
+    Owners(Arc<std::path::PathBuf>, crate::owners::Outcome),
+    Traffic(u64, crate::watch::traffic::Sample),
+    System(
+        u64,
+        Instant,
+        SystemSample,
+        Option<Vec<crate::watch::cpus::Times>>,
+    ),
+    Watch(Key, u64, Result<crate::watch::Reading, &'static str>),
+    Path(Key, Result<String, &'static str>),
+    CopyPath(Key, Result<String, &'static str>),
+    Action(&'static str),
+}
+pub struct Sample {
+    pub manual: bool,
+    pub started: Instant,
+    pub snapshot: Option<Snapshot>,
+    pub interval: Option<Duration>,
+    pub auto_seconds: u64,
+    pub between: Vec<GraphPoint>,
+}
+pub type GraphPoint = (Instant, Option<f64>, Option<f64>);
+pub fn memory_percent(ram: Option<(u64, u64)>) -> Option<f64> {
+    ram.filter(|&(free, total)| total > 0 && free <= total)
+        .map(|(free, total)| 100.0 * (1. - free as f64 / total as f64))
+}
+// A scan's per-process counters always span the complete scan interval.
+// For the graph, use the CPU delta since the latest intermediate probe.
+fn graph_cpu(
+    now: Instant,
+    between: &mut Vec<GraphPoint>,
+    scan_cpu: Option<f64>,
+    probe_cpu: Option<f64>,
+) -> Option<f64> {
+    let Some(&(at, load, _)) = between.last() else {
+        return scan_cpu;
+    };
+    let dt = now.saturating_duration_since(at);
+    if dt < Duration::from_millis(50) {
+        // An input event can request a full scan just after a probe.
+        between.pop();
+        load
+    } else if dt < Duration::from_secs(8) {
+        probe_cpu
+    } else {
+        None
+    }
+}
+impl SystemSample {
+    fn activity(self) -> Option<Reading> {
+        Some(Reading {
+            cpu: self.cpu?,
+            available: self.ram?.0,
+        })
+    }
+}
+type Slot = Arc<Mutex<Option<Sample>>>;
+pub struct Workers {
+    pub sample: Slot,
+    pub spare: Arc<Mutex<Vec<Row>>>,
+    pub control: Sender<Control>,
+    hwnd: Arc<OnceLock<usize>>,
+    actions: Option<ActionWorker>,
+}
+struct ActionWorker {
+    request: Sender<Request>,
+    reply: Receiver<Reply>,
+}
+impl Workers {
+    pub fn start(initial_mode: Option<Pace>) -> Self {
+        let hwnd = Arc::new(OnceLock::new());
+        let address = hwnd.clone();
+        let (control, commands) = mpsc::channel();
+        let sample: Slot = Arc::default();
+        let write = sample.clone();
+        let spare: Arc<Mutex<Vec<Row>>> = Arc::default();
+        let recycle = spare.clone();
+        thread::spawn(move || {
+            let mut source = Collector::default();
+            let mut mode = initial_mode;
+            let mut check_windows = false;
+            let mut adaptive = Adaptive::new(Instant::now());
+            let mut between = Vec::<GraphPoint>::new();
+            let mut last = None::<Instant>;
+            let mut last_scan = None::<Instant>;
+            let mut initial = true;
+            // No deadline means the worker sleeps until a command arrives.
+            // Unlike a pause, Manual retains counters for consecutive F5 samples.
+            let mut due = mode.and_then(Pace::period).map(|_| Instant::now());
+            loop {
+                let command = match due {
+                    None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(at) => commands.recv_timeout(at.saturating_duration_since(Instant::now())),
+                };
+                match command {
+                    Ok(Control::Set(next)) => {
+                        if next == mode {
+                            continue;
+                        }
+                        let resumed = mode.and_then(Pace::period).is_none();
+                        mode = next;
+                        adaptive = Adaptive::new(Instant::now());
+                        between.clear();
+                        match next.and_then(Pace::period) {
+                            None => {
+                                due = None;
+                                if next.is_none() {
+                                    source.reset();
+                                    initial = true;
+                                    last = None;
+                                }
+                            }
+                            Some(_) if resumed => due = Some(Instant::now()),
+                            Some(period) if !initial => due = last.map(|at| at + period),
+                            // Preserve the short second reading on a rate change.
+                            Some(_) => {}
+                        }
+                        continue;
+                    }
+                    Ok(Control::StartIcons(load)) => {
+                        // Thread creation can block under load. Keep it off
+                        // the UI thread and run extraction independently.
+                        let _ = thread::Builder::new().spawn(load);
+                        continue;
+                    }
+                    Ok(Control::CheckWindows(enabled)) => {
+                        if enabled && !check_windows && mode.and_then(Pace::period).is_some() {
+                            adaptive.wake(Instant::now());
+                            due = Some(
+                                last.map_or_else(Instant::now, |t| t + Duration::from_millis(150)),
+                            );
+                        }
+                        check_windows = enabled;
+                        continue;
+                    }
+                    Ok(Control::Io(active)) => {
+                        source.enable_io(active);
+                        continue;
+                    }
+                    Ok(Control::Interact) => {
+                        if mode == Some(Pace::Auto) {
+                            if adaptive.seconds > 1 {
+                                due =
+                                    Some(last.map_or_else(Instant::now, |t| {
+                                        t + Duration::from_millis(150)
+                                    }));
+                            }
+                            adaptive.wake(Instant::now());
+                        }
+                        continue;
+                    }
+                    Ok(Control::Refresh) => {
+                        if mode.is_some() {
+                            adaptive.wake(Instant::now());
+                            due = Some(
+                                last.map_or_else(Instant::now, |t| t + Duration::from_millis(150)),
+                            );
+                        }
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+                let start = Instant::now();
+                let pace = mode.unwrap();
+                let system = SystemSample::read();
+                if pace == Pace::Auto && !adaptive.sample(start, last, system.activity()) {
+                    // Retain the intermediate readings without waking the UI.
+                    // A five-second gap contains at most four one-second probes.
+                    between.push((start, adaptive.load, memory_percent(system.ram)));
+                    due = Some(start + Duration::from_secs(1));
+                    continue;
+                }
+                let rows = std::mem::take(&mut *recycle.lock().unwrap());
+                checkpoint!("scan");
+                let mut snap = source.scan(rows, system);
+                checkpoint!("scanned");
+                // Use collector timestamps, even if the UI skips a pending packet.
+                let interval = snap.as_ref().and_then(|s| {
+                    let prev = last_scan.replace(s.at)?;
+                    last?;
+                    let dt = s.at.saturating_duration_since(prev);
+                    (Duration::from_millis(50)..Duration::from_secs(8))
+                        .contains(&dt)
+                        .then_some(dt)
+                });
+                if let Some(s) = snap.as_mut() {
+                    if check_windows {
+                        crate::collect::flag_unresponsive(&mut s.rows);
+                    }
+                    s.cpu = graph_cpu(start, &mut between, s.cpu, adaptive.load);
+                } else {
+                    adaptive.wake(start);
+                    between.clear();
+                }
+                let notify = write
+                    .lock()
+                    .unwrap()
+                    .replace(Sample {
+                        manual: pace == Pace::Manual,
+                        started: start,
+                        snapshot: snap,
+                        interval,
+                        between: std::mem::take(&mut between),
+                        auto_seconds: adaptive.seconds,
+                    })
+                    .is_none();
+                // Before attach, leave the first sample in the slot. The UI
+                // consumes it after attaching, before showing the window.
+                if notify {
+                    if let Some(&window) = address.get() {
+                        unsafe {
+                            PostMessageW(window as HWND, SAMPLE, 0, 0);
+                        }
+                    }
+                }
+                initial = last.is_none();
+                last = Some(start);
+                due = pace.period().map(|period| {
+                    let step = if initial {
+                        Duration::from_millis(250)
+                    } else {
+                        period
+                    };
+                    let now = Instant::now();
+                    if start + step <= now {
+                        now + step
+                    } else {
+                        start + step
+                    }
+                });
+            }
+        });
+        Self {
+            sample,
+            spare,
+            control,
+            hwnd,
+            actions: None,
+        }
+    }
+    pub fn attach(&self, hwnd: HWND) {
+        self.hwnd
+            .set(hwnd as usize)
+            .expect("window already attached");
+    }
+    pub fn request(&mut self, request: Request) {
+        let worker = self.actions.get_or_insert_with(|| {
+            ActionWorker::start(*self.hwnd.get().expect("window not attached") as HWND)
+        });
+        let _ = worker.request.send(request);
+    }
+    pub fn reply(&self) -> Option<Reply> {
+        self.actions.as_ref()?.reply.try_recv().ok()
+    }
+}
+impl ActionWorker {
+    fn start(hwnd: HWND) -> Self {
+        let address = hwnd as usize;
+        let (request, work) = mpsc::channel();
+        let (send, reply) = mpsc::channel();
+        thread::spawn(move || {
+            let mut traffic = None;
+            let mut inspections = None;
+            while let Ok(req) = work.recv() {
+                let result = match req {
+                    Request::Adapters(id) => {
+                        let Some(id) = id.upgrade() else { continue };
+                        Reply::Adapters(id, gpu::enumerate())
+                    }
+                    Request::Launch(job, reply) => {
+                        let _ = reply.send(job.start());
+                        continue;
+                    }
+                    Request::Windows(id) => {
+                        let Some(id) = id.upgrade() else { continue };
+                        Reply::Windows(id, crate::desktops::enumerate())
+                    }
+                    Request::Sessions(id) => {
+                        let Some(id) = id.upgrade() else { continue };
+                        Reply::Sessions(id, crate::sessions::enumerate())
+                    }
+                    Request::Command(id) => {
+                        let Some(id) = id.upgrade() else { continue };
+                        let result = actions::command::read(*id);
+                        Reply::Command(id, result)
+                    }
+                    Request::Threads(token) => {
+                        // WCT calls are synchronous and can stall inside Windows. Keep them
+                        // off both the sampler and the worker handling process actions.
+                        let inbox = inspections.get_or_insert_with(|| {
+                            let (tx, rx) = mpsc::channel::<std::sync::Weak<Key>>();
+                            let out = send.clone();
+                            thread::spawn(move || {
+                                while let Ok(token) = rx.recv() {
+                                    if token.strong_count() == 0 {
+                                        continue;
+                                    }
+                                    let result = actions::threads::read(&token);
+                                    if let Some(id) = token.upgrade() {
+                                        if out.send(Reply::Threads(id, result)).is_err() {
+                                            break;
+                                        }
+                                        unsafe {
+                                            PostMessageW(address as HWND, DONE, 0, 0);
+                                        }
+                                    }
+                                }
+                            });
+                            tx
+                        });
+                        let _ = inbox.send(token);
+                        continue;
+                    }
+                    Request::Image(id) => {
+                        let Some(id) = id.upgrade() else { continue };
+                        let result = actions::image::inspect(*id);
+                        Reply::Image(id, result)
+                    }
+                    Request::Suspend(key) => Reply::Suspended(actions::suspension::suspend(key)),
+                    Request::Gpu(id, adapter, key) => {
+                        let Some(id) = id.upgrade() else { continue };
+                        Reply::Gpu(id, adapter.sample(key))
+                    }
+                    Request::Scheduling(id, change) => {
+                        let Some(id) = id.upgrade() else { continue };
+                        let result = match change {
+                            None => scheduling::read(*id),
+                            Some((before, after)) => scheduling::apply(*id, before, after),
+                        };
+                        Reply::Scheduling(id, result)
+                    }
+                    Request::Catalog(request) => {
+                        let Some(token) = request.upgrade() else {
+                            continue;
+                        };
+                        let inventory = crate::catalog::read(*token);
+                        Reply::Catalog(token, inventory)
+                    }
+                    Request::ServiceHost(request) => {
+                        let Some(token) = request.upgrade() else {
+                            continue;
+                        };
+                        let result = crate::catalog::verify_host(&token.0, token.1);
+                        Reply::ServiceHost(token, result)
+                    }
+                    Request::ShowStartupItem(path) => {
+                        Reply::Action(actions::reveal_file(&path).unwrap_or_else(|e| e))
+                    }
+                    Request::StartupApps => {
+                        Reply::Action(actions::startup_apps().unwrap_or_else(|e| e))
+                    }
+                    Request::Network(target) => {
+                        let Some(id) = target.upgrade() else {
+                            continue;
+                        };
+                        let result = crate::network::read(*id);
+                        Reply::Network(id, result)
+                    }
+                    Request::Owners(target) => {
+                        let Some(path) = target.upgrade() else {
+                            continue;
+                        };
+                        let result = crate::owners::find(&path);
+                        Reply::Owners(path, result)
+                    }
+                    Request::Traffic(token) => {
+                        let source = traffic.get_or_insert_with(crate::watch::traffic::Source::new);
+                        Reply::Traffic(token, source.read())
+                    }
+                    Request::StopTraffic => {
+                        traffic = None;
+                        continue;
+                    }
+                    Request::System(token, grid) => {
+                        let at = Instant::now();
+                        let sample = SystemSample::read();
+                        let cores = if grid {
+                            crate::watch::cpus::read(sample.cores)
+                        } else {
+                            None
+                        };
+                        Reply::System(token, at, sample, cores)
+                    }
+                    Request::Watch(k, token) => Reply::Watch(k, token, crate::watch::read(k)),
+                    Request::Path(k) => Reply::Path(k, actions::path(k)),
+                    Request::CopyPath(k) => Reply::CopyPath(k, actions::path(k)),
+                    Request::Reveal(k) => Reply::Action(actions::reveal(k).unwrap_or_else(|e| e)),
+                    Request::Close(window, title) => {
+                        Reply::WindowClose(actions::close(window, &title).unwrap_or_else(|e| e))
+                    }
+                    Request::End(k) => Reply::Action(actions::end(k).unwrap_or_else(|e| e)),
+                };
+                if send.send(result).is_err() {
+                    break;
+                }
+                unsafe {
+                    PostMessageW(address as HWND, DONE, 0, 0);
+                }
+            }
+        });
+        Self { request, reply }
+    }
+}
+
+#[test]
+fn graph_preserves_one_second_spikes_and_merges_immediate_wakes() {
+    let t = Instant::now();
+    let mut points = vec![];
+    assert_eq!(graph_cpu(t, &mut points, Some(12.), None), Some(12.));
+    for i in 1..=4 {
+        points.push((
+            t + Duration::from_secs(i),
+            Some(20.),
+            memory_percent(Some((3, 4))),
+        ));
+    }
+    assert_eq!(
+        graph_cpu(
+            t + Duration::from_secs(5),
+            &mut points,
+            Some(30.),
+            Some(70.)
+        ),
+        Some(70.)
+    );
+    assert_eq!(points.len(), 4);
+    assert_eq!(points[0].2, Some(25.));
+    assert_eq!(
+        graph_cpu(
+            t + Duration::from_millis(4010),
+            &mut points,
+            Some(22.),
+            None
+        ),
+        Some(20.)
+    );
+    assert_eq!(points.len(), 3);
+    assert_eq!(
+        graph_cpu(t + Duration::from_secs(12), &mut points, None, Some(99.)),
+        None
+    );
+}
+
+#[test]
+fn manual_worker_takes_one_sample_and_waits_for_another_request() {
+    let worker = Workers::start(Some(Pace::Manual));
+    let take = || {
+        let start = Instant::now();
+        loop {
+            if let Some(packet) = worker.sample.lock().unwrap().take() {
+                return packet;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "sampler did not wake"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    worker.control.send(Control::Refresh).unwrap();
+    let first = take();
+    assert!(first.manual && first.snapshot.is_some() && first.interval.is_none());
+    // Neither enabling the window check nor interacting may schedule the
+    // normal second reading (250 ms) while the table is held.
+    worker.control.send(Control::CheckWindows(true)).unwrap();
+    worker.control.send(Control::CheckWindows(false)).unwrap();
+    worker.control.send(Control::Interact).unwrap();
+    thread::sleep(Duration::from_millis(400));
+    assert!(worker.sample.lock().unwrap().is_none());
+    worker.control.send(Control::Refresh).unwrap();
+    let next = take();
+    assert!(next.manual && next.snapshot.is_some() && next.interval.is_some());
+    worker.control.send(Control::Set(Some(Pace::Live))).unwrap();
+    assert!(!take().manual);
+}
+
+#[test]
+fn refresh_policy() {
+    assert_eq!(Pace::Auto.effective(false), Pace::Eco);
+    assert_eq!(Pace::Auto.effective(true), Pace::Auto);
+    assert_eq!(Pace::Live.effective(false), Pace::Live);
+    assert_eq!(Pace::Auto.period(), Some(Duration::from_secs(1)));
+    assert_eq!(Pace::Live.period(), Some(Duration::from_secs(1)));
+    assert_eq!(Pace::Manual.effective(false), Pace::Manual);
+    assert_eq!(Pace::Manual.period(), None);
+    assert_eq!(Pace::Eco.period(), Some(Duration::from_secs(5)));
+}
