@@ -1,8 +1,9 @@
 # Run from a normal Windows desktop using Windows PowerShell. Tests open
 # disposable windows, including a deliberately unresponsive child fixture.
 param(
-    [ValidateSet('All','Model','Desktop','Endurance')][string]$Suite = 'All',
+    [ValidateSet('All','Model','Desktop','Endurance','Churn','Timing')][string]$Suite = 'All',
     [string]$Baseline,
+    [switch]$Prebuilt,
     [switch]$Quick
 )
 $ErrorActionPreference = 'Stop'
@@ -35,13 +36,18 @@ try {
     }
     Write-PulseResult ("Pulse {0} checks | {1:o} | quick = {2} | {3} | {4} logical processors" -f $Suite,(Get-Date),$Quick.IsPresent,[Environment]::OSVersion.Version,[Environment]::ProcessorCount)
     Write-PulseResult "Log file $log"
-    $cargo = (Get-Command cargo.exe -CommandType Application | Select-Object -First 1).Source
-    if ($Suite -in 'All','Model') {
+    if ($Prebuilt) {
+        if ($Suite -eq 'Model') { throw 'Model tests need the Rust project.' }
+        Write-PulseResult 'Using packaged executables. Source-level checks omitted.'
+    } else {
+        $cargo = (Get-Command cargo.exe -CommandType Application | Select-Object -First 1).Source
+    }
+    if (!$Prebuilt -and $Suite -in 'All','Model') {
         Invoke-PulseCheck $cargo @('fmt','--check')
         Invoke-PulseCheck $cargo @('clippy','--offline','--locked','--all-features','--all-targets','--','-D','warnings')
         $test = @('test','--offline','--locked','--release')
         Invoke-PulseCheck $cargo ($test + '--quiet')
-        foreach ($case in 'replay_churn','bracket_collectors') {
+        foreach ($case in 'replay_churn','bracket_collectors','scaled_control_layout') {
             Invoke-PulseCheck $cargo ($test + @($case,'--','--ignored','--nocapture'))
             if (!(Select-String -LiteralPath $log -SimpleMatch "::$case ... ok" -Quiet)) {
                 throw "No passing test found for $case. See $log"
@@ -49,24 +55,36 @@ try {
         }
     }
     if ($Suite -ne 'Model') {
-        $build = @('build','--release','--offline','--locked')
-        Invoke-PulseCheck $cargo $build
-        $exe = (Resolve-Path -LiteralPath 'target\release\pulse.exe').Path
+        if ($Prebuilt) {
+            $exe = (Resolve-Path -LiteralPath 'Pulse.exe').Path
+        } else {
+            $build = @('build','--release','--offline','--locked')
+            Invoke-PulseCheck $cargo $build
+            $exe = (Resolve-Path -LiteralPath 'target\release\pulse.exe').Path
+        }
         $digest = (Get-FileHash -LiteralPath $exe).Hash
         Write-PulseResult ("Pulse {0} | {1} bytes | SHA-256 {2}" -f (Get-Item $exe).VersionInfo.ProductVersion,(Get-Item $exe).Length,$digest)
     }
-    if ($Suite -in 'All','Desktop') {
-        Invoke-PulseCheck $cargo ($build + @('--features','startup-trace','--target-dir','target\trace'))
+    if ($Suite -in 'All','Desktop','Timing') {
+        if ($Prebuilt) {
+            $trace = (Resolve-Path -LiteralPath 'diagnostics\Pulse.Trace.exe').Path
+        } else {
+            Invoke-PulseCheck $cargo ($build + @('--features','startup-trace','--target-dir','target\trace'))
+            $trace = (Resolve-Path -LiteralPath 'target\trace\release\pulse.exe').Path
+        }
+        Write-PulseResult ("Diagnostic SHA-256 {0}" -f (Get-FileHash -LiteralPath $trace).Hash)
         $runs = if ($Quick) { '5' } else { '50' }
         $samples = if ($Quick) { '10' } else { '100' }
         Invoke-PulseDesktopCheck 'startup' @('-Runs',$runs,'-Search','-Modules','-ShowSamples')
-        Invoke-PulseDesktopCheck 'launch-filter' @('-Trace','target\trace\release\pulse.exe','-Runs',$runs,'-ShowSamples')
+        Invoke-PulseDesktopCheck 'launch-filter' @('-Trace',$trace,'-Runs',$runs,'-ShowSamples')
         Invoke-PulseDesktopCheck 'interactions' @('-Samples',$samples,'-ShowSamples')
         Invoke-PulseDesktopCheck 'interactions' @('-Samples',$samples,'-ShowSamples','-Live')
+    }
+    if ($Suite -in 'All','Desktop') {
         Invoke-PulseDesktopCheck 'startup-layout' @()
         Invoke-PulseDesktopCheck 'smoke' @('-CheckPaint','-Seconds','1')
         Invoke-PulseDesktopCheck 'resize' @('-SettleMs','0')
-        foreach ($name in 'menus','navigation','sampling','manual','identity','windows','responsiveness','spikes','exits','tray') {
+        foreach ($name in 'menus','navigation','accessibility','sampling','manual','identity','windows','responsiveness','spikes','exits','tray') {
             Invoke-PulseDesktopCheck $name @()
         }
     }
@@ -76,8 +94,15 @@ try {
         if ($Baseline) { $options += @('-Baseline',$Baseline) }
         Invoke-PulseDesktopCheck 'endurance' $options
     }
+    # The two-hour live run is opt-in. The default suite already covers
+    # the deterministic two-hour replay and ten minutes of real sampling.
+    if ($Suite -eq 'Churn') {
+        $duration = if ($Quick) { '30' } else { '7200' }
+        $interval = if ($Quick) { '5' } else { '30' }
+        Invoke-PulseDesktopCheck 'churn' @('-Seconds',$duration,'-Interval',$interval)
+    }
     if ($Suite -ne 'Model' -and (Get-FileHash -LiteralPath $exe).Hash -ne $digest) {
         throw 'Release binary changed during the checks.'
     }
-    Write-PulseResult "Completed $Suite checks. Compare measured timings with research.html on equivalent hardware."
+    Write-PulseResult "Completed $Suite checks. Evaluate timing results separately on equivalent hardware."
 } finally { Pop-Location }

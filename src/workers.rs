@@ -310,9 +310,7 @@ impl Workers {
                     Err(RecvTimeoutError::Timeout) => {}
                 }
                 #[cfg(feature = "startup-trace")]
-                if last.is_none() {
-                    crate::startup::delay_first_scan();
-                }
+                crate::startup::delay_scan(last.is_none());
                 let start = Instant::now();
                 let pace = mode.unwrap();
                 let system = SystemSample::read();

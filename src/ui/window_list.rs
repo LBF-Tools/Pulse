@@ -144,12 +144,7 @@ impl App {
         }
         self.schedule();
         self.update_control_style();
-        send(
-            self.edit,
-            EM_SETCUEBANNER,
-            1,
-            w!("Search title, app or PID") as isize,
-        );
+        self.set_search_hint(w!("Search title, app or PID"));
         SetWindowTextW(self.edit, w!(""));
         ShowWindow(self.edit, SW_SHOWNA);
         ShowWindow(self.c(CLEAR), SW_HIDE);

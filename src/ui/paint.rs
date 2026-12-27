@@ -14,6 +14,50 @@ mod thread_view;
 mod traffic;
 mod window_list_view;
 use windows_sys::Win32::UI::Shell::DefSubclassProc;
+// Keep at most one small drawing surface per process window. Only the
+// allocation survives a frame. Every invalidated pixel is painted anew.
+pub(super) struct Surface {
+    dc: HDC,
+    bitmap: HBITMAP,
+    width: i32,
+    height: i32,
+}
+
+impl Surface {
+    unsafe fn new(screen: HDC, width: i32, height: i32) -> Option<Self> {
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        let dc = CreateCompatibleDC(screen);
+        if dc.is_null() {
+            return None;
+        }
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let surface = Self {
+            dc,
+            bitmap,
+            width,
+            height,
+        };
+        if bitmap.is_null() || SelectObject(dc, bitmap).is_null() {
+            return None;
+        }
+        Some(surface)
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            // Destroy the DC before releasing the selected bitmap.
+            DeleteDC(self.dc);
+            if !self.bitmap.is_null() {
+                DeleteObject(self.bitmap);
+            }
+        }
+    }
+}
+
 fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT {
         left,
@@ -1350,7 +1394,7 @@ impl App {
             bottom + self.px(104),
         )
     }
-    pub(super) unsafe fn paint(&self) {
+    pub(super) unsafe fn paint(&mut self) {
         if self.watch.is_some() || self.panel.is_some() {
             self.paint_monitor(self.watch.as_ref());
             return;
@@ -1371,10 +1415,22 @@ impl App {
         } else {
             header + footer
         };
-        let mem = CreateCompatibleDC(screen);
-        let bitmap = CreateCompatibleBitmap(screen, width, height);
-        if !mem.is_null() && !bitmap.is_null() {
-            let old = SelectObject(mem, bitmap);
+        // A 32-bit overview bitmap may retain at most 512 KiB. Broader
+        // layouts, footer updates and resizes use transient storage.
+        let cache = !self.paused
+            && height == self.px(OVERVIEW)
+            && width > 0
+            && width.saturating_mul(height) <= 128 * 1024;
+        let spare = if cache {
+            self.overview
+                .take()
+                .filter(|s| s.width >= width && s.height == height)
+        } else {
+            None
+        };
+        if let Some(surface) = spare.or_else(|| Surface::new(screen, width, height)) {
+            let mem = surface.dc;
+            let saved = if cache { SaveDC(mem) } else { 0 };
             SetViewportOrgEx(mem, -left, 0, null_mut());
             Canvas {
                 a: self,
@@ -1409,7 +1465,10 @@ impl App {
                 };
                 fill(screen, margins, self.theme.bg);
             }
-            SelectObject(mem, old);
+            // Never retain an app font, viewport, clip or brush across frames.
+            if saved != 0 && RestoreDC(mem, saved) != 0 {
+                self.overview = Some(surface);
+            }
         } else {
             Canvas {
                 a: self,
@@ -1429,8 +1488,6 @@ impl App {
             }
             .sidebar(header, self.height - self.px(STATUS));
         }
-        DeleteObject(bitmap);
-        DeleteDC(mem);
         EndPaint(self.h, &ps);
     }
     pub(super) fn empty_table_message(&self) -> (&'static str, &'static str) {

@@ -348,6 +348,68 @@ public static class PulseSmoke {
             Console.WriteLine("PASS held lists excluded the later Auto fixture and found it after restore or simulated unlock.");
         }
     }
+    // Keep timing outliers in the log. On a busy desktop, distinguish
+    // delayed sampling from an incorrect selection or broken pipe.
+    static void WaitForChurn(Func<bool> ready,string step){
+        var watch=Stopwatch.StartNew();
+        while(!ready()){
+            Check(watch.ElapsedMilliseconds<30000,step);
+            Thread.Sleep(25);
+        }
+        if(watch.ElapsedMilliseconds>5000)Console.WriteLine("Slow step: {0} ({1} ms)",step,watch.ElapsedMilliseconds);
+    }
+    // Real wall-clock churn. Only select a child launched by this run.
+    // Wait for it to be ready and send a complete line before closing stdin.
+    public static void Churn(string exe,string fixture,int seconds,int interval){
+        using(var app=new Meter()){
+            app.Open(exe);
+            var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+            Check(SetWindowPos(w,new IntPtr(1),0,0,0,0,0x13),"lower churn window");
+            Check(Count(list)>0 && Selected(list)<0,"initial table");
+            app.Resources("Start");
+            var timer=Stopwatch.StartNew();
+            int runs=0,checkpoint=0;
+            app.Begin();
+            while(timer.Elapsed.TotalSeconds<seconds){
+                double next=Math.Min(seconds,timer.Elapsed.TotalSeconds+interval);
+                Check(!IsIconic(w) && SearchText(edit)=="","churn window changed");
+                using(var child=Process.Start(new ProcessStartInfo(fixture,"alert"){
+                    UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+                })){
+                    try{
+                        var ready=child.StandardOutput.ReadLineAsync();
+                        WaitForChurn(()=>ready.IsCompleted,"fixture startup");
+                        Check(ready.Result=="ready","fixture did not acknowledge start");
+                        SetText(edit,12,0,"pid:"+child.Id);
+                        WaitForChurn(()=>Count(list)==1,"new child missing from live snapshot");
+                        Check(Selected(list)<0,"new child inherited a selection");
+                        Check(Post(edit,0x100,0x28,1),"select child");
+                        WaitForChurn(()=>Selected(list)==0 && IsWindowVisible(GetDlgItem(w,13)),"child selection");
+                        Check(!child.HasExited,"unexpected child exit");
+                        child.StandardInput.WriteLine("exit");
+                        child.StandardInput.Close();
+                        WaitForChurn(()=>child.HasExited,"fixture exit");
+                        Check(child.ExitCode==0,"fixture exit code");
+                    }finally{
+                        if(!child.HasExited){child.Kill();child.WaitForExit();}
+                    }
+                    WaitForChurn(()=>Count(list)==0 && Selected(list)<0 && !IsWindowVisible(GetDlgItem(w,13)),"dead selection or stale action");
+                }
+                SetText(edit,12,0,"");
+                Check(Count(list)>0 && Selected(list)<0,"selection revived on clear");
+                runs++;
+                int delay=(int)Math.Ceiling(1000*(next-timer.Elapsed.TotalSeconds));
+                if(delay>0)Thread.Sleep(delay);
+                if(timer.Elapsed.TotalSeconds>=checkpoint || timer.Elapsed.TotalSeconds>=seconds){
+                    app.Resources(String.Format("{0:F1} s | {1} cycles",timer.Elapsed.TotalSeconds,runs));
+                    checkpoint+=300;
+                }
+            }
+            Check(runs>=Math.Max(1,seconds/interval*9/10),"too few cycles, interrupted desktop");
+            app.End("Live churn");
+            Console.WriteLine("PASS {0} natural starts and exits, no stale selections, {1:F1} seconds",runs,timer.Elapsed.TotalSeconds);
+        }
+    }
     public static void Adaptive(string exe,int seconds){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
@@ -556,6 +618,39 @@ public static class PulseSmoke {
     }
     // Replay the same invalidations on each build, independently of which
     // real processes happen to be moving or changing at the time.
+    public static double[] OverviewCost(string exe,int frames){
+        var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;
+                Thread.Sleep(1250);
+                SetRate(w,3);
+                var dpi=(int)GetDpiForWindow(w);
+                Rectangle bounds;
+                Check(GetClientRect(w,out bounds),"overview size");
+                var region=CreateRectRgn(bounds.Width-400*dpi/96,0,bounds.Width,(62*dpi+48)/96);
+                Check(region!=IntPtr.Zero,"overview region");
+                try{
+                    var samples=new double[frames];
+                    using(var process=Process.GetProcessById(app.Id)){
+                        uint before=0;
+                        for(int i=-5;i<frames;i++){
+                            ulong t=app.UiCycles();
+                            Check(RedrawWindow(w,IntPtr.Zero,region,0x101),"redraw overview");
+                            Send(w,0,0,0);
+                            if(i>=0)samples[i]=(app.UiCycles()-t)/1000000.0;
+                            if(i==-1)before=GetGuiResources(process.Handle,0);
+                        }
+                        uint after=GetGuiResources(process.Handle,0);
+                        Check(before!=0 && after<=before+4,"growing GDI count during identical repaints");
+                        Array.Sort(samples);
+                        return new[]{samples[frames/2],samples[(int)Math.Ceiling(frames*0.95)-1],before,after};
+                    }
+                }finally{DeleteObject(region);}
+            }
+        }finally{SetThreadDpiAwarenessContext(previous);}
+    }
     public static double[] PaintCost(string exe,int frames){
         var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
@@ -4644,10 +4739,10 @@ public static class PulseSmoke {
             }
         }finally{SetThreadDpiAwarenessContext(old);}
     }
-    static void WithLaunchFilter(string exe,string query,bool stall,Action<Process,IntPtr,IntPtr,IntPtr,Stopwatch> inspect){
+    static void WithLaunchFilter(string exe,string query,bool stall,Action<Process,IntPtr,IntPtr,IntPtr,Stopwatch> inspect,bool afterFirst=false){
         using(var p=new Process()){
             p.StartInfo=new ProcessStartInfo(exe,"--search \""+query+"\""){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
-            if(stall)p.StartInfo.EnvironmentVariables["PULSE_TEST_STALL"]="1";
+            if(stall)p.StartInfo.EnvironmentVariables["PULSE_TEST_STALL"]=afterFirst?"2":"1";
             var clock=Stopwatch.StartNew();
             p.Start();
             IntPtr w=IntPtr.Zero;
@@ -4679,6 +4774,30 @@ public static class PulseSmoke {
             });
             Console.WriteLine("PASS launch filter, no automatic selection, Escape and PID lookup");
             if(!String.IsNullOrEmpty(trace)){
+                WithLaunchFilter(trace,"pulse",true,(p,w,list,edit,clock)=>{
+                    Func<int> status=()=>Send(w,0x8000+600,0,0).ToInt32();
+                    Wait(()=>status()==1&&Count(list)>0,"stall after first populated snapshot");
+                    var elapsed=Stopwatch.StartNew();
+                    Check(Post(edit,0x100,27,1),"clear initial query");
+                    Wait(()=>SearchText(edit)==""&&Count(list)>20,"clear while stalled");
+                    int all=Count(list);
+                    Send(list,0x1013,all-1,0); // LVM_ENSUREVISIBLE
+                    Check(Send(list,0x1027,0,0).ToInt32()>0,"scroll while stalled");
+                    string query="pid:"+p.Id;
+                    foreach(char c in query)Check(Post(edit,0x102,c,1),"post edit during stall");
+                    Wait(()=>SearchText(edit)==query&&Count(list)==1,"filter existing table while stalled");
+                    Check(Post(edit,0x100,0x28,1),"select during stall");
+                    Wait(()=>Selected(list)==0,"keyboard selection during stall");
+                    Check(Post(edit,0x100,27,1),"cancel filter");
+                    Wait(()=>SearchText(edit)==""&&Count(list)==all&&Selected(list)>=0,"cancel during stall");
+                    Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"finish stalled paint");
+                    Check(status()==1,"collector resumed before the UI operations finished");
+                    double ms=elapsed.Elapsed.TotalMilliseconds;
+                    Wait(()=>status()==2,"collector did not resume");
+                    SetText(edit,12,0,"pid:"+p.Id+" cpu>=0%");
+                    Wait(()=>Count(list)==1,"CPU did not resume after stall");
+                    Console.WriteLine("PASS 2 s stall after first snapshot, scroll, filter, select and Escape in {0:F1} ms, CPU resumed",ms);
+                },true);
                 WithLaunchFilter(trace,"initial-filter",true,(p,w,list,edit,clock)=>{
                     Check(Count(list)==0,"diagnostic first sample arrived before stall");
                     Post(edit,0x100,27,1);
@@ -4687,7 +4806,10 @@ public static class PulseSmoke {
                     foreach(char c in query)Post(edit,0x102,c,1);
                     Wait(()=>SearchText(edit)==query&&!GetUpdateRect(edit,IntPtr.Zero,false),"type while stalled");
                     double typed=clock.Elapsed.TotalMilliseconds;
-                    Check(typed<2000&&Count(list)==0,"search not usable during stall");
+                    int remaining=Count(list);
+                    int phase=Send(w,0x8000+600,0,0).ToInt32();
+                    Check(typed<2000&&remaining==0&&phase==1,
+                        String.Format("search not usable during stall: {0:F1} ms, {1} rows, stall state {2}",typed,remaining,phase));
                     shot(w,"waiting");
                     Wait(()=>Count(list)==1,"first rows must respect the edited filter");
                     Check(clock.Elapsed.TotalMilliseconds>=2000&&SearchText(edit)==query,"diagnostic delay or edit lost");

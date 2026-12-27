@@ -125,6 +125,16 @@ impl App {
                 w!("Pulse — Task Manager")
             },
         );
+        self.restore_search_hint();
+        control_label(
+            self.h,
+            TABLE,
+            if history {
+                w!("Recent exits")
+            } else {
+                w!("Processes")
+            },
+        );
         SetWindowTextW(self.edit, wide(search).as_ptr());
         self.read_search();
         self.install_columns(order);

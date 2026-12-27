@@ -54,6 +54,31 @@ const STATUS: i32 = 36;
 const INSPECTOR: i32 = 146;
 const SEARCH_LEFT: i32 = 282;
 const SEARCH_RIGHT: i32 = 226;
+// Static labels immediately preceding native controls provide their names
+// to Windows accessibility clients without adding visible text or tab stops.
+const LABEL_BASE: usize = 5000;
+unsafe fn control_label(parent: HWND, id: usize, title: *const u16) {
+    let label = (LABEL_BASE + id) as i32;
+    let h = GetDlgItem(parent, label);
+    if h.is_null() {
+        CreateWindowExW(
+            0,
+            w!("STATIC"),
+            title,
+            WS_CHILD,
+            0,
+            0,
+            0,
+            0,
+            parent,
+            label as HMENU,
+            GetModuleHandleW(null()),
+            null(),
+        );
+    } else {
+        SetWindowTextW(h, title);
+    }
+}
 const SEARCH: usize = 10;
 const TABLE: usize = 11;
 const OPTIONS: usize = 12;
@@ -193,6 +218,7 @@ struct App {
     theme: Palette,
     override_dark: Option<bool>,
     active_menu: Option<menu::Appearance>,
+    overview: Option<paint::Surface>,
     tray_enabled: bool,
     tray: Option<tray::Meter>,
     watch: Option<focus::Monitor>,
@@ -250,6 +276,7 @@ impl App {
             theme: theme::preference(None),
             override_dark: None,
             active_menu: None,
+            overview: None,
             tray_enabled: false,
             tray: None,
             watch: None,
@@ -354,7 +381,13 @@ impl App {
                     (
                         NAV_FIRST + i,
                         w!("BUTTON"),
-                        *label,
+                        // The custom painter uses ITEMS directly. Windows
+                        // treats a single ampersand as a mnemonic marker.
+                        if *label == "Disk & network" {
+                            "Disk && network"
+                        } else {
+                            *label
+                        },
                         BS_PUSHLIKE as u32 | BS_CHECKBOX as u32,
                     )
                 }),
@@ -362,6 +395,12 @@ impl App {
             #[cfg(feature = "startup-trace")]
             if id == NAV {
                 checkpoint!("nav_start");
+            }
+            match id {
+                SEARCH => control_label(h, id, w!("Search name, PID or filter   ·   Ctrl+F")),
+                TABLE => control_label(h, id, w!("Processes")),
+                RATE => control_label(h, id, w!("Refresh interval")),
+                _ => {}
             }
             let (x, y, width, height) = positions[slot(id)].unwrap_or_default();
             let child = CreateWindowExW(
@@ -549,6 +588,7 @@ impl App {
             _ => unreachable!(),
         };
         let (class, style) = if id == PATH {
+            control_label(self.h, id, w!("Executable path"));
             (w!("EDIT"), (ES_READONLY | ES_AUTOHSCROLL) as u32)
         } else {
             (w!("BUTTON"), 0)
@@ -621,7 +661,11 @@ impl App {
         }
         if !panel {
             for (i, id) in [LIST, TREE, APPS].into_iter().enumerate() {
-                place(id, side + p(16 + i as i32 * 82), p(64), p(82), p(38));
+                // Round shared edges once. At 125% a separately rounded
+                // width overlaps the next tab by a physical pixel.
+                let start = 16 + i as i32 * 82;
+                let left = p(start);
+                place(id, side + left, p(64), p(start + 82) - left, p(38));
             }
 
             let field = self.search_box();
@@ -675,6 +719,7 @@ impl App {
         positions
     }
     unsafe fn layout(&mut self) {
+        self.overview = None;
         let mut rect = RECT::default();
         GetClientRect(self.h, &mut rect);
         self.width = rect.right;
@@ -1179,6 +1224,18 @@ impl App {
     fn note(&mut self, s: &str) {
         self.notice = Some((s.into(), Instant::now()));
     }
+    unsafe fn set_search_hint(&self, hint: *const u16) {
+        control_label(self.h, SEARCH, hint);
+        send(self.edit, EM_SETCUEBANNER, 1, hint as isize);
+    }
+    unsafe fn restore_search_hint(&self) {
+        if self.review.is_some() {
+            self.set_search_hint(w!("Search recent exits"));
+        } else {
+            self.set_search_hint(w!("Search name, PID or filter   ·   Ctrl+F"));
+        }
+    }
+
     // Programmatic edit notifications arrive while the window state is borrowed.
     // Synchronize the edit explicitly, then project just once for the requested view.
     unsafe fn read_search(&mut self) {
@@ -1592,6 +1649,7 @@ impl App {
         if pause != self.paused {
             self.paused = pause;
             if pause {
+                self.overview = None;
                 self.hide_command();
                 if let Some(panel::Page::Family(v)) = self.panel.as_mut().map(|p| &mut p.page) {
                     v.history.clear();
@@ -2035,6 +2093,11 @@ impl App {
                 }
                 self.toggle_pause();
                 self.tray_tick(true);
+            }
+            WM_DISPLAYCHANGE => {
+                self.overview = None;
+                InvalidateRect(self.h, null(), 0);
+                return None;
             }
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
                 let contrast = self.theme.contrast;
@@ -2808,6 +2871,10 @@ impl Drop for App {
 // notify during layout or selection changes. Ignore those nested notifications
 // and explicitly resynchronize after programmatic changes.
 unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    #[cfg(feature = "startup-trace")]
+    if m == crate::startup::STALL_STATUS {
+        return crate::startup::stall_status();
+    }
     if m == WM_COMMAND
         && w == NAV
         && APP.with(|slot| {

@@ -136,16 +136,11 @@ impl App {
         }
         self.schedule();
         self.update_control_style();
-        send(
-            self.edit,
-            EM_SETCUEBANNER,
-            1,
-            if kind == Kind::Services {
-                w!("Search services or PID")
-            } else {
-                w!("Search startup apps")
-            } as isize,
-        );
+        self.set_search_hint(if kind == Kind::Services {
+            w!("Search services or PID")
+        } else {
+            w!("Search startup apps")
+        });
         SetWindowTextW(self.edit, wide(query).as_ptr());
         ShowWindow(self.edit, SW_SHOWNA);
         self.catalog_search();

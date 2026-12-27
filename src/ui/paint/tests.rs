@@ -1,5 +1,111 @@
 use super::*;
 
+// A hidden Win32 parent exercises real native child controls. Only Pulse's
+// scale and contrast inputs change, never the desktop or other applications.
+#[test]
+#[ignore = "Windows control layout across simulated DPI and contrast settings"]
+fn scaled_control_layout() {
+    unsafe {
+        let init = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
+        };
+        assert_ne!(InitCommonControlsEx(&init), 0);
+        let h = CreateWindowExW(
+            0,
+            w!("STATIC"),
+            w!("Pulse layout fixture"),
+            WS_POPUP | WS_CLIPCHILDREN,
+            0,
+            0,
+            980,
+            732,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!h.is_null());
+        let mut a = App::new(h, Workers::start(None));
+        for id in [DETAILS, PATH, COPY, LOCATION, ACTIONS, THREADS] {
+            assert!(a.ensure_footer_control(id));
+        }
+        let mut cases = 0;
+        for dpi in [96, 120, 144, 168, 192, 96] {
+            a.scale(dpi);
+            for (dark, contrast) in [(false, false), (true, false), (false, true)] {
+                a.theme = Palette::new(dark, contrast);
+                a.update_control_style();
+                for collapsed in [false, true] {
+                    a.nav_collapsed = collapsed;
+                    for expanded in [false, true] {
+                        a.expanded = expanded;
+                        for (width, height) in
+                            [(754, 490), (931, 580), (932, 580), (964, 690), (1300, 810)]
+                        {
+                            assert_ne!(
+                                SetWindowPos(
+                                    h,
+                                    null_mut(),
+                                    0,
+                                    0,
+                                    a.px(width),
+                                    a.px(height),
+                                    SWP_NOACTIVATE | SWP_NOZORDER
+                                ),
+                                0
+                            );
+                            a.layout();
+                            let expected = a.control_bounds();
+                            let mut placed = Vec::<(usize, RECT)>::new();
+                            for (i, &child) in a.controls.iter().enumerate() {
+                                let Some((x, y, cx, cy)) = expected[i] else {
+                                    continue;
+                                };
+                                assert!(!child.is_null());
+                                let id = GetDlgCtrlID(child) as usize;
+                                let mut r = RECT::default();
+                                assert_ne!(GetWindowRect(child, &mut r), 0);
+                                MapWindowPoints(null_mut(), h, (&mut r as *mut RECT).cast(), 2);
+                                assert_eq!(
+                                    (r.left, r.top, r.right),
+                                    (x, y, x + cx),
+                                    "control {id} at {dpi} dpi"
+                                );
+                                if id != RATE {
+                                    assert_eq!(r.bottom, y + cy, "control {id} at {dpi} dpi");
+                                }
+                                assert!(
+                                    r.left >= 0
+                                        && r.top >= 0
+                                        && r.right <= a.width
+                                        && r.bottom <= a.height
+                                        && r.left < r.right
+                                        && r.top < r.bottom,
+                                    "out of bounds {id} at {dpi} dpi"
+                                );
+                                for (other, s) in &placed {
+                                    assert!(s.right<=r.left || r.right<=s.left || s.bottom<=r.top || r.bottom<=s.top,
+                                        "controls {other} and {id} overlap at {dpi} dpi, width {width}, contrast {contrast}");
+                                }
+                                placed.push((id, r));
+                            }
+                            assert!(placed.len() >= 23);
+                            assert_eq!(
+                                a.nav_width(),
+                                a.px(if collapsed || width < 932 { 56 } else { 174 })
+                            );
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+        DestroyWindow(h);
+        println!("{cases} native control layouts passed across 100 to 200 percent, both sidebar states, details and three palettes");
+    }
+}
+
 #[test]
 fn clipping_keeps_partial_cells_and_the_unoccupied_row_margin() {
     unsafe {

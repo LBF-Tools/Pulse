@@ -178,12 +178,7 @@ impl App {
             ShowWindow(self.edit, SW_HIDE);
             ShowWindow(self.c(CLEAR), SW_HIDE);
             SetWindowTextW(self.edit, wide(search).as_ptr());
-            send(
-                self.edit,
-                EM_SETCUEBANNER,
-                1,
-                w!("Search name, PID or filter   ·   Ctrl+F") as isize,
-            );
+            self.restore_search_hint();
             self.update_control_style();
             self.notice = None;
         }

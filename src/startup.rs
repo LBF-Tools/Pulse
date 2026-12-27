@@ -6,15 +6,29 @@ use std::{
     time::Instant,
 };
 
-// Diagnostic builds only. Stall the collector once, leaving the UI free
-// to accept edits, dismiss the window, or change pages during startup.
-pub fn delay_first_scan() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        if std::env::var_os("PULSE_TEST_STALL").is_some_and(|v| v == "1") {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-        }
-    });
+// Diagnostic builds only. The harness must be able to prove that UI
+// commands finished while the collector was actually asleep.
+use std::sync::atomic::{AtomicU8, Ordering};
+pub const STALL_STATUS: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 600;
+static STALL: AtomicU8 = AtomicU8::new(0);
+
+pub fn stall_status() -> isize {
+    STALL.load(Ordering::Acquire) as isize
+}
+
+pub fn delay_scan(first: bool) {
+    static MODE: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
+    let mode = MODE.get_or_init(|| std::env::var_os("PULSE_TEST_STALL"));
+    if mode
+        .as_ref()
+        .is_some_and(|v| v == if first { "1" } else { "2" })
+        && STALL
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+    {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        STALL.store(2, Ordering::Release);
+    }
 }
 
 pub fn record(stage: &'static str) {

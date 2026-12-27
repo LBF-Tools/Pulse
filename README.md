@@ -1,10 +1,10 @@
-# Pulse 0.67
+# Pulse 0.68
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Extract the [portable ZIP](dist/Pulse-0.67.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+Extract the [portable ZIP](dist/Pulse-0.68.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
 
 To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
 
@@ -712,13 +712,17 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 
 | Option | Scope |
 |---|---|
-| `-Suite Model` | Formatting, Clippy, release tests, accelerated churn and ten comparisons of native and Win32 counters |
+| `-Suite Model` | Formatting, Clippy, release tests, simulated scaling and contrast layouts, accelerated churn and ten comparisons of native and Win32 counters |
+| `-Suite Timing` | Warm launch, busy-process launch, stalled collector and live and held interaction timings |
 | `-Suite Desktop` | 50 warm launches, 50 busy-process launches, 100 trials per interaction with held and live rows, layout, navigation and recovery |
 | `-Suite Endurance` | Auto, fixed one-second refresh, minimized and simulated session lock in separate processes |
+| `-Suite Churn` | Two hours of live, one-second sampling and repeated child starts, selection, exit and stale-action checks. Use `-Quick` for 30 seconds. |
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-The automated checks use a synthetic clock for two hours of process churn. A real two-hour soak requires a separate run. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
+For a PC without Rust, extract the [validation kit](dist/Pulse-0.68.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
+
+The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
 
 The portable output is `target\release\pulse.exe`. The tests include a live snapshot cross-check and a force-end check against a disposable child of the test binary. The ignored sleeper is the child fixture. The optional collector microbenchmark runs with `cargo test --release --locked profile_collection -- --ignored --nocapture`.
 
@@ -758,6 +762,56 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Accessibility, fractional scaling and live validation in 0.68
+
+[Portable Windows x64 ZIP](dist/Pulse-0.68.0-win-x64.zip) · [Executable](artifacts/v0.68.0/Pulse.exe) · [Validation kit](dist/Pulse-0.68.0-checks-win-x64.zip) · [Verification log](artifacts/v0.68.0/verification.txt) · [Source archive](artifacts/v0.68.0/source.zip)
+
+The process search, process list, recent exits, refresh selector and executable path now have explicit Windows accessibility names. The search name follows the active page. Windows exposes the complete **Disk & network** label even when the sidebar shows only icons. These changes use [Win32’s native control labeling mechanism](https://learn.microsoft.com/en-us/accessibility-tools-docs/items/win32/edit_name) and add no visible controls or keyboard stops.
+
+At 125% scaling, rounding each tab's position and width separately made Tree overlap Apps by one physical pixel. List, Tree and Apps now use shared edges. A hidden native window exercises 360 layouts at five scales from 100% to 200% and back, in light, dark and high-contrast palettes, across five window sizes with both sidebar and Details states. These tests check child-window geometry with simulated inputs. They leave the system theme and display settings alone.
+
+The process page can reuse one small graphics surface for overview updates. It redraws every affected pixel, releases the surface on layout or display changes, minimization and lock, and falls back to direct drawing if allocation fails. At 32 bits per pixel the retained bitmap is limited to 512 KiB. Performance varies with the graphics driver and desktop load.
+
+### Windows checks
+
+The extracted kit passed 1,120 live resize comparisons, all 13 sidebar destinations, six search contexts, both table names, the refresh selector and the executable path through Microsoft Active Accessibility. It also checked keyboard selection, stale menus, same-name processes, targeted window closure, stalled-window recovery, recent exits, CPU history and tray recovery. The accessibility check reads native names and focusable state. It does not evaluate Narrator speech or navigation order.
+
+All 216 regular Rust tests passed. The normal test command skipped 18 optional tests. Separate runs passed the two-hour synthetic replay, the 360 layout checks and the native collector comparison. Across 6,758 matched process readings the documented CPU and transfer counters fell between the native samples. Working sets stayed within the larger of 5% or 1 MiB tolerance.
+
+The diagnostic build paused its collector for two seconds during startup and again in a separate run with populated rows. On the final kit run, scrolling, filtering, selecting and canceling finished in 60.9 ms during the second stall. A preliminary startup trial missed the two-second typing deadline. Two repeats passed. The diagnostic controls are absent from the portable build.
+
+| Desktop measurement | Trials | Median | p95 |
+|---|---:|---:|---:|
+| Warm launch to first filtered list, kit run | 50 | 239.7 ms | 432.6 ms |
+| Warm launch to positive CPU on the busy fixture | 50 | 310.7 ms | 413.3 ms |
+| Filter with live refresh | 100 | 9.93 ms | 19.37 ms |
+| Select with live refresh | 100 | 5.69 ms | 14.99 ms |
+| Reverse PID order with live refresh | 100 | 6.36 ms | 22.55 ms |
+
+A separate comparison alternated 50 launches of each build. Time to a filtered list was 123.2 ms median and 242.7 ms p95 on 0.68, compared with 124.6 ms and 191.7 ms on 0.67. Both loaded 31 modules. The median changed little and the new build had a slower tail. These timings end at Windows control and paint completion, before display composition. Background load varied. Six rounds of 200 overview repaints favored 0.68 in four rounds, with substantial variation in both versions.
+
+### Ten minutes on the same desktop
+
+The test used Windows 11 Pro build 26100 on a 32-thread Core i9-14900K. Each state had a dedicated instance. The comparison used foreground Auto policy in both versions and a simulated lock notification in one test window. The desktop remained unlocked. Other testing overlapped part of the measurement.
+
+| Mode | CPU time per second | Final private memory | Final working set |
+|---|---:|---:|---:|
+| 0.68 Auto | 5.81 ms | 5.46 MiB | 7.59 MiB |
+| 0.67 Auto | 6.33 ms | 5.24 MiB | 7.70 MiB |
+| 0.68 Every 1 s | 24.97 ms | 5.42 MiB | 7.77 MiB |
+| 0.68 minimized | 0.00 ms | 4.12 MiB | 2.38 MiB |
+| 0.68 simulated lock | 0.08 ms | 4.13 MiB | 3.68 MiB |
+
+Auto consumed about 8% less CPU time than 0.67 Auto in this run and ended with 0.22 MiB more private memory. A single run cannot establish a lasting improvement. Both visible modes exceeded the proposed 5 ms/s budget. The fixed mode spent 23.59 ms/s in kernel time and still collected the full list every second. Both held windows stayed below 0.5 ms/s and excluded a later process until restore or simulated unlock. A zero reading reflects timer precision.
+
+### Two hours of live process churn
+
+The packaged 0.68 build ran for 7,200 seconds with one-second refresh. Every 30 seconds the fixture started a child process, filtered by its PID, selected it and asked it to exit. All 240 cycles passed. After each exit the row, selection and action control disappeared. Clearing the search never revived the selection.
+
+The 25 recorded checkpoints ranged from 4.59 to 5.40 MiB private memory and 163 to 169 handles. Pulse finished at 4.60 MiB private memory, 6.67 MiB working set and 163 handles. CPU time averaged 20.52 ms/s, including 19.06 ms/s in kernel time. The [live log](artifacts/v0.68.0/live-churn.txt) includes the checkpoints. A preliminary run stopped when a child missed the exit timeout. The final harness waits for a readiness acknowledgment and sends an explicit exit command.
+
+The build is unsigned. Remaining validation requires other hardware or Windows versions, a post-reboot launch, sleep and physical lock, actual monitor DPI and high-contrast changes, Remote Desktop, Narrator and a matched usability study with other task managers. The [original targets](research.html#tests) remain reference points. No controlled competitor or deliberately saturated desktop result is claimed here.
 
 ## Adaptive refresh and milestone checks in 0.67
 

@@ -1,0 +1,39 @@
+PULSE  |  Windows 11 x64 desktop checks
+
+Extract this ZIP into a writable folder. Open Windows PowerShell there as
+a normal user. The kit includes a separate diagnostic executable for
+simulating a two-second stall. Use Pulse.exe for ordinary monitoring.
+
+Quick check
+  powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Quick
+
+Full desktop and ten-minute resource checks
+  powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt
+
+Timing only
+  powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Suite Timing
+
+Two-hour process churn
+  powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Suite Churn
+
+Allow the test windows to run and close themselves. The desktop checks
+open menus, resize windows, create disposable children and simulate a
+hung app. They need a signed-in, unlocked desktop. The endurance test
+simulates a lock notification for one process only. Churn starts a child
+every 30 seconds, selects it, lets it exit and checks for stale actions.
+A quick churn run takes 30 seconds with a five-second interval.
+
+The checks use Windows PowerShell and the built-in .NET Framework compiler.
+No Rust installation or administrator privileges are needed. Use a machine
+where running local scripts is permitted. If a security policy blocks
+execution, leave the policy in place.
+
+Results stay under artifacts\acceptance. Review machine paths, test PIDs
+and timings before sharing. The desktop measurements end at Win32 paint.
+A passing fixture does not establish that a performance budget was met.
+Compare the same window size, display scale, power plan, session and
+workload. Record process count, Windows build, tool version and privileges.
+Use the normal run for 50 warm launches and 100 trials per interaction.
+Report cold launches and results on other machines separately.
+
+This local development build and the scripts are unsigned.

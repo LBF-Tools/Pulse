@@ -142,12 +142,7 @@ impl App {
             self.restart_history();
         }
         self.update_control_style();
-        send(
-            self.edit,
-            EM_SETCUEBANNER,
-            1,
-            w!("Search app history") as isize,
-        );
+        self.set_search_hint(w!("Search app history"));
         SetWindowTextW(self.edit, w!(""));
         ShowWindow(self.edit, SW_SHOWNA);
         self.history_action(SEARCH);
