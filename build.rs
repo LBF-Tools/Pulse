@@ -72,16 +72,54 @@ fn main() {
     fs::write(out.join("pulse.ico"), icon).unwrap();
     println!("cargo:rerun-if-changed=src/ui/launch.rc");
     println!("cargo:rerun-if-changed=src/ui/tree.rc");
-    fs::write(
-        out.join("pulse.rc"),
-        concat!(
-            "101 ICON \"pulse.ico\"\n",
-            include_str!("src/ui/launch.rc"),
-            "\n",
-            include_str!("src/ui/tree.rc")
-        ),
-    )
-    .unwrap();
+    // Explorer and Pulse's own file inspector can distinguish portable builds
+    // without starting them. Cargo supplies both numeric and text versions.
+    let version = env!("CARGO_PKG_VERSION");
+    let numbers = format!(
+        "{},{},{},0",
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH")
+    );
+    let description = if env::var_os("CARGO_FEATURE_STARTUP_TRACE").is_some() {
+        "Pulse Task Manager (startup diagnostics)"
+    } else {
+        "Pulse Task Manager"
+    };
+    let info = format!(
+        r#"
+1 VERSIONINFO
+FILEVERSION {numbers}
+PRODUCTVERSION {numbers}
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "{description}\0"
+            VALUE "FileVersion", "{version}\0"
+            VALUE "InternalName", "Pulse\0"
+            VALUE "OriginalFilename", "Pulse.exe\0"
+            VALUE "ProductName", "Pulse\0"
+            VALUE "ProductVersion", "{version}\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+"#
+    );
+    let controls = concat!(
+        "101 ICON \"pulse.ico\"\n",
+        include_str!("src/ui/launch.rc"),
+        "\n",
+        include_str!("src/ui/tree.rc")
+    );
+    fs::write(out.join("pulse.rc"), format!("{controls}\n{info}")).unwrap();
     assert!(Command::new(rc)
         .current_dir(&out)
         .args(["/nologo", "pulse.rc"])

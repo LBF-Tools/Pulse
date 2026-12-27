@@ -674,7 +674,9 @@ impl Canvas<'_> {
             t.text,
             DT_LEFT,
         );
-        let title = if a.query().is_empty() {
+        let title = if (a.view.snap.is_none() || a.view.waiting_for_cpu) && a.review.is_none() {
+            "…".into()
+        } else if a.query().is_empty() {
             count.to_string()
         } else if a.review.is_some() || (a.view.limits.enabled() && count >= 1000) {
             format!("{matches}/{count}")
@@ -1012,14 +1014,16 @@ impl Canvas<'_> {
             let hint = "Enter to toggle  ·  Select a process for actions";
             (hint.into(), t.teal)
         } else if let Some(s) = snap {
-            let mode = if a.view.frozen {
+            let mode = if a.view.waiting_for_cpu {
+                "Search active"
+            } else if a.view.frozen {
                 "Order frozen"
             } else if a.view.order.is_empty() {
                 "No matches"
             } else {
                 "Live"
             };
-            let timing = if s.cpu.is_none() && a.history.len() < 2 {
+            let timing = if a.view.waiting_for_cpu || (s.cpu.is_none() && a.history.len() < 2) {
                 "Sampling CPU…"
             } else if s.fallback {
                 "Compatibility mode"
@@ -1415,8 +1419,34 @@ impl App {
         DeleteDC(mem);
         EndPaint(self.h, &ps);
     }
-    fn empty_table_message(&self) -> (&'static str, &'static str) {
+    pub(super) fn empty_table_message(&self) -> (&'static str, &'static str) {
         use crate::model::FilterKind;
+        if self.review.is_none() && self.view.snap.is_none() {
+            if self.manual_table() || self.error {
+                return (
+                    "Waiting for a process list",
+                    "Press F5 to request a fresh reading.",
+                );
+            }
+            return (
+                "Reading processes…",
+                if self.query().is_empty() {
+                    "You can search while Windows gathers the list."
+                } else {
+                    "Your search will apply as soon as the list is ready."
+                },
+            );
+        }
+        if self.review.is_none() && self.view.waiting_for_cpu {
+            return (
+                "Measuring CPU usage…",
+                if self.manual_table() {
+                    "Press F5 to take a second reading."
+                } else {
+                    "CPU filters need two readings. Your search is active."
+                },
+            );
+        }
         let kind = self
             .review
             .as_ref()
@@ -1546,8 +1576,9 @@ impl App {
                 let saved = SaveDC(dc);
                 fill(dc, area, t.panel);
                 if count == 0
-                    && self.view.snap.is_some()
-                    && (self.review.is_some() || !self.query().is_empty())
+                    && (self.view.snap.is_none()
+                        || self.review.is_some()
+                        || !self.query().is_empty())
                 {
                     let (title, hint) = self.empty_table_message();
                     SetBkMode(dc, TRANSPARENT as i32);

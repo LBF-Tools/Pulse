@@ -39,6 +39,21 @@ public static class PulseSmoke {
     [DllImport("user32")] static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32")] static extern uint GetMenuState(IntPtr menu,uint id,uint flags);
     [DllImport("user32",EntryPoint="PostMessageW")] static extern bool PostContext(IntPtr w,int msg,IntPtr source,int coords);
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiThreadInfo {
+        public uint Size,Flags;
+        public IntPtr Active,Focus,Capture,MenuOwner,MoveSize,Caret;
+        public Rectangle CaretBounds;
+    }
+    [DllImport("user32")] static extern bool GetGUIThreadInfo(uint thread,ref GuiThreadInfo info);
+    // A popup can be invisible before the owning thread has left its modal
+    // loop. Don't deliver the next synthetic click to a closing menu.
+    static bool MenuClosed(IntPtr w){
+        uint owner;
+        uint thread=GetWindowThreadProcessId(w,out owner);
+        var info=new GuiThreadInfo{Size=(uint)Marshal.SizeOf(typeof(GuiThreadInfo))};
+        return thread!=0&&GetGUIThreadInfo(thread,ref info)&&(info.Flags&0x1c)==0&&ProcessMenu(w)==IntPtr.Zero;
+    }
     static IntPtr ProcessMenu(IntPtr w){
         var popup=MenuWindow(w);
         return popup==IntPtr.Zero ? IntPtr.Zero : Send(popup,0x1e1,0,0);
@@ -91,7 +106,7 @@ public static class PulseSmoke {
         uint state=State(menu,item);
         if(key==' ')Post(w,0x1f,0,0);
         else ChooseItem(w,menu,item,key);
-        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"More menu dismissal "+item+" ("+key+")");
+        Wait(()=>MenuClosed(w),"More menu dismissal "+item+" ("+key+")");
         Check(state!=uint.MaxValue,"missing option "+item);
         Send(w,0,0,0);
         return state;
@@ -188,7 +203,13 @@ public static class PulseSmoke {
             Check(QueryProcessCycleTime(p.Handle,out total),"process cycles");
             Check(QueryThreadCycleTime(ui,out draw),"UI cycles");
         }
-        public void End(string label,bool inTray=false){
+        public void Resources(string label){
+            p.Refresh();
+            Console.WriteLine("{0} | private {1:F2} MiB | working set {2:F2} MiB | handles {3} | GDI {4} | USER {5}",
+                label,p.PrivateMemorySize64/1048576.0,p.WorkingSet64/1048576.0,p.HandleCount,
+                GetGuiResources(p.Handle,0),GetGuiResources(p.Handle,1));
+        }
+        public bool End(string label,bool inTray=false,bool minimized=false,bool deferCheck=false){
             p.Refresh();
             double elapsed=(Stopwatch.GetTimestamp()-start)/(double)Stopwatch.Frequency;
             long created,exited,kernel,user;
@@ -198,11 +219,19 @@ public static class PulseSmoke {
             ulong all,window;
             Check(QueryProcessCycleTime(p.Handle,out all),"process cycles");
             Check(QueryThreadCycleTime(ui,out window),"UI cycles");
-            Check(inTray?IsIconic(w)&&!IsWindowVisible(w):!IsIconic(w)&&(direct ? Count(list)==0 && !IsWindowVisible(list) : Count(list)>0),"unexpected window or list state");
+            int rows=Count(list);
+            bool iconic=IsIconic(w);
+            bool valid=!p.HasExited&&(minimized?iconic:inTray?iconic&&!IsWindowVisible(w):!iconic&&(direct?rows==0&&!IsWindowVisible(list):rows>0));
             Console.WriteLine("{0} | {1} rows | {2:F1} s | CPU {3:F2} ms/s | UI {4:F2} Mcycles/s | workers {5:F2} Mcycles/s | private {6:F2} MiB | kernel {7:F2} ms/s | user {8:F2} ms/s",
-                label,Count(list),elapsed,used/elapsed,(window-draw)/1e6/elapsed,
+                label,rows,elapsed,used/elapsed,(window-draw)/1e6/elapsed,
                 ((double)(all-total)-(window-draw))/1e6/elapsed,p.PrivateMemorySize64/1048576.0,
                 kernelMs/elapsed,userMs/elapsed);
+            if(!valid){
+                string failure=label+" changed state. Exited="+p.HasExited+", minimized="+iconic+", visible="+IsWindowVisible(w)+", rows="+rows;
+                if(!deferCheck)throw new Exception(failure);
+                Console.WriteLine(failure);
+            }
+            return valid;
         }
         public void Dispose(){
             if(ui!=IntPtr.Zero)CloseHandle(ui);
@@ -245,6 +274,59 @@ public static class PulseSmoke {
         int dpi=(int)GetDpiForWindow(w);
         if(first>=90*dpi/96&&last<175*dpi/96&&last-first<=12*dpi/96)return Footer.Slower;
         return Footer.Unknown;
+    }
+    // Each state has its own process. Test only the launched windows. A
+    // session notification exercises Pulse's lock path without locking Windows.
+    public static void Endurance(string exe,int seconds){
+        using(var paused=new Meter())
+        using(var locked=new Meter())
+        using(var live=new Meter())
+        using(var auto=new Meter()){
+            paused.Open(exe);
+            Post(paused.Window,0x112,0xf020,0);
+            Wait(()=>IsIconic(paused.Window),"minimize fixture");
+            locked.Open(exe);
+            Send(locked.Window,0x2b1,7,0);
+            Thread.Sleep(1000);
+            live.Open(exe);
+            Thread.Sleep(400);
+            auto.Open(exe);
+            var meters=new[]{auto,live,paused,locked};
+            string[] labels={"Auto","Every 1 s","Minimized","Simulated lock"};
+            foreach(var m in meters){
+                Check(SetWindowPos(m.Window,new IntPtr(1),0,0,0,0,0x13),"lower fixture without activation");
+            }
+            Send(auto.Window,6,1,0);
+            SetRate(auto.Window,0);
+            Thread.Sleep(6000);
+            for(int i=0;i<meters.Length;i++)meters[i].Resources(labels[i]+" start");
+            foreach(var m in meters)m.Begin();
+            var timer=Stopwatch.StartNew();
+            for(int until=Math.Min(60,seconds);;until=Math.Min(until+60,seconds)){
+                int delay=until*1000-(int)timer.ElapsedMilliseconds;
+                if(delay>0)Thread.Sleep(delay);
+                Console.WriteLine("Cumulative measurements at {0} s",until);
+                bool valid=true;
+                for(int i=0;i<meters.Length;i++){
+                    valid&=meters[i].End(labels[i],false,meters[i]==paused,true);
+                    if(until==seconds)meters[i].Resources(labels[i]+" end");
+                }
+                Check(valid,"Interrupted endurance measurement at "+until+" s");
+                if(until==seconds)break;
+            }
+            // The Auto instance was launched after both holds began. Its PID
+            // must appear only after each held window receives a fresh sample.
+            foreach(var m in new[]{paused,locked}){
+                var w=m.Window;
+                var list=GetDlgItem(w,11);
+                SetText(GetDlgItem(w,10),12,0,"pid:"+auto.Id);
+                Check(Count(list)==0,"held snapshot included a later process");
+                if(m==paused)Post(w,0x112,0xf120,0);
+                else Send(w,0x2b1,8,0);
+                Wait(()=>Count(list)==1,"resume must refresh the held process list");
+            }
+            Console.WriteLine("PASS held lists excluded the later Auto fixture and found it after restore or simulated unlock.");
+        }
     }
     public static void Adaptive(string exe,int seconds){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
@@ -2865,7 +2947,7 @@ public static class PulseSmoke {
                 };
                 Action<char> pick=key=>{
                     Post(w,0x102,key,1);
-                    Wait(()=>ProcessMenu(w)==IntPtr.Zero,"choose device or metric");
+                    Wait(()=>MenuClosed(w),"choose device or metric");
                     previousPick="choosing "+key;
                     Send(w,0,0,0);
                 };
@@ -4312,7 +4394,7 @@ public static class PulseSmoke {
             }
         }
         Check(Count(list)==3,"fixture search restored");
-        Console.WriteLine("Live search heading and footer match full redraws.");
+        Console.WriteLine("Incremental search heading and footer match full redraws on a held snapshot.");
     }
     static void CheckFilters(IntPtr w,IntPtr list,IntPtr edit,Process family,string image){
         var filters=GetDlgItem(w,36);
@@ -4364,7 +4446,14 @@ public static class PulseSmoke {
             try{
                 SetText(edit,12,0,"pulsefixture.exe");
                 Wait(()=>Count(list)==3,"three fixture processes");
-                if(checkPaint)CheckSearchPaint(w,list,edit,family);
+                if(checkPaint){
+                    // Two captures must describe the same process count. The
+                    // desktop can change between them while a live scan runs.
+                    int previous=Send(GetDlgItem(w,19),0x147,0,0).ToInt32();
+                    SetRate(w,4);
+                    try{CheckSearchPaint(w,list,edit,family);}
+                    finally{SetRate(w,previous);}
+                }
                 CheckFilters(w,list,edit,family,image);
                 Post(edit,0x100,0x74,0);
                 Thread.Sleep(400);
@@ -4479,6 +4568,99 @@ public static class PulseSmoke {
         Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"finish first-use paint");
         Send(w,0,0,0);
         return watch.Elapsed.TotalMilliseconds;
+    }
+    static void WithLaunchFilter(string exe,string query,bool stall,Action<Process,IntPtr,IntPtr,IntPtr,Stopwatch> inspect){
+        using(var p=new Process()){
+            p.StartInfo=new ProcessStartInfo(exe,"--search \""+query+"\""){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
+            if(stall)p.StartInfo.EnvironmentVariables["PULSE_TEST_STALL"]="1";
+            var clock=Stopwatch.StartNew();
+            p.Start();
+            IntPtr w=IntPtr.Zero;
+            try{
+                Wait(()=>{p.Refresh();w=p.MainWindowHandle;return w!=IntPtr.Zero;},"filtered window missing");
+                var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                Check(SearchText(edit)==query,"startup edit did not match requested filter");
+                inspect(p,w,list,edit,clock);
+            }finally{
+                if(w!=IntPtr.Zero&&!p.HasExited)Post(w,0x10,0,0);
+                if(!p.HasExited&&!p.WaitForExit(3000)){p.Kill();p.WaitForExit();}
+            }
+        }
+    }
+    public static void CheckLaunchFilter(string exe,string trace,int runs,string image){
+        var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            Action<IntPtr,string> shot=(w,name)=>{if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,name+".png"));};
+            WithLaunchFilter(exe,"pulse.exe",false,(p,w,list,edit,clock)=>{
+                Wait(()=>Count(list)>0&&!GetUpdateRect(list,IntPtr.Zero,false),"initial filtered rows");
+                Check(Selected(list)<0,"launch unexpectedly selected a process");
+                shot(w,"filter");
+                Post(edit,0x102,'x',1);
+                Wait(()=>SearchText(edit)=="pulse.exex","launch caret should append");
+                Post(edit,0x100,27,1);
+                Wait(()=>SearchText(edit)==""&&Count(list)>1,"clear launch filter with Escape");
+                SetText(edit,12,0,"pid:"+p.Id);
+                Check(Count(list)==1,"exact launch PID");
+            });
+            Console.WriteLine("PASS launch filter, no automatic selection, Escape and PID lookup");
+            if(!String.IsNullOrEmpty(trace)){
+                WithLaunchFilter(trace,"initial-filter",true,(p,w,list,edit,clock)=>{
+                    Check(Count(list)==0,"diagnostic first sample arrived before stall");
+                    Post(edit,0x100,27,1);
+                    Wait(()=>SearchText(edit)=="","clear while stalled");
+                    string query="pid:"+p.Id;
+                    foreach(char c in query)Post(edit,0x102,c,1);
+                    Wait(()=>SearchText(edit)==query&&!GetUpdateRect(edit,IntPtr.Zero,false),"type while stalled");
+                    double typed=clock.Elapsed.TotalMilliseconds;
+                    Check(typed<2000&&Count(list)==0,"search not usable during stall");
+                    shot(w,"waiting");
+                    Wait(()=>Count(list)==1,"first rows must respect the edited filter");
+                    Check(clock.Elapsed.TotalMilliseconds>=2000&&SearchText(edit)==query,"diagnostic delay or edit lost");
+                    Console.WriteLine("PASS 2 s collector stall, replacement query ready at {0:F1} ms, one PID row at {1:F1} ms",typed,clock.Elapsed.TotalMilliseconds);
+                });
+                WithLaunchFilter(trace,"no_such_pulse_name_89912",true,(p,w,list,edit,clock)=>{
+                    Check(Count(list)==0,"unexpected initial data");
+                    Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"finish initial paint");
+                    // Sample the central title, which sits under the CPU column.
+                    int before=CellPixels(list,2);
+                    Wait(()=>Count(list)==0&&CellPixels(list,2)!=before,"waiting to empty result did not repaint");
+                    Check(clock.Elapsed.TotalMilliseconds>=2000,"premature empty result");
+                    shot(w,"empty");
+                    Console.WriteLine("PASS empty result repainted after collector stall");
+                });
+                WithLaunchFilter(trace,"pulse",true,(p,w,list,edit,clock)=>{
+                    Check(Count(list)==0,"stall required for close check");
+                    Post(w,0x10,0,0);
+                    Check(p.WaitForExit(1400)&&clock.ElapsedMilliseconds<2000,"exit blocked on collector");
+                    Console.WriteLine("PASS close during stalled startup in {0} ms from launch",clock.ElapsedMilliseconds);
+                });
+            }
+            // One bounded, busy thread in this test process. Pulse must have
+            // positive CPU for this exact PID before the filtered row exists.
+            var timings=new double[runs];
+            string cpuQuery;
+            using(var owner=Process.GetCurrentProcess())cpuQuery="pid:"+owner.Id+" cpu>0%";
+            if(!String.IsNullOrEmpty(image)){
+                WithLaunchFilter(exe,cpuQuery,false,(p,w,list,edit,clock)=>{
+                    if(Count(list)==0)shot(w,"cpu");
+                });
+            }
+            for(int i=0;i<runs;i++){
+                using(var stop=new ManualResetEventSlim(false)){
+                    var busy=new Thread(()=>{var limit=Stopwatch.StartNew();while(!stop.IsSet&&limit.ElapsedMilliseconds<6000)Thread.SpinWait(2000);});
+                    busy.IsBackground=true;
+                    busy.Start();
+                    try{
+                        WithLaunchFilter(exe,cpuQuery,false,(p,w,list,edit,clock)=>{
+                            Wait(()=>Count(list)==1&&!GetUpdateRect(list,IntPtr.Zero,false)&&Count(list)==1,"no positive CPU sample for busy fixture PID");
+                            timings[i]=clock.Elapsed.TotalMilliseconds;
+                        });
+                    }finally{stop.Set();busy.Join();}
+                }
+            }
+            Array.Sort(timings);
+            Console.WriteLine("Busy PID first positive CPU row | {0} launches | median {1:F1} ms | p95 {2:F1} ms | max {3:F1} ms",runs,(timings[(runs-1)/2]+timings[runs/2])/2,timings[(int)Math.Ceiling(runs*0.95)-1],timings[runs-1]);
+        }finally{SetThreadDpiAwarenessContext(old);}
     }
     public static double[] Startup(string exe,bool search,bool inspect){
         using(var p=new Process()){

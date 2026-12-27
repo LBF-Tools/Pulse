@@ -1,0 +1,38 @@
+PULSE  |  Portable task manager for Windows 11 x64
+
+Extract the ZIP and open Pulse.exe. No installation or administrator account
+is required. This local build is unsigned. Closing its window exits Pulse.
+
+Find a process
+  Type a name or PID, or try a filter such as cpu>5% or is:hung.
+  Press Down to select a result and Enter for details. Right-click a row
+  for actions. Press Esc to clear your search. Ctrl+J finds a window by title.
+
+Investigate a slowdown
+  Right-click the CPU or Memory card for the leading processes.
+  Ctrl+I shows recent CPU activity. Ctrl+M opens system performance.
+  Ctrl+Shift+M opens Disk and network. Press D then T for disk active time.
+  Click a spike, then switch to response time with D then R.
+
+Recover a frozen window
+  Choose Not responding. Verify the app and PID before acting.
+  Try Close window first. Ending a process can discard unsaved work.
+
+Keep the list steady
+  Pause holds process rows while the two overview graphs continue.
+  Press F5 for one fresh reading. Press Pause again to resume.
+  Auto reduces background sampling. Minimize to stop normal collection.
+  If you enable the tray meter, it keeps sampling system CPU and memory.
+
+Customize this session
+  F6 collapses the sidebar. Ctrl+D switches theme. The More menu holds
+  window options. Ctrl+R opens Run new task.
+
+PowerShell examples from the extracted folder
+  .\Pulse.exe --search "is:hung"
+  .\Pulse.exe --search "cpu>5%"
+  .\Pulse.exe --monitor
+  .\Pulse.exe --throughput
+
+Use quotes around filters. Avoid sensitive text in shortcuts or command
+lines. Windows may show program arguments to other local tools.

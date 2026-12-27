@@ -6,6 +6,17 @@ use std::{
     time::Instant,
 };
 
+// Diagnostic builds only. Stall the collector once, leaving the UI free
+// to accept edits, dismiss the window, or change pages during startup.
+pub fn delay_first_scan() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::var_os("PULSE_TEST_STALL").is_some_and(|v| v == "1") {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
+}
+
 pub fn record(stage: &'static str) {
     static START: OnceLock<Instant> = OnceLock::new();
     static EVENTS: Mutex<Vec<(&str, u128)>> = Mutex::new(Vec::new());

@@ -887,7 +887,11 @@ impl App {
         let top = send(self.list, LVM_GETTOPINDEX, 0, 0) as usize;
         let anchor = self.view.identity(top);
         let count_before = self.view.order.len();
+        // The text can change even if the new list is also empty, e.g.
+        // an initial filter with no matches after a slow first scan.
+        let empty_before = (sample && count_before == 0).then(|| self.empty_table_message());
         let old_badge = self.badge_counts();
+        let was_measuring_cpu = self.view.waiting_for_cpu;
         let old_stats = self.selected_stats();
         let visible = send(self.list, LVM_GETCOUNTPERPAGE, 0, 0).max(0) as usize + 2;
         let overview_only = sample && self.history.len() >= 2 && !self.stale() && !self.error;
@@ -966,6 +970,7 @@ impl App {
             }
         }
         if reset_scroll
+            || (count == 0 && empty_before.is_some_and(|old| old != self.empty_table_message()))
             || (count_before != count && count_before.min(count) < top + visible)
             || send(self.list, LVM_GETTOPINDEX, 0, 0) as usize != top
         {
@@ -994,7 +999,7 @@ impl App {
             && old == self.selected_id()
             && old_fallback == self.view.snap.as_ref().is_some_and(|s| s.fallback)
             && (count_before == 0) == (count == 0);
-        if same_footer {
+        if same_footer && was_measuring_cpu == self.view.waiting_for_cpu {
             if old.is_some() || self.selected.is_some() || self.expanded {
                 self.sync_controls();
             }
@@ -2178,6 +2183,9 @@ impl App {
                             self.clear_exits();
                             self.auto_seconds = 1;
                             self.error = true;
+                            if self.view.snap.is_none() {
+                                InvalidateRect(self.list, null(), 0);
+                            }
                             self.sync();
                         }
                         None => {}
@@ -3004,15 +3012,47 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
     result.unwrap_or_else(|| DefWindowProcW(h, m, w, l))
 }
 
+// Match the single-line search edit's UTF-16 limit. Never silently
+// truncate a compound expression or accept a second command as a query.
+fn launch_search(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<String> {
+    let query = args.next()?.into_string().ok()?;
+    (args.next().is_none()
+        && !query.trim().is_empty()
+        && !query.chars().any(char::is_control)
+        && query.encode_utf16().count() <= 512)
+        .then_some(query)
+}
+
+#[test]
+fn launch_filter_is_one_complete_edit_value() {
+    let parse = |values: &[&str]| launch_search(values.iter().map(std::ffi::OsString::from));
+    assert_eq!(parse(&["cpu>1% name"]), Some("cpu>1% name".into()));
+    assert_eq!(parse(&["应用.exe"]), Some("应用.exe".into()));
+    assert!(parse(&[]).is_none());
+    assert!(parse(&["   "]).is_none());
+    assert!(parse(&["pid:12", "cpu>1%"]).is_none());
+    assert!(parse(&["abc\r\ndef"]).is_none());
+    assert!(parse(&["🎨".repeat(256).as_str()]).is_some());
+    assert!(parse(&["🎨".repeat(257).as_str()]).is_none());
+}
+
 pub unsafe fn run() {
-    let mode = std::env::args_os().nth(1);
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    let search = if mode.as_ref().is_some_and(|s| s == "--search") {
+        let Some(query) = launch_search(args.by_ref()) else {
+            MessageBoxW(null_mut(), w!("Use --search with one quoted filter of up to 512 characters.\n\nExample: Pulse.exe --search \"cpu>5%\""), w!("Pulse"), MB_ICONINFORMATION);
+            return;
+        };
+        Some(query)
+    } else {
+        None
+    };
     let grid = mode.as_ref().is_some_and(|s| s == "--processors");
     let traffic = mode.as_ref().is_some_and(|s| s == "--throughput");
     let memory = mode.as_ref().is_some_and(|s| s == "--memory");
     let monitor = memory || grid || traffic || mode.as_ref().is_some_and(|s| s == "--monitor");
-    let file = mode
-        .filter(|s| s == "--file")
-        .and_then(|_| std::env::args_os().nth(2));
+    let file = mode.filter(|s| s == "--file").and_then(|_| args.next());
     // Let the first scan overlap common controls and top-level window creation.
     let workers = Workers::start((!monitor).then_some(Pace::Auto));
     checkpoint!("workers");
@@ -3077,6 +3117,12 @@ pub unsafe fn run() {
             app.schedule();
         }
     }
+    if let Some(query) = &search {
+        // Initialize before attaching APP and consuming the pending snapshot.
+        // The edit remains authoritative if the user types during collection.
+        SetWindowTextW(app.edit, wide(query).as_ptr());
+        app.read_search();
+    }
     if let Some(path) = file {
         app.open_file(path.into());
     }
@@ -3098,6 +3144,9 @@ pub unsafe fn run() {
     ShowWindow(h, SW_SHOWNORMAL);
     checkpoint!("show");
     SetFocus(focus);
+    if let Some(query) = search {
+        send(focus, EM_SETSEL, query.encode_utf16().count(), -1);
+    }
     UpdateWindow(h);
     checkpoint!("update");
     APP.with(|slot| {

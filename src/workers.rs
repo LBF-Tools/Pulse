@@ -309,6 +309,10 @@ impl Workers {
                     Err(RecvTimeoutError::Disconnected) => break,
                     Err(RecvTimeoutError::Timeout) => {}
                 }
+                #[cfg(feature = "startup-trace")]
+                if last.is_none() {
+                    crate::startup::delay_first_scan();
+                }
                 let start = Instant::now();
                 let pace = mode.unwrap();
                 let system = SystemSample::read();

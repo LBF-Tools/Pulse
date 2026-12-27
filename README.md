@@ -1,10 +1,22 @@
-# Pulse 0.65
+# Pulse 0.66
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. If you have a source checkout, follow the build instructions below.
+Extract the [portable ZIP](dist/Pulse-0.66.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+
+To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
+
+```powershell
+.\Pulse.exe --search "is:hung"
+.\Pulse.exe --search "cpu>5%"
+.\Pulse.exe --search "pid:1234"
+```
+
+Replace 1234 with the PID of interest. Use one quoted, single-line search of up to 512 UTF-16 code units. The same [search rules](#finding-resource-usage) apply in the search box. You can edit or clear the search while Windows supplies the first list. **Esc** clears it. Pulse never automatically selects a process from a launch filter. Windows can expose command-line arguments to other local tools, so keep sensitive text out of shortcuts.
+
+The process count shows an ellipsis while readings are pending. A CPU or peak CPU filter needs two readings. Once the readings arrive, an empty list shows the appropriate search hint.
 
 The sidebar stays visible on all 13 main pages. Select **Windows** to find a document by title, **Not responding** to see processes with stalled windows or **All processes** to clear the filter. Click the menu icon at the top or press **F6** to switch between labels and icons. Hover over an icon for its name. Narrow windows use icons automatically and **F6** opens a menu with labels. Widening the window restores your choice.
 
@@ -644,6 +656,9 @@ Use stable Rust for x86_64-pc-windows-msvc, Visual Studio C++ Build Tools and th
 cargo build --release --locked
 cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
+.\tools\package.ps1
+.\tools\launch-filter.ps1 -Runs 20 -Capture
+.\tools\endurance.ps1 -Seconds 600
 .\tools\smoke.ps1 -Seconds 30
 .\tools\resize.ps1
 .\tools\watch.ps1 -Seconds 30
@@ -710,7 +725,14 @@ For a breakdown of launch time, build a separate diagnostic executable and run i
 cargo build --release --locked --features startup-trace --target-dir target/trace
 .\tools\startup-trace.ps1 -Runs 5
 .\tools\startup-trace.ps1 -Runs 24 -Summary
+.\tools\launch-filter.ps1 -Trace .\target\trace\release\pulse.exe -Runs 20 -Capture
 ```
+
+The diagnostic build accepts `PULSE_TEST_STALL=1` for a one-time two-second delay in the process collector. The launch-filter fixture sets it only for its diagnostic children. It types a different search, verifies the first result and checks that an empty result repaints and that closing the app stays responsive. The regular executable contains no delay switch or trace collector.
+
+The endurance fixture runs Auto with foreground policy, fixed one-second refresh, minimized and simulated session lock in four separate windows. It sends a session notification to one Pulse window without locking the computer. It checks memory, handles, CPU time and whether held snapshots pick up a newly launched process only after restore or simulated unlock.
+
+The package script builds from the local Cargo cache, checks the executable version and verifies every file in the ZIP. Run the initial Cargo build before packaging to populate the cache.
 
 Raw output is in microseconds. The launcher measures `spawn` from the start request until Windows returns a process object, and `entry` from that same request until Pulse enters Rust `main`. These intervals overlap. All remaining event times are relative to `main`. The collector records `scan` and `scanned`. The UI records `rows` when it applies the snapshot, `show` when Windows returns from showing the window and `paint` at the first nonempty list's custom post-paint callback. Recording stops at that callback, so some launches finish tracing before the other events. The diagnostic build writes only stage names and times to the temporary file supplied by the script. With `-Summary`, the script reports median and 95th percentile durations in milliseconds. Use `-Baseline` with a second diagnostic build containing the same checkpoints to alternate the launch order. The first process scan runs concurrently with window creation and is included in elapsed time. The first populated paint measures the app’s drawing work up to the callback. Windows may present the frame later. The standard build omits the tracing code.
 
@@ -721,6 +743,47 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Filtered launch and release checks in 0.66
+
+[Portable Windows x64 ZIP](dist/Pulse-0.66.0-win-x64.zip) · [Executable](artifacts/v0.66.0/Pulse.exe) · [Filtered launch](artifacts/v0.66.0/filter.png) · [Waiting for CPU](artifacts/v0.66.0/cpu.png) · [Verification log](artifacts/v0.66.0/verification.txt) · [Source archive](artifacts/v0.66.0/source.zip)
+
+Launch directly into a search with `Pulse.exe --search "is:hung"`. You can keep typing while Windows gathers process data. Pulse distinguishes an initial scan, a pending CPU reading and a completed search with no results. A held list explains when to use **F5**. The unsigned executable is 971 KiB and the ZIP is 499,398 bytes. File properties in Explorer identify the version. The startup diagnostics build is labeled separately and excluded from the package.
+
+### Launch measurements
+
+The following measurements used 20 alternating warm launches per build on the same busy workstation. Times are milliseconds. The first two rows start at the launch request. The last row isolates the first search after the list is ready.
+
+| Check | 0.65 median / p95 | 0.66 median / p95 |
+|---|---:|---:|
+| First nonempty process list | 525.2 / 1338.2 | 527.9 / 1092.7 |
+| Filtered list after typing p | 549.9 / 1358.5 | 542.3 / 1122.0 |
+| First search after list ready | 18.8 / 24.0 | 18.9 / 51.3 |
+
+The median startup times were close. The first search had a slower tail in 0.66. Both builds missed the proposed 500 ms loaded launch target. The test checks the edit and list controls and pending repaints. It does not time the frame reaching the display. This desktop had roughly 900 processes during the final checks, above the 300–600 suggested in [the research plan](research.html#tests).
+
+A separate 20-launch run filtered to a busy test PID with positive CPU. The first valid matching row took 714.9 ms at the median and 1235.6 ms at p95, within the proposed 1500 ms loaded target. The diagnostic build accepted a replacement filter during a two-second collector delay and applied it when the first snapshot arrived. Closing a separate delayed instance took 453 ms from launch. A zero-result test verified that the waiting message repainted even when the row count stayed at zero.
+
+### Ten-minute resource check
+
+Four separate Pulse windows ran concurrently on the same desktop. Auto used foreground policy. The lock test sent a session notification to one window. Each held list excluded the later-launched Auto process until restore or simulated unlock. An initial run lost its expected window state and was excluded. All ten one-minute checkpoints passed on the repeat.
+
+| Mode | CPU time per second | Private memory at end | Working set at end |
+|---|---:|---:|---:|
+| Auto | 6.41 ms | 4.76 MiB | 8.95 MiB |
+| Every 1 s | 21.25 ms | 4.81 MiB | 7.07 MiB |
+| Minimized | 0.00 ms | 4.16 MiB | 1.84 MiB |
+| Simulated lock | 0.00 ms | 4.21 MiB | 1.84 MiB |
+
+Auto consumed about 70% less CPU time than fixed one-second refresh. Both modes exceeded 5 ms/s. The fixed mode spent 19.95 ms/s in kernel time. The two held windows stayed below the 0.5 ms/s budget. Their displayed zeros reflect timer precision. All four ended below 5 MiB of private memory. Each visible process window gained three handles over the run.
+
+### Verification scope
+
+All 215 regular Rust tests passed. The standard run skipped 15 optional fixtures and benchmarks. Formatting and Clippy passed. Windows checks passed for all 13 sidebar pages, 22 startup controls, six columns, 1,120 live resize comparisons, both themes, menus, typing, filtering, selection, process details and restoring the live list. The search paint check now compares a stable snapshot so normal process churn cannot change the count between captures. Live row changes have separate coverage. Menu checks wait for the native menu loop to finish dismissing.
+
+The earlier functional pass also covered stalled-window recovery, targeted window closure on a fixture, process identity, memory, CPU charts, disk and network, manual refresh and sampling across pages. The log identifies the earlier build and the final package separately. The executable code sections matched after adding the Windows version resource.
+
+The results apply to this workstation. Human usability studies, other hardware, a physical lock or sleep cycle, post-reboot timings, Remote Desktop and the two-hour churn protocol were outside this run. The build remains local and unsigned.
 
 ## Disk active time in 0.65
 

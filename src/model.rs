@@ -286,6 +286,7 @@ pub struct View {
     sorted: Vec<usize>,
     pub filter: String,
     pub filter_kind: FilterKind,
+    pub waiting_for_cpu: bool,
     file_field: Option<FileField>,
     file_text: HashMap<Key, String>,
     file_cursor: usize,
@@ -310,6 +311,7 @@ impl Default for View {
             sorted: vec![],
             filter: String::new(),
             filter_kind: FilterKind::Standard,
+            waiting_for_cpu: false,
             file_field: None,
             file_text: HashMap::new(),
             file_cursor: 0,
@@ -586,6 +588,10 @@ impl View {
         };
         let query = Query::parse(&self.filter);
         self.filter_kind = query.kind();
+        // A system graph probe cannot make per-process CPU values available.
+        self.waiting_for_cpu = self.filter_kind == FilterKind::Standard
+            && query.uses_cpu()
+            && !snap.rows.iter().any(|row| row.cpu.is_some());
         let file_field = match query {
             Query::File(field, text) if !text.is_empty() => Some(field),
             _ => None,
@@ -671,6 +677,32 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cpu_waiting_message_only_applies_to_valid_cpu_filters() {
+        for query in ["cpu>1%", "pid:123 cpu>0%", "example peak>=2"] {
+            assert!(Query::parse(query).uses_cpu(), "{query}");
+        }
+        for query in ["", "cpu.exe", "name:cpu.exe", "cpu>", "ram>100", "is:hung"] {
+            assert!(!Query::parse(query).uses_cpu(), "{query}");
+        }
+        let mut v = View {
+            filter: "cpu>2%".into(),
+            snap: Some(Snapshot {
+                at: Instant::now(),
+                rows: vec![Row::default()],
+                cpu: None,
+                ram: None,
+                fallback: false,
+            }),
+            ..Default::default()
+        };
+        v.rebuild();
+        assert!(v.waiting_for_cpu && v.order.is_empty());
+        v.snap.as_mut().unwrap().rows[0].cpu = Some(0.);
+        v.rebuild();
+        assert!(!v.waiting_for_cpu && v.order.is_empty());
+    }
+
     #[test]
     fn incremental_list_order_matches_fresh_sort_after_churn() {
         let rows = (0..257u32)

@@ -103,6 +103,11 @@ impl<'a> Query<'a> {
         }
     }
 
+    pub(super) fn uses_cpu(&self) -> bool {
+        matches!(self, Self::Rules(rules) if rules.iter().any(|rule|
+            matches!(rule, Rule::Reading(Field::Cpu | Field::Peak, ..))))
+    }
+
     pub fn kind(&self) -> FilterKind {
         match self {
             Self::Invalid => FilterKind::Invalid,
