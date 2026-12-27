@@ -1,54 +1,26 @@
-# Pulse 0.42.0
+# Pulse 0.43.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Startup and process collection in 0.42
+## Manual refresh in 0.43
 
-Pulse now creates **Actions** and **Inspect threads** when a selection first needs them. Opening **Details** creates its four controls. Pulse keeps these controls for later use, applies the current display scale and theme, and registers the tooltips once. This saves six native child windows on launch and shifts some work to the first selection and inspection.
+Choose **Manual · F5** in the refresh selector to hold the current table. The status bar shows the last sample time. Press **F5** or choose **… → Refresh now** for a single update. The amber pause icon stays in the selector until you change the rate. A sample already in progress when you choose Manual cannot replace the held rows.
 
-In 16 diagnostic launches of 0.41, the median first scan took 7.3 ms and overlapped window creation. Setting up the controls after the main window was created took 22.6 ms at the median. These measurements start inside the app and exclude the time Windows spends loading the executable.
+The collector waits for a command without a timer. It retains the preceding counters so consecutive manual refreshes can produce CPU and I/O rates. The UI still handles input, checks action freshness, ages recent exits and finishes pending work such as icon loading. It updates stale controls once instead of repainting a held table every second.
 
-When processes exit, their positions in the recycled snapshot can shift. If the current slot belongs to a different process, the collector checks up to eight later slots for a matching PID and creation time. It compares the full name before keeping the old search text. It reads all counters from the new snapshot. Larger changes fall back to decoding the incoming name. The collector adds no persistent index, queries or timers.
+### Local verification on 2026-12-22
 
-### Local comparison on 2026-12-22
+The Windows fixture started a new process after switching to Manual. That process first appeared on F5. The test checked [actions after seven seconds](artifacts/pulse.manual.png), [refresh after a long gap](artifacts/pulse.manual.fresh.png), CPU availability on the next F5, removal of an exited process via the menu, navigation, minimize and restore, and the return to live sampling. With one filtered row during the 15-second idle check, workers measured 0.00 million cycles/s at the profiler's precision. Total CPU time was 1.04 ms/s, one Windows accounting tick over the run.
 
-A replay used 512 synthetic process records. Each entry below is the median of nine batches of 500 parses, excluding the setup for each parse. The baseline uses the original 0.41 parser in the same benchmark harness.
+Two separate 20-second Auto comparisons with 564–578 processes averaged 7.42 ms/s for 0.43 versus 8.19 ms/s for 0.42. Both exceeded the 5 ms/s target on that workload. Average private memory was about 4.2 MiB for both. In 40 alternating warm launches per build, the median populated list took 115.9 ms versus 117.6 ms. The median time from list ready to first search was 13.1 ms versus 15.1 ms, while its 95th percentile rose to 28.9 ms from 22.3 ms. The portable executable is 930.5 KiB.
 
-| Missing rows at the start of the new snapshot | 0.41 parser | 0.42 parser |
-| --- | ---: | ---: |
-| None | 6.75 µs | 6.66 µs |
-| One | 28.06 µs | 7.60 µs |
-| Four | 28.58 µs | 8.18 µs |
+In two 15-second comparisons on the packaged 0.43 executable, both windows showed an unfiltered list with 544–558 rows. Launch order reversed in the second round. Manual recorded 0.00 million worker cycles/s in both rounds and 0.27 and 0.34 million UI cycles/s. Auto recorded 10.67 and 7.26 million worker cycles/s and 3.03 and 1.98 million UI cycles/s. The CPU time counter reported zero for both modes in both rounds despite the measured cycles. These short tests cannot quantify the percentage of CPU time saved.
 
-The separate live collector benchmark with 454 processes measured 5.15 ms of wall time for the Windows query alone and 0.006 ms to parse reused rows. The query still dominates full scans. These parser savings do not establish a reduction in Windows query cost.
-
-The startup test alternated 60 warm launches per build. It checked the first search, selected the test instance by exact PID and verified its full executable path in Details. Times are milliseconds. Tail measurements use the 95th percentile.
-
-| Checkpoint | 0.41 median | 0.42 median | 0.41 p95 | 0.42 p95 |
-| --- | ---: | ---: | ---: | ---: |
-| Launch to populated list | 71.4 | 66.9 | 93.9 | 104.8 |
-| Launch through first search | 85.0 | 81.6 | 110.2 | 124.8 |
-| First search after list ready | 14.6 | 13.4 | 21.7 | 22.5 |
-| First selection | 2.5 | 3.2 | 3.6 | 6.4 |
-| First Details including path | 10.7 | 12.3 | 14.8 | 25.5 |
-
-The executable grew from 927 to 928.5 KiB. Both builds loaded 32 modules with none of the optional libraries checked.
-
-A second test alternated 100 warm launches per build using the packaged 0.42 executable. The median populated list improved again, from 73.0 to 69.7 ms. The 95th percentile changed direction, from 100.3 to 98.4 ms. Median launch through first search fell from 87.7 to 81.9 ms, although the 95th percentile rose from 115.7 to 123.6 ms. First selection took 3.2 ms versus 2.5 ms, and opening Details took 12.4 ms versus 10.6 ms at the median. These runs show a consistent tradeoff in median timings. They do not establish better worst-case launch latency.
-
-At fixed one-second refresh with 445 rows, two 20-second rounds averaged 8.59 ms/s CPU for 0.42 and 8.20 ms/s for 0.41. Worker cycles were nearly identical at 18.72 and 18.71 million/s respectively. Both builds exceeded the 5 ms/s target in this mode. The launch order reversed between rounds.
-
-At the default Auto refresh setting with 443–446 rows, two 25-second rounds averaged 0.94 ms/s CPU and 4.14 MiB private memory for 0.42, compared with 1.87 ms/s and 4.28 MiB for 0.41. Both were below the CPU target. The coarse Windows CPU timer and changes in system activity make these short runs unsuitable for estimating a percentage improvement.
-
-Formatting and Clippy passed. The Rust suite passed 139 tests with 12 ignored. The new test covers an exit, a name change, PID reuse and fresh counters in one batch. The live checks covered all 13 sidebar pages, first selection, Details reuse, tooltip counts, both themes, growth filters, I/O, Recent exits and all 1,120 immediate resize comparisons.
-
-To repeat the measurements in Windows PowerShell, use a saved 0.41 executable and a release build of this version.
+Formatting and Clippy passed. The Rust suite passed 140 tests with 12 ignored. All 13 main pages and all 1,120 immediate resize checks passed. The packaged smoke test passed, including themes, repainting, selection and search. Earlier runs had intermittent failures during a theme change, waiting for a test process family and reopening Recent exits. The theme failure did not reproduce. The hierarchy fixture now uses one-second refresh so background Auto cannot consume the entire five-second timeout. The Recent exits test waits for the destination page before filtering. The updated exit test, memory growth, CPU history and App history checks passed.
 
 ```powershell
-$previous = '.\artifacts\v0.41.0\Pulse.exe'
-.\tools\startup.ps1 -Baseline $previous -Runs 60 -Inspect -Modules
-.\tools\startup.ps1 -Exe .\dist\Pulse.exe -Baseline $previous -Runs 100 -Inspect -ShowSamples
-.\tools\profile.ps1 -Baseline $previous -Seconds 20
-.\tools\profile.ps1 -Baseline $previous -Adaptive -Seconds 25
-cargo test --release --locked profile_row_reuse -- --ignored --nocapture
+.\tools\manual.ps1 -Exe .\dist\Pulse.exe -Seconds 15 -Capture
+.\tools\profile.ps1 -Exe .\dist\Pulse.exe -CompareManual -Seconds 15
+.\tools\profile.ps1 -Baseline .\artifacts\v0.42.0\Pulse.exe -Adaptive -Seconds 20
+.\tools\startup.ps1 -Baseline .\artifacts\v0.42.0\Pulse.exe -Runs 40 -Inspect -Modules
 ```
