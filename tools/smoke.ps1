@@ -7,6 +7,6 @@ $image = if ($Capture) {
     Join-Path $folder.FullName 'pulse.png'
 }
 $folder = [IO.Directory]::CreateDirectory("$PSScriptRoot\..\artifacts\$([guid]::NewGuid().ToString('N'))")
-$fixture = Join-Path $folder.FullName 'PulseFixture.exe'
+$fixture = Join-Path $folder.FullName ([PulseSmoke]::FixtureName)
 Add-Type -Path "$PSScriptRoot\HierarchyFixture.cs" -OutputAssembly $fixture -OutputType ConsoleApplication
 [PulseSmoke]::Run((Resolve-Path -LiteralPath $Exe).Path, $Seconds, $image, $fixture, $CheckPaint.IsPresent)

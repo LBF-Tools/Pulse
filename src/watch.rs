@@ -1,5 +1,6 @@
 //! Read one verified process or aggregate system counters without enumerating processes.
 pub mod cpus;
+pub mod group;
 pub mod memory;
 mod timeline;
 pub mod traffic;

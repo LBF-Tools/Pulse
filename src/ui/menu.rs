@@ -828,6 +828,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
         launch,
         export,
         frozen,
+        watch_pins,
         pinned,
         tray_enabled,
         suspended,
@@ -862,6 +863,8 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
             app.can_export(),
             (app.watch.is_none() && app.review.is_none() && app.panel.is_none())
                 .then_some(app.view.frozen),
+            (app.live_table() && app.view.pin_count() > 0)
+                .then(|| (app.view.pin_count(), !app.busy && !app.stale())),
             app.is_topmost(),
             app.tray_enabled,
             app.suspensions.len(),
@@ -957,6 +960,15 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
                 leaders::OPEN,
                 w!("Top processes\tCtrl+Shift+I"),
             );
+            if let Some((count, enabled)) = watch_pins {
+                let ok = count <= crate::watch::group::LIMIT;
+                let label = if ok {
+                    format!("Watch pinned ({count})\tCtrl+Shift+Enter")
+                } else {
+                    "Watch pinned (up to 8)".into()
+                };
+                action_item(menu, WATCH_PINS, wide(&label).as_ptr(), ok && enabled);
+            }
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     }

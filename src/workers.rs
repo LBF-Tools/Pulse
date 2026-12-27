@@ -84,6 +84,7 @@ pub enum Request {
     // None for the overview, otherwise the cached logical processor count.
     System(u64, Option<u32>),
     Watch(Key, u64),
+    WatchGroup(Vec<Key>, u64),
     Path(std::sync::Weak<Key>),
     Lookup(crate::model::FileField, Vec<Key>),
     CopyPath(Key),
@@ -117,6 +118,7 @@ pub enum Reply {
         Option<crate::watch::cpus::Batch>,
     ),
     Watch(Key, u64, Result<crate::watch::Reading, &'static str>),
+    WatchGroup(u64, crate::watch::group::Batch),
     Path(Key, Result<String, &'static str>, String),
     Lookup(crate::model::FileField, Vec<(Key, String)>),
     CopyPath(Key, Result<String, &'static str>),
@@ -576,6 +578,12 @@ impl ActionWorker {
                         Reply::System(token, at, sample, cores)
                     }
                     Request::Watch(k, token) => Reply::Watch(k, token, crate::watch::read(k)),
+                    Request::WatchGroup(keys, token) => Reply::WatchGroup(
+                        token,
+                        keys.into_iter()
+                            .map(|k| (k, crate::watch::read(k)))
+                            .collect(),
+                    ),
                     Request::Lookup(field, keys) => {
                         Reply::Lookup(field, actions::image::lookup(field, keys))
                     }

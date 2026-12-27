@@ -17,7 +17,7 @@ try {
     Copy-Item -LiteralPath $trace.FullName -Destination (Join-Path $diagnostics.FullName 'Pulse.Trace.exe')
     $scripts = [IO.Directory]::CreateDirectory((Join-Path $stage 'tools'))
     foreach ($name in 'acceptance','startup','launch-filter','interactions','startup-layout','smoke','resize',
-             'menus','navigation','accessibility','sampling','manual','identity','windows','responsiveness',
+             'menus','navigation','accessibility','watchlist','sampling','manual','identity','windows','responsiveness',
              'spikes','exits','tray','endurance','churn') {
         Copy-Item -LiteralPath "tools\$name.ps1" -Destination $scripts.FullName
     }

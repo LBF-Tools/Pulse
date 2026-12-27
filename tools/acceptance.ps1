@@ -84,7 +84,7 @@ try {
         Invoke-PulseDesktopCheck 'startup-layout' @()
         Invoke-PulseDesktopCheck 'smoke' @('-CheckPaint','-Seconds','1')
         Invoke-PulseDesktopCheck 'resize' @('-SettleMs','0')
-        foreach ($name in 'menus','navigation','accessibility','sampling','manual','identity','windows','responsiveness','spikes','exits','tray') {
+        foreach ($name in 'menus','navigation','accessibility','watchlist','sampling','manual','identity','windows','responsiveness','spikes','exits','tray') {
             Invoke-PulseDesktopCheck $name @()
         }
     }

@@ -5,6 +5,9 @@ using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Threading;
 public static class PulseSmoke {
+    // Each harness runs in its own PowerShell process. Distinguish unrelated
+    // families even when long measurements overlap the desktop suite.
+    public static readonly string FixtureName = "pulsefixture-"+Guid.NewGuid().ToString("N").Substring(0,8)+".exe";
     [DllImport("user32")] static extern IntPtr GetDlgItem(IntPtr w, int id);
     [DllImport("user32", EntryPoint="SendMessageW")] static extern IntPtr Send(IntPtr w,int msg,int a,int b);
     [DllImport("user32", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] static extern IntPtr SetText(IntPtr w,int msg,int a,string b);
@@ -168,9 +171,10 @@ public static class PulseSmoke {
         ulong total,draw;
         long start;
         bool direct;
-        public void Open(string exe,bool monitor=false,bool processors=false,string file=null,bool throughput=false,bool memory=false){
+        public void Open(string exe,bool monitor=false,bool processors=false,string file=null,bool throughput=false,bool memory=false,string watch=null){
+            monitor|=watch!=null;
             direct=monitor;
-            p.StartInfo=new ProcessStartInfo(exe,file!=null?"--file \""+file+"\"":memory?"--memory":throughput?"--throughput":processors?"--processors":monitor?"--monitor":""){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
+            p.StartInfo=new ProcessStartInfo(exe,watch!=null?"--watch "+watch:file!=null?"--file \""+file+"\"":memory?"--memory":throughput?"--throughput":processors?"--processors":monitor?"--monitor":""){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
             p.Start();
             Wait(()=>{p.Refresh();w=p.MainWindowHandle;return w!=IntPtr.Zero;},"window missing");
             list=GetDlgItem(w,11);
@@ -1243,7 +1247,7 @@ public static class PulseSmoke {
                     app.Open(exe);
                     var w=app.Window;
                     var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
-                    SetText(edit,12,0,"pulsefixture.exe");
+                    SetText(edit,12,0,"pid:"+child.Id);
                     Wait(()=>Count(list)==1,"one fixture");
                     Post(edit,0x100,0x28,0);
                     Wait(()=>Selected(list)==0,"select fixture");
@@ -1962,7 +1966,10 @@ public static class PulseSmoke {
                         Post(edit,0x100,0x74,0);
                         Wait(()=>!enabled(),"new title no longer matches");
                         Check(IsWindowVisible(draft)&&IsWindowVisible(notes),"stale title prevented close");
+                        Check(Caption(draft)=="Revised plan - Sample Studio "+child.Id,"renamed document title");
                         SetText(edit,12,0,"revised "+child.Id);
+                        Wait(()=>SearchText(edit)=="revised "+child.Id,"renamed window search applied");
+                        Post(edit,0x100,0x74,0);
                         Wait(enabled,"renamed window visible");
                         var close=confirm();
                         Post(GetDlgItem(close,1),0xf5,0,0);
@@ -3918,7 +3925,7 @@ public static class PulseSmoke {
                         Wait(()=>SearchText(edit)==query,"comparison preset "+query);
                     };
                     resize(1110);
-                    SetText(edit,12,0,"PulseFixture.exe");
+                    SetText(edit,12,0,FixtureName);
                     Wait(()=>Count(list)==3,"growth fixture family");
                     SetText(edit,12,0,id+" privatedelta:0");
                     Check(Count(list)==0,"missing baseline must not match zero");
@@ -3932,7 +3939,7 @@ public static class PulseSmoke {
                     Check(Count(list)==0,"hiding both changes must immediately refilter");
                     Send(w,0x111,55,0);
                     preset('g',"privatedelta>=10MiB");
-                    SetText(edit,12,0,"PulseFixture.exe privatedelta>=10MiB");
+                    SetText(edit,12,0,FixtureName+" privatedelta>=10MiB");
                     Check(Count(list)==0,"baseline initially empty");
                     shot("watch");
                     child.StandardInput.WriteLine("grow");
@@ -4003,7 +4010,7 @@ public static class PulseSmoke {
                         Thread.Sleep(150);
                     };
                     resize(1110);
-                    SetText(edit,12,0,"PulseFixture.exe");
+                    SetText(edit,12,0,FixtureName);
                     Wait(()=>Count(list)==3,"memory test family");
                     SetText(edit,12,0,id);
                     Post(edit,0x100,0x28,0);
@@ -4019,7 +4026,7 @@ public static class PulseSmoke {
                     Wait(()=>{child.Refresh();return child.PrivateMemorySize64>=original+8*1024*1024;},"fixture allocation");
                     Post(list,0x100,0x74,1);
                     Wait(()=>{Thread.Sleep(85);return CellPixels(list,5)!=zero;},"private change repaint");
-                    SetText(edit,12,0,"PulseFixture.exe");
+                    SetText(edit,12,0,FixtureName);
                     Wait(()=>Count(list)==3 && Selected(list)==0,"growing parent leads private change sort");
                     Thread.Sleep(230);
                     Capture(w,image);
@@ -4067,7 +4074,7 @@ public static class PulseSmoke {
                     };
                     resize(1100);
                     preset('5',"age<5m");
-                    SetText(edit,12,0,"PulseFixture.exe age<5m");
+                    SetText(edit,12,0,FixtureName+" age<5m");
                     Wait(()=>Count(list)==3,"live family");
                     Post(head,0x205,0,(10<<16)|35);
                     Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"column choices");
@@ -4254,7 +4261,7 @@ public static class PulseSmoke {
                     app.Open(exe);
                     var w=app.Window;
                     var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);var back=GetDlgItem(w,33);
-                    SetText(edit,12,0,"pulsefixture.exe");
+                    SetText(edit,12,0,FixtureName);
                     Wait(()=>Count(list)==3,"live family");
                     family.StandardInput.WriteLine("grow");
                     family.StandardInput.WriteLine("work");
@@ -4267,16 +4274,16 @@ public static class PulseSmoke {
                     Wait(()=>IsWindowEnabled(GetDlgItem(w,17)),"live details ready");
                     Options(w,39,'x');
                     Wait(()=>ActivePage(w,105)&&!IsWindowVisible(GetDlgItem(w,20))&&SearchText(edit)=="","open recent exits");
-                    SetText(edit,12,0,"pulsefixture.exe");
+                    SetText(edit,12,0,FixtureName);
                     Check(Count(list)==0,"live rows in history");
                     family.StandardInput.Close();
                     Check(family.WaitForExit(4000),"family exit");
                     Wait(()=>Count(list)==3,"record three exits while reviewing");
-                    SetText(edit,12,0,"pulsefixture.exe pid:"+family.Id+" mem>1MiB");
+                    SetText(edit,12,0,FixtureName+" pid:"+family.Id+" mem>1MiB");
                     Check(Count(list)==1,"combined exit search");
                     Post(edit,0x100,0x28,0);
                     Wait(()=>Selected(list)==0,"select historical row");
-                    SetText(edit,12,0,"pulsefixture.exe");
+                    SetText(edit,12,0,FixtureName);
                     Check(Selected(list)>=0,"lost exit on search");
                     var head=Send(list,0x101f,0,0);
                     Send(head,0x201,1,0xa0014);
@@ -4299,7 +4306,7 @@ public static class PulseSmoke {
                     Wait(()=>IsWindowVisible(GetDlgItem(w,14))&&IsWindowEnabled(GetDlgItem(w,17)),"restore live details");
                     Options(w,39,'x');
                     Wait(()=>ActivePage(w,105),"reopen Recent exits after restoring details");
-                    SetText(edit,12,0,"pulsefixture.exe");
+                    SetText(edit,12,0,FixtureName);
                     Check(Count(list)==3,"exit records lost after switching");
                     Options(w,46,'c');
                     Wait(()=>Count(list)==0,"clear retained exits");
@@ -4342,6 +4349,107 @@ public static class PulseSmoke {
                 }
             }
         }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    static bool TitleContains(IntPtr w,string text) {
+        var title=new System.Text.StringBuilder(256);
+        ReadText(w,0xd,title.Capacity,title);
+        return title.ToString().Contains(text);
+    }
+    static int WatchlistMemory(IntPtr w){
+        int dpi=(int)GetDpiForWindow(w),hash=17;
+        using(var b=Painted(w)){
+            int top=78*dpi/96, bottom=top+(b.Height-46*dpi/96-top)/8;
+            for(int y=top;y<bottom;y++)
+                for(int x=b.Width-315*dpi/96;x<b.Width-211*dpi/96;x++)
+                    hash=unchecked(hash*31+b.GetPixel(x,y).ToArgb());
+        }
+        return hash;
+    }
+    public static void TestWatchlist(string exe,string fixture,int seconds,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        var children=new System.Collections.Generic.List<Process>();
+        try {
+            for(int i=0;i<8;i++){
+                var child=Process.Start(new ProcessStartInfo(fixture,"alert"){
+                    UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+                });
+                children.Add(child);
+                Check(child.StandardOutput.ReadLine()=="ready","fixture ready");
+            }
+            using(var app=new Meter()){
+                app.Open(exe,watch:String.Join(" ",children.ConvertAll(p=>p.Id.ToString())));
+                var w=app.Window;
+                var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
+                Wait(()=>TitleContains(w,"Watchlist (8)"),"eight direct watches");
+                Thread.Sleep(1500);
+                var initial=WatchlistMemory(w);
+                children[0].StandardInput.WriteLine("grow");
+                Check(children[0].StandardOutput.ReadLine()=="grown","memory fixture");
+                Wait(()=>{Thread.Sleep(100);return WatchlistMemory(w)!=initial;},"watchlist memory unchanged");
+                app.Resources("Eight watches before");
+                app.Begin();
+                Thread.Sleep(seconds*1000);
+                app.End("Watchlist 8 at 1s");
+                app.Resources("Eight watches after");
+                Capture(w,image);
+                int dpi=(int)GetDpiForWindow(w);
+                Check(SetWindowPos(w,IntPtr.Zero,0,0,485*dpi/96,486*dpi/96,0x16),"minimum watchlist");
+                children[0].StandardInput.WriteLine("exit");
+                Check(children[0].WaitForExit(30000),"fixture exit");
+                Wait(()=>TitleContains(w,"7 of 8 live"),"exit missed");
+                Check(Count(list)==0,"unexpected process scan");
+                Thread.Sleep(150);
+                if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"exit.png"));
+                Post(GetDlgItem(w,33),0x100,27,1);
+                Wait(()=>IsWindowVisible(list)&&Count(list)>0,"watchlist to live table");
+                for(int i=1;i<=2;i++){
+                    SetText(edit,12,0,"pid:"+children[i].Id);
+                    Wait(()=>Count(list)==1,"pin fixture");
+                    Post(edit,0x100,0x28,1);
+                    Wait(()=>Selected(list)==0,"pin selection");
+                    Send(w,0x111,114,0);
+                }
+                Check((Options(w,2113)&3)==0,"watchlist unavailable on More menu");
+                Send(w,0x111,2113,0);
+                Wait(()=>TitleContains(w,"Watchlist (2)")&&!IsWindowVisible(list),"watch both pins outside filter");
+                if((Options(w,29)&3)==0)SwitchTheme(w);
+                Thread.Sleep(1300);
+                if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"pins.png"));
+                Post(GetDlgItem(w,33),0x100,27,1);
+                Wait(()=>IsWindowVisible(list)&&Count(list)==1&&Selected(list)==0,"filter and selection restored");
+                Check(SearchText(edit)=="pid:"+children[2].Id,"filter changed");
+                Console.WriteLine("Watchlist passed. Eight direct readings, memory update, exit, minimum size, two pins, filter and selection restored.");
+            }
+            using(var single=new Meter()){
+                single.Open(exe,watch:children[1].Id.ToString());
+                Wait(()=>TitleContains(single.Window,"Watching ")&&Count(GetDlgItem(single.Window,11))==0,"single direct watch");
+            }
+            using(var pair=new Meter()){
+                pair.Open(exe,watch:children[3].Id+" "+children[4].Id);
+                var w=pair.Window;
+                Thread.Sleep(1200);
+                Post(w,0x112,0xf020,0);
+                Wait(()=>IsIconic(w),"minimize watchlist");
+                Thread.Sleep(250);
+                for(int i=3;i<=4;i++){
+                    children[i].StandardInput.WriteLine("exit");
+                    Check(children[i].WaitForExit(30000),"minimized child exit");
+                }
+                Thread.Sleep(1600);
+                Check(TitleContains(w,"Watchlist (2)"),"watchlist read while minimized");
+                Post(w,0x112,0xf120,0);
+                Wait(()=>!IsIconic(w)&&TitleContains(w,"0 of 2 live"),"watchlist resume after both exited");
+                Check(Count(GetDlgItem(w,11))==0,"unexpected process rows after resume");
+                Console.WriteLine("Single direct watch and minimized two-process exit passed.");
+            }
+        } finally {
+            foreach(var child in children){
+                child.StandardInput.Close();
+                child.WaitForExit(30000);
+                child.Dispose();
+            }
+            SetThreadDpiAwarenessContext(context);
+        }
     }
     public static void TestWatch(string exe,string fixture,int seconds,string image){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
@@ -4492,7 +4600,7 @@ public static class PulseSmoke {
     // through a full redraw. Exclude time-varying charts and the edit caret.
     static void CheckSearchPaint(IntPtr w,IntPtr list,IntPtr edit,Process family){
         int dpi=(int)GetDpiForWindow(w),side=(ExpandedNav(w)?174:56)*dpi/96;
-        string query="pulsefixture.exe";
+        string query=FixtureName;
         foreach(string value in new[]{"","p",query,"pid:"+family.Id,"pid:0 age<0","age>","is:pinned",query}){
             SetText(edit,12,0,value);
             Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"finish incremental search paint");
@@ -4527,13 +4635,13 @@ public static class PulseSmoke {
         Check(Send(filters,0xf0,0,0).ToInt32()==1,"filter indicator");
         SetText(edit,12,0,"cpu>");
         Check(Count(list)==0,"partial comparison");
-        SetText(edit,12,0,"PulseFixture.exe threads>=1 mem>0MiB");
+        SetText(edit,12,0,FixtureName+" threads>=1 mem>0MiB");
         Check(Count(list)==3,"compound filter");
         if(!String.IsNullOrEmpty(image)){
             Thread.Sleep(150);
             Capture(w,System.IO.Path.ChangeExtension(image,"filters.png"));
         }
-        SetText(edit,12,0,"parent:"+family.Id+" pulsefixture");
+        SetText(edit,12,0,"parent:"+family.Id+" "+FixtureName);
         Check(Count(list)==2,"reported parent filter");
         Post(edit,0x100,0x28,0);
         Wait(()=>Selected(list)>=0,"select child");
@@ -4549,7 +4657,7 @@ public static class PulseSmoke {
         SetText(edit,12,0,"pid:"+family.Id);
         Send(GetDlgItem(w,20),0xf5,0,0);
         Check(Selected(list)==0,"tree jump lost process");
-        SetText(edit,12,0,"pulsefixture.exe");
+        SetText(edit,12,0,FixtureName);
         Console.WriteLine("Quick filters, exact PID, compound search, parent and tree navigation passed.");
     }
     static void Hierarchy(IntPtr w,IntPtr list,IntPtr edit,string fixture,string image,bool checkPaint){
@@ -4559,7 +4667,7 @@ public static class PulseSmoke {
         using(var family=Process.Start(new ProcessStartInfo(fixture){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true})){
             try{
-                SetText(edit,12,0,"pulsefixture.exe");
+                SetText(edit,12,0,FixtureName);
                 Wait(()=>Count(list)==3,"three fixture processes");
                 if(checkPaint){
                     // Two captures must describe the same process count. The
@@ -4594,7 +4702,7 @@ public static class PulseSmoke {
                     Post(edit,0x100,0x74,0);
                     Wait(()=>{Thread.Sleep(100);return PrivatePixels(w)!=initial;},"private memory did not repaint");
                     Send(GetDlgItem(w,14),0xf5,0,0);
-                    SetText(edit,12,0,"pulsefixture.exe");
+                    SetText(edit,12,0,FixtureName);
                     Console.WriteLine("Live Details private memory repaint passed.");
                     CheckReorder(w,list,edit,family);
                     family.Refresh();
@@ -4609,7 +4717,7 @@ public static class PulseSmoke {
                     Check(!family.HasExited,"fixture exited during filter test");
                     SetText(edit,12,0,limit.Replace("<",">="));
                     Check(Count(list)==1 && Selected(list)<0,"live filter revived selection");
-                    SetText(edit,12,0,"pulsefixture.exe");
+                    SetText(edit,12,0,FixtureName);
                     Console.WriteLine("Live filter membership and deselection passed.");
                 }
                 Send(GetDlgItem(w,21),0xf5,0,0);
@@ -4627,13 +4735,23 @@ public static class PulseSmoke {
                 Wait(()=>Count(list)==1,"mouse collapse");
                 Post(list,0x201,1,point);Post(list,0x202,0,point);
                 Wait(()=>Count(list)==4,"mouse expand");
-                Post(edit,0x100,0x28,0);
-                Wait(()=>Selected(list)==1,"search selects a real matching member");
-                foreach(int expected in new[]{2,3,1}){
-                    Post(list,0x100,0x72,1); // F3
-                    Wait(()=>Selected(list)==expected,"F3 must skip the group and wrap");
-                }
-                Check(SearchText(edit)=="pulsefixture.exe","F3 changed the query");
+                // The exact row sequence is meaningful only on a stable sort.
+                // Live refresh may move the selected PID between two key presses.
+                int liveRate=Send(GetDlgItem(w,19),0x147,0,0).ToInt32();
+                SetRate(w,4);
+                try {
+                    Post(edit,0x100,0x28,0);
+                    Wait(()=>Selected(list)==1,"search selects a real matching member");
+                    foreach(int expected in new[]{2,3,1}){
+                        Check(Post(list,0x100,0x72,1),"post F3");
+                        try { Wait(()=>Selected(list)==expected,"F3 must skip the group and wrap"); }
+                        catch {
+                            Console.WriteLine("F3 expected {0}, selected {1}, count {2}, search {3}",expected,Selected(list),Count(list),SearchText(edit));
+                            throw;
+                        }
+                    }
+                    Check(SearchText(edit)==FixtureName,"F3 changed the query");
+                } finally { SetRate(w,liveRate); }
                 Console.WriteLine("F3 match navigation and wrap passed.");
                 CheckMenu(w,list,false,false,false,footer:true,actionable:true);
                 Post(list,0x100,0x25,0); // Left to header
@@ -4650,7 +4768,7 @@ public static class PulseSmoke {
                 Post(list,0x100,0x25,0);
                 Wait(()=>Selected(list)>=0&&!IsWindowVisible(GetDlgItem(w,113)),"return to group header");
                 CheckMenu(w,list,true,false,false,footer:true);
-                SetText(edit,12,0,"pulsefixture.exe");
+                SetText(edit,12,0,FixtureName);
                 Check(Selected(list)==0,"return to the original fixture group");
                 SetText(edit,12,0,"");
                 Post(list,0x100,0x25,0); // collapse

@@ -1,10 +1,10 @@
-# Pulse 0.68
+# Pulse 0.69
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Extract the [portable ZIP](dist/Pulse-0.68.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+Extract the [portable ZIP](dist/Pulse-0.69.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
 
 To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
 
@@ -150,6 +150,7 @@ For a small background meter, enable **… → Minimize to tray** and minimize P
 | Ctrl+T on a process | Clear search and show that process in Tree |
 | Ctrl+Up on a process | Clear search and select its verified parent in Tree |
 | Ctrl+Enter on a process | Watch that process in a compact window |
+| Ctrl+Shift+Enter | Watch the one to eight processes pinned in this session |
 | Esc in Watch or the Processes arrow | Return to the previous list and window layout |
 | Ctrl+L on a process | Open File Explorer and select the executable |
 | Ctrl+C on a process | Copy the executable path, even with Details closed |
@@ -563,6 +564,21 @@ Click the plot to mark a sample. The blue line and time identify the reading use
 
 The in-window charts update every second, except for the two-second Memory usage view. Pulse samples processes every five seconds in the background to keep CPU history, recent exits and active App history recordings current. Short-lived processes between samples can be missed. **Esc** or **Ctrl+M** restores the list and its filter. Direct launches with `--monitor`, `--processors`, `--memory` or `--throughput` open a standalone compact view and skip process enumeration until you switch to the list. Minimizing or locking Windows pauses monitoring and clears the history.
 
+## Watching several processes
+
+Pin individual processes with **Ctrl+P** or **Pin process** on the context menu. Press **Ctrl+Shift+Enter** or choose **… → Watch pinned**. Pulse includes every pin, even if your current search hides some. A single pin opens the detailed monitor. With two to eight pins you get a compact table. If you have more than eight, remove some pins before starting.
+
+Each second the watchlist reads just those processes. The table shows CPU as a share of the whole computer, working set and private commit. Widen it to see a minute of CPU history on a 0–100% scale and the handle counts. A dash means the reading is unavailable or needs a second sample. The footer sums the live rows. Shared pages can count in several working sets, so their sum can exceed the physical RAM these processes use together.
+
+To start without collecting the full process list, pass one to eight distinct positive process IDs separated by spaces. The first example watches your current PowerShell session. Replace the sample IDs in the second example with live PIDs.
+
+```powershell
+.\Pulse.exe --watch $PID
+.\Pulse.exe --watch 1234 5678
+```
+
+Pulse records each process's creation time when you start watching. If a process exits, access fails or a PID changes hands, that row stops permanently and leaves the totals. Restart the monitor to choose a new instance. Minimizing or locking pauses sampling. **Esc** returns to the process table and restores the previous search and selection when available.
+
 ## Watching one process
 
 Select a process and press **Ctrl+Enter**, or right-click it and choose **Inspect → Watch process**. Pulse switches to a compact view and pauses full process enumeration. You can use **… → Always on top** to keep the monitor visible. Press **Esc** or choose **← Processes** to restore the previous view, search and window placement. The list then refreshes from a new snapshot. Its system graphs and per-process peaks restart after the pause.
@@ -706,6 +722,8 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\profile.ps1 -Interact -Baseline .\artifacts\v0.55.0\Pulse.exe -Seconds 21
 ```
 
+Run `.\tools\watchlist.ps1 -Seconds 600 -Capture` to measure the compact table with eight disposable children. It checks a memory increase, a process exit, the minimum window size, monitoring two pins across a filter, restoring selection, launching one watch directly and handling exits while minimized. The optional screenshots show the fixture names and PIDs.
+
 ### Run the milestone checks
 
 Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project directory after fetching the locked dependencies. It runs the model tests, builds standard and diagnostic binaries, drives disposable Windows fixtures, then measures resource use for ten minutes. Keep the desktop available and leave the test windows open. The runner writes a timestamped log under `artifacts\acceptance`. It records benchmark values separately from functional pass or fail results.
@@ -720,7 +738,7 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-For a PC without Rust, extract the [validation kit](dist/Pulse-0.68.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
+For a PC without Rust, extract the [validation kit](dist/Pulse-0.69.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
 
 The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
 
@@ -762,6 +780,52 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Watching pinned processes in 0.69
+
+[Portable Windows x64 ZIP](dist/Pulse-0.69.0-win-x64.zip) · [Executable](artifacts/v0.69.0/Pulse.exe) · [Validation kit](dist/Pulse-0.69.0-checks-win-x64.zip) · [Verification log](artifacts/v0.69.0/verification.txt) · [Source archive](artifacts/v0.69.0/source.zip)
+
+Use **Ctrl+P** on up to eight processes, then press **Ctrl+Shift+Enter**. The [watchlist](#watching-several-processes) follows those instances once per second while full-list scans are suspended. Starting with `--watch` also skips the initial process inventory. Names and PIDs stay visible as the window narrows. CPU history and handle counts give way to the core readings on smaller displays.
+
+[Eight processes](artifacts/v0.69.0/watchlist.png) · [Narrow window after an exit](artifacts/v0.69.0/watchlist.exit.png) · [Two pins in the light theme](artifacts/v0.69.0/watchlist.pins.png) · [Process list](artifacts/v0.69.0/layout.png)
+
+### Responsiveness on this PC
+
+Four test runs used the unpacked validation kit on Windows 11 build 26100 with 32 logical processors. Each run included 50 warm searches, 50 busy-process launches and 100 trials of each live interaction. Times are in milliseconds. These probes end at Win32 control and paint completion. Desktop composition and display latency are outside the measurements.
+
+| Check | First three p95 values | Final median | Final p95 | Final maximum |
+|---|---:|---:|---:|---:|
+| Launch through typed search results | 159.9 / 139.0 / 121.9 | 84.0 | 136.6 | 137.9 |
+| First positive CPU reading for a busy process | 324.2 / 326.1 / 310.8 | 301.2 | 320.5 | 331.4 |
+| Filter live rows | 9.80 / 8.63 / 6.84 | 3.66 | 7.12 | 10.28 |
+| Select a live row | 6.94 / 5.47 / 4.96 | 2.33 | 4.64 | 8.47 |
+| Reverse PID order | 7.04 / 6.43 / 6.05 | 2.82 | 4.39 | 15.42 |
+
+The [first run](artifacts/v0.69.0/desktop-first.txt) timed out on a later check for a renamed window. The isolated window check passed, including canceling the stale request, closing the selected document and preserving its sibling. The [second](artifacts/v0.69.0/desktop-second.txt) and [third](artifacts/v0.69.0/desktop-third.txt) runs timed out checking F3 wraparound, once with live sorting and once with rows held. The isolated smoke test passed. F3 and the renamed-window check passed in the [fourth run](artifacts/v0.69.0/desktop-fourth.txt). That run stopped waiting for the Recent exits submenu. An [initial retry](artifacts/v0.69.0/tray-first.txt) passed Recent exits and timed out dismissing the tray menu. Both passed together on the next attempt using the same extracted kit. Every check passed across the runs, with no uninterrupted full desktop pass. The exact causes of the timeouts remain uncertain.
+
+A separate test-harness issue involved counting unrelated fixtures by name. The harness now gives each family a unique name and targets the system-monitor child by PID.
+
+### Ten-minute resource use
+
+Five copies ran alongside desktop tests on the same PC. Auto used foreground policy. The lock test sent a session notification to one window and left the desktop unlocked. CPU values show milliseconds of processor time per elapsed second. Memory values show MiB at the end of each run.
+
+| View | CPU ms/s | Private | Working set |
+|---|---:|---:|---:|
+| Eight watched processes, every second | 2.79 | 2.31 | 14.64 |
+| Auto | 4.04 | 4.01 | 16.15 |
+| Full table, every second | 16.07 | 4.28 | 16.44 |
+| Minimized | 0.00 | 3.88 | 15.59 |
+| Simulated lock | 0.00 | 3.87 | 15.64 |
+
+Auto adjusted its scan interval and the watchlist covered eight idle fixtures. Only the full table at a fixed one-second interval tests the original system-wide 1 Hz target. It exceeded 5 ms/s, with 15.18 ms/s spent in kernel time. Both held windows stayed below 0.5 ms/s and excluded a newly launched process until restored. Zero reflects timer precision. The initial collector measurements explain why the full list remains expensive here. With 586 rows, a Windows query alone averaged 9.17 ms of CPU time and parsing reused rows took 0.031 ms. In a separate rotating comparison, a native scan averaged 12.15 ms. The alternative providers were slower or returned fewer complete readings. The watchlist trades system-wide discovery for a fixed set of verified processes.
+
+The watchlist test grew one process's memory, checked that the full list stayed empty, then verified that an exit changed the live count. Separate checks exercised minimum width, hidden pins, restored selection and closing both targets while minimized. The GPU Engine counters returned no samples attributable to the five Pulse processes in a separate 38-second observation. This leaves GPU usage unquantified, including desktop composition.
+
+### Coverage and limits
+
+The release passed 218 standard tests, an accelerated two-hour replay at 300, 1,000 and 5,000 rows, 360 simulated layouts and 1,120 live resize checks. For 4,396 comparisons, CPU and transfer counters stayed between the reference readings and working sets stayed within tolerance. The live one-minute churn check ran 12 cycles with no stale action revival. The longer [two-hour live test](artifacts/v0.68.0/live-churn.txt) used 0.68.
+
+The unsigned executable is 1,008,128 bytes. The entire portable package is 1,013,484 bytes unpacked, below the 3 MiB target. The original [research protocol](research.html#tests) also calls for other machines, controlled load, a cold launch after reboot, sleep, physical lock and display changes, Remote Desktop, Narrator and matched comparisons with other task managers and human testers. Those results remain open.
 
 ## Accessibility, fractional scaling and live validation in 0.68
 

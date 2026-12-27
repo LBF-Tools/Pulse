@@ -13,6 +13,9 @@ Full desktop and ten-minute resource checks
 Timing only
   powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Suite Timing
 
+Ten-minute watchlist check with eight disposable children
+  powershell.exe -NoProfile -File .\tools\watchlist.ps1 -Exe .\Pulse.exe -Seconds 600
+
 Two-hour process churn
   powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Suite Churn
 

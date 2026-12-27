@@ -104,6 +104,7 @@ const MINIMIZE_TRAY: usize = 129;
 const MEMORY_VIEW: usize = 2110;
 const GROUP_CORES: usize = 2111;
 const EXPAND_CPU: usize = 2112;
+const WATCH_PINS: usize = 2113;
 const RATES: [&str; 5] = [
     "Auto refresh",
     "Every 1 s",
@@ -1504,6 +1505,7 @@ impl App {
                     }
                 }
             }
+            WATCH_PINS if self.live_table() && !self.busy && !self.stale() => self.watch_pins(),
             WATCH if !self.stale() && !self.busy => {
                 if let Some(key) = self.active().filter(|k| k.born != 0) {
                     self.watch_token = self.watch_token.wrapping_add(1);
@@ -2033,7 +2035,7 @@ impl App {
                 v.ptMinTrackSize = if self.compact_watch() {
                     POINT {
                         x: self.px(485),
-                        y: self.px(340),
+                        y: self.px(self.group_size().map_or(340, |n| (166 + 40 * n).max(340))),
                     }
                 } else {
                     POINT {
@@ -2320,6 +2322,7 @@ impl App {
                         Reply::System(token, at, sample, cores) => {
                             self.system_reply(token, at, sample, cores)
                         }
+                        Reply::WatchGroup(token, batch) => self.group_reply(token, batch),
                         Reply::Watch(k, token, result) => self.watch_reply(k, token, result),
                         Reply::Path(k, result, summary)
                             if self.details_key.as_deref() == Some(&k) =>
@@ -2761,6 +2764,11 @@ impl App {
             }
         } else if ctrl && key == VK_UP && focus == self.list && self.active().is_some() {
             self.command(PARENT);
+        } else if ctrl && key == VK_RETURN && GetKeyState(VK_SHIFT as i32) < 0 && self.live_table()
+        {
+            if msg.lParam & (1 << 30) == 0 {
+                self.command(WATCH_PINS);
+            }
         } else if ctrl && key == VK_RETURN && focus == self.list {
             self.command(WATCH);
         } else if ctrl && key == VK_TAB {
@@ -3115,13 +3123,22 @@ pub unsafe fn run() {
     } else {
         None
     };
+    let watch_ids = if mode.as_ref().is_some_and(|s| s == "--watch") {
+        let Some(ids) = crate::watch::group::parse(args.by_ref()) else {
+            MessageBoxW(null_mut(),w!("Use --watch followed by 1 to 8 different process IDs.\n\nExample: Pulse.exe --watch 1234 5678"),w!("Pulse"),MB_ICONINFORMATION);
+            return;
+        };
+        Some(ids)
+    } else {
+        None
+    };
     let grid = mode.as_ref().is_some_and(|s| s == "--processors");
     let traffic = mode.as_ref().is_some_and(|s| s == "--throughput");
     let memory = mode.as_ref().is_some_and(|s| s == "--memory");
     let monitor = memory || grid || traffic || mode.as_ref().is_some_and(|s| s == "--monitor");
     let file = mode.filter(|s| s == "--file").and_then(|_| args.next());
     // Let the first scan overlap common controls and top-level window creation.
-    let workers = Workers::start((!monitor).then_some(Pace::Auto));
+    let workers = Workers::start((!monitor && watch_ids.is_none()).then_some(Pace::Auto));
     checkpoint!("workers");
     let init = INITCOMMONCONTROLSEX {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -3170,7 +3187,16 @@ pub unsafe fn run() {
     }
     checkpoint!("window");
     let mut app = App::new(h, workers);
-    if monitor {
+    if let Some(ids) = watch_ids {
+        app.start_watchlist(
+            ids.into_iter()
+                .map(crate::watch::group::Track::bind)
+                .collect(),
+        );
+        if app.watch.is_none() {
+            app.schedule();
+        }
+    } else if monitor {
         app.system_page(if memory {
             MEMORY_VIEW
         } else if traffic {

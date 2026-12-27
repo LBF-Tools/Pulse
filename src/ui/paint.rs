@@ -12,6 +12,7 @@ mod spikes;
 mod tests;
 mod thread_view;
 mod traffic;
+mod watchlist;
 mod window_list_view;
 use windows_sys::Win32::UI::Shell::DefSubclassProc;
 // Keep at most one small drawing surface per process window. Only the
@@ -343,6 +344,7 @@ impl Canvas<'_> {
         }
         let grid = system.is_some_and(|s| s.processors.is_some());
         let (detail, ready) = match &watch.target {
+            focus::Target::Group(rows) => return self.watchlist(rows),
             focus::Target::Process { key, history } => {
                 (format!("PID {}", key.pid), !history.points.is_empty())
             }
@@ -434,6 +436,7 @@ impl Canvas<'_> {
             DT_RIGHT,
         );
         let values = match &watch.target {
+            focus::Target::Group(_) => return,
             focus::Target::System(history) => {
                 if let Some(graphs) = &history.processors {
                     self.processor_grid(graphs, history.kernel, history.latest);

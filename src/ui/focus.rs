@@ -1,9 +1,13 @@
 use super::*;
-use crate::watch::{History, Reading, SystemHistory};
+use crate::watch::{
+    group::{Batch, Track, LIMIT},
+    History, Reading, SystemHistory,
+};
 
 pub(super) enum Target {
     Process { key: Key, history: History },
     System(SystemHistory),
+    Group(Vec<Track>),
 }
 
 pub(super) struct Monitor {
@@ -20,6 +24,84 @@ pub(super) struct Monitor {
 }
 
 impl App {
+    pub(super) unsafe fn watch_pins(&mut self) {
+        let n = self.view.pin_count();
+        if !(1..=LIMIT).contains(&n) {
+            self.note("Pin 1 to 8 processes to watch them together.");
+            self.invalidate_status();
+            return;
+        }
+        let Some(snap) = &self.view.snap else {
+            return;
+        };
+        let mut tracks: Vec<_> = snap
+            .rows
+            .iter()
+            .filter(|r| r.pinned)
+            .map(|r| Track::new(r.key, r.name.clone()))
+            .collect();
+        if tracks.len() != n {
+            return;
+        }
+        tracks.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.key.cmp(&b.key)));
+        self.start_watchlist(tracks);
+    }
+
+    pub(super) unsafe fn start_watchlist(&mut self, mut tracks: Vec<Track>) {
+        if tracks.len() == 1 && tracks[0].stopped.is_none() {
+            let item = tracks.pop().unwrap();
+            self.enter_monitor(
+                item.name,
+                Target::Process {
+                    key: item.key,
+                    history: item.history,
+                },
+            );
+        } else {
+            self.enter_monitor("Watchlist".into(), Target::Group(tracks));
+        }
+        self.poll_watch();
+    }
+
+    pub(super) unsafe fn group_reply(&mut self, token: u64, batch: Batch) {
+        if token != self.watch_token {
+            return;
+        }
+        let Some(Monitor {
+            target: Target::Group(tracks),
+            pending,
+            ..
+        }) = &mut self.watch
+        else {
+            return;
+        };
+        *pending = false;
+        let before = tracks.iter().filter(|t| t.stopped.is_none()).count();
+        for (key, sample) in batch {
+            if let Some(track) = tracks.iter_mut().find(|t| t.key == key) {
+                track.receive(key, sample);
+            }
+        }
+        let live = tracks.iter().filter(|t| t.stopped.is_none()).count();
+        if live != before {
+            SetWindowTextW(
+                self.h,
+                wide(&format!(
+                    "Pulse — Watchlist ({live} of {} live)",
+                    tracks.len()
+                ))
+                .as_ptr(),
+            );
+        }
+    }
+
+    pub(super) fn group_size(&self) -> Option<i32> {
+        match &self.watch.as_ref()?.target {
+            Target::Group(rows) => Some(rows.len() as i32),
+            _ => None,
+        }
+    }
+
     pub(super) unsafe fn watch_reply(
         &mut self,
         key: Key,
@@ -237,7 +319,7 @@ impl App {
     }
     unsafe fn enter_monitor(&mut self, name: String, target: Target) {
         let focus = GetFocus();
-        let compact = matches!(target, Target::Process { .. }) || IsWindowVisible(self.h) == 0;
+        let compact = !matches!(target, Target::System(_)) || IsWindowVisible(self.h) == 0;
         let selection = self.selected_id();
         let anchor = self
             .view
@@ -273,6 +355,7 @@ impl App {
         let title = match &target {
             Target::Process { key, .. } => format!("Pulse — Watching {name} (PID {})", key.pid),
             Target::System(_) => format!("Pulse — {name}"),
+            Target::Group(tracks) => format!("Pulse — Watchlist ({})", tracks.len()),
         };
         self.watch_token = self.watch_token.wrapping_add(1);
         if compact {
@@ -305,13 +388,20 @@ impl App {
             let large = self
                 .system_history()
                 .is_some_and(|h| h.processors.is_some() || h.memory.is_some());
+            let (width, height) = if let Some(n) = self.group_size() {
+                (700, (204 + 56 * n).max(340))
+            } else if large {
+                (760, 510)
+            } else {
+                (560, 370)
+            };
             SetWindowPos(
                 self.h,
                 null_mut(),
                 0,
                 0,
-                self.px(if large { 760 } else { 560 }),
-                self.px(if large { 510 } else { 370 }),
+                self.px(width),
+                self.px(height),
                 SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE,
             );
         }
@@ -363,6 +453,18 @@ impl App {
                 history.points.last().map(|(r, _)| r.at),
                 Request::Watch(*key, self.watch_token),
             ),
+            Target::Group(tracks) => {
+                let mut keys = Vec::with_capacity(tracks.len());
+                let mut last = None;
+                for track in tracks.iter().filter(|t| t.stopped.is_none()) {
+                    keys.push(track.key);
+                    last = last.max(track.history.points.last().map(|(r, _)| r.at));
+                }
+                if keys.is_empty() {
+                    return;
+                }
+                (last, Request::WatchGroup(keys, self.watch_token))
+            }
             Target::System(history) => {
                 if let Some(h) = &history.memory {
                     (
@@ -405,6 +507,11 @@ impl App {
             if !pause && w.stopped.is_none() {
                 match &mut w.target {
                     Target::Process { history, .. } => history.points.clear(),
+                    Target::Group(tracks) => {
+                        for t in tracks {
+                            t.history.points.clear();
+                        }
+                    }
                     Target::System(history) => {
                         history.points.clear();
                         history.latest = None;

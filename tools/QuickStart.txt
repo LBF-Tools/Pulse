@@ -26,6 +26,11 @@ Keep the list steady
   Minimize to stop normal collection.
   If you enable the tray meter, it keeps sampling system CPU and memory.
 
+Watch a few processes
+  Press Ctrl+P on each process to pin it, then Ctrl+Shift+Enter to watch
+  up to eight pins together. More > Watch pinned opens the same monitor.
+  It reads only those processes once per second. Esc restores your list.
+
 Customize this session
   F6 collapses the sidebar. Ctrl+D switches theme. The More menu holds
   window options. Ctrl+R opens Run new task.
@@ -33,6 +38,7 @@ Customize this session
 PowerShell examples from the extracted folder
   .\Pulse.exe --search "is:hung"
   .\Pulse.exe --search "cpu>5%"
+  .\Pulse.exe --watch $PID
   .\Pulse.exe --monitor
   .\Pulse.exe --throughput
 
