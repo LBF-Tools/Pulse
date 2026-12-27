@@ -911,6 +911,8 @@ impl Canvas<'_> {
             let time = crate::timing::sample_time(s.at);
             let mode = if a.review.is_some() {
                 "Read-only"
+            } else if a.pace == Pace::Graphs {
+                "List paused"
             } else if a.view.frozen {
                 "Order frozen"
             } else {
@@ -921,10 +923,12 @@ impl Canvas<'_> {
             } else if s.fallback && a.review.is_some() {
                 "Exit tracking unavailable"
             } else if a.review.is_none()
-                && s.cpu.is_none()
+                && (a.pace == Pace::Graphs || s.cpu.is_none())
                 && !s.rows.iter().any(|r| r.cpu.is_some())
             {
-                "F5 again for CPU"
+                "F5 again for process CPU"
+            } else if a.pace == Pace::Graphs {
+                "Live graphs    ·    F5 to refresh"
             } else {
                 "F5 to refresh"
             };
@@ -2114,7 +2118,7 @@ impl ControlStyle {
                     ],
                 );
                 r.right -= p(18);
-                if id == RATE && label == RATES[3] {
+                if id == RATE && (label == RATES[3] || label == RATES[4]) {
                     for x in [9, 15] {
                         fill(dc, rect(p(x), mid - p(6), p(x + 3), mid + p(6)), t.amber);
                     }

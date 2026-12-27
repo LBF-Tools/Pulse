@@ -74,7 +74,13 @@ const COPY_HASH: usize = 125;
 const END_TREE: usize = 126;
 const EXPORT: usize = 127;
 const FAMILY: usize = 128;
-const RATES: [&str; 4] = ["Auto refresh", "Every 1 s", "Every 5 s", "Manual · F5"];
+const RATES: [&str; 5] = [
+    "Auto refresh",
+    "Every 1 s",
+    "Every 5 s",
+    "Manual · F5",
+    "Pause list",
+];
 const LIST: usize = 20;
 const TREE: usize = 21;
 const APPS: usize = 22;
@@ -211,6 +217,7 @@ struct App {
     paused: bool,
     active_window: bool,
     pace: Pace,
+    resume_rate: usize,
     manual_expired: bool,
     auto_seconds: u64,
     last_input: Option<Instant>,
@@ -389,6 +396,7 @@ impl App {
             paused: false,
             active_window: true,
             pace: Pace::Auto,
+            resume_rate: 0,
             manual_expired: false,
             auto_seconds: 1,
             last_input: None,
@@ -593,7 +601,7 @@ impl App {
                 clear_width,
                 p(28),
             );
-            place(RATE, w - p(216), p(69), p(144), p(148));
+            place(RATE, w - p(216), p(69), p(144), p(182));
             place(OPTIONS, w - p(66), p(66), p(50), p(34));
             let bottom = h - self.footer_height();
             place(
@@ -1003,7 +1011,7 @@ impl App {
     fn process_pace(&self) -> Pace {
         if self.independent_panel() || self.watch.is_some() {
             Pace::Eco
-        } else if self.panel.is_some() && self.pace == Pace::Manual {
+        } else if self.panel.is_some() && self.pace.holds_rows() {
             // The refresh selector belongs to the table. CPU history, Users
             // and App history still need a stream of process readings.
             Pace::Auto.effective(self.active_window)
@@ -1012,7 +1020,7 @@ impl App {
         }
     }
     fn manual_table(&self) -> bool {
-        self.pace == Pace::Manual && self.panel.is_none() && self.watch.is_none()
+        self.pace.holds_rows() && self.panel.is_none() && self.watch.is_none()
     }
     fn interval(&self) -> Duration {
         match self.process_pace() {
@@ -1393,12 +1401,17 @@ impl App {
                 return;
             }
             RATE => {
-                self.pace = match send(self.c(RATE), CB_GETCURSEL, 0, 0) {
+                let rate = send(self.c(RATE), CB_GETCURSEL, 0, 0) as usize;
+                self.pace = match rate {
                     1 => Pace::Live,
                     2 => Pace::Eco,
                     3 => Pace::Manual,
+                    4 => Pace::Graphs,
                     _ => Pace::Auto,
                 };
+                if self.pace != Pace::Graphs {
+                    self.resume_rate = rate;
+                }
                 self.manual_expired = false;
                 self.schedule();
                 if self.table_len() == 0 {
@@ -1526,6 +1539,7 @@ impl App {
                 KillTimer(self.h, 1);
             } else {
                 self.error = true;
+                self.preview_free = None;
                 self.history.clear();
                 SetTimer(self.h, 1, 1000, None);
             }
@@ -1913,10 +1927,15 @@ impl App {
                     // must not cause a full-window repaint every second.
                     if !self.manual_table() || !self.manual_expired {
                         self.manual_expired = self.manual_table();
-                        if self.manual_expired && self.table_len() == 0 {
-                            InvalidateRect(self.list, null(), 0);
+                        if self.manual_expired {
+                            if self.table_len() == 0 {
+                                InvalidateRect(self.list, null(), 0);
+                            }
+                            self.sync_controls();
+                            self.invalidate_status();
+                        } else {
+                            self.sync();
                         }
-                        self.sync();
                     }
                 }
             }
@@ -1927,9 +1946,10 @@ impl App {
                 if let Some(probe) = pending.filter(|p| {
                     self.panel.is_none()
                         && self.watch.is_none()
-                        && self.process_pace() == Pace::Auto
-                        && !self.stale()
-                        && self.history.last().is_some_and(|last| last.0 < p.point.0)
+                        && !self.paused
+                        && (self.pace == Pace::Graphs
+                            || (self.process_pace() == Pace::Auto && !self.stale()))
+                        && self.history.last().is_none_or(|last| last.0 < p.point.0)
                 }) {
                     self.history.retain(|p| {
                         probe.point.0.saturating_duration_since(p.0) <= Duration::from_secs(60)
@@ -1947,8 +1967,7 @@ impl App {
             }
             SAMPLE => {
                 let pending = self.workers.sample.lock().unwrap().take();
-                // A scan already in flight when Manual was selected must
-                // not move the rows after the user has stopped refreshes.
+                // An automatic scan already in flight must not move held rows.
                 let pending = pending.filter(|s| !self.manual_table() || s.manual);
                 if !self.paused && !self.compact_watch() {
                     match pending {
@@ -1962,18 +1981,20 @@ impl App {
                         }) => {
                             self.manual_expired = false;
                             let before = self.auto_seconds;
-                            self.auto_seconds = if self.process_pace() == Pace::Auto {
-                                auto_seconds
-                            } else {
-                                1
-                            };
                             self.spikes.record(&s, interval);
                             if self.preview_free.take().is_some() {
                                 merge_probes(&mut self.history, &between, started);
                             } else {
                                 self.history.extend(between);
                             }
+                            // Check the outgoing snapshot against its own deadline.
+                            // Waking from 5 s to 1 s does not make a timely table stale.
                             self.rebuild(Update::Sample(s));
+                            self.auto_seconds = if self.process_pace() == Pace::Auto {
+                                auto_seconds
+                            } else {
+                                1
+                            };
                             self.finish_host_jump(started);
                             checkpoint!("rows");
                             if self.manual_table() {
@@ -1981,8 +2002,8 @@ impl App {
                                     InvalidateRect(self.list, null(), 0);
                                 }
                                 self.sync();
-                            } else if before != self.auto_seconds {
-                                InvalidateRect(self.h, null(), 0);
+                            } else if before != self.auto_seconds && self.live_table() {
+                                self.invalidate_status();
                             }
                         }
                         Some(Sample { snapshot: None, .. }) => {
@@ -2395,6 +2416,16 @@ impl App {
                 }
             } else {
                 return false;
+            }
+        } else if !ctrl && key == VK_PAUSE && msg.message == WM_KEYDOWN {
+            if msg.lParam & (1 << 30) == 0 {
+                let rate = if self.pace == Pace::Graphs {
+                    self.resume_rate
+                } else {
+                    4
+                };
+                send(self.c(RATE), CB_SETCURSEL, rate, 0);
+                self.command(RATE);
             }
         } else if !ctrl && key == VK_F3 && msg.message == WM_KEYDOWN {
             if self.query().is_empty() {

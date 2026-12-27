@@ -29,8 +29,12 @@ pub enum Pace {
     Live,
     Eco,
     Manual,
+    Graphs,
 }
 impl Pace {
+    pub fn holds_rows(self) -> bool {
+        matches!(self, Self::Manual | Self::Graphs)
+    }
     pub fn effective(self, active: bool) -> Self {
         if self == Self::Auto && !active {
             Self::Eco
@@ -42,7 +46,7 @@ impl Pace {
         match self {
             Self::Auto | Self::Live => Some(Duration::from_secs(1)),
             Self::Eco => Some(Duration::from_secs(5)),
-            Self::Manual => None,
+            Self::Manual | Self::Graphs => None,
         }
     }
 }
@@ -213,8 +217,21 @@ impl Workers {
             // No deadline means the worker sleeps until a command arrives.
             // Unlike a pause, Manual retains counters for consecutive F5 samples.
             let mut due = mode.and_then(Pace::period).map(|_| Instant::now());
+            // Keep the graph clock separate. Only an explicit refresh may put
+            // a full process scan on the schedule while the list is paused.
+            let reset_graph = |mode: Option<Pace>| {
+                if mode == Some(Pace::Graphs) {
+                    (
+                        Some(Instant::now() + Duration::from_secs(1)),
+                        SystemSample::read().cpu,
+                    )
+                } else {
+                    (None, None)
+                }
+            };
+            let (mut graph_due, mut graph_base) = reset_graph(mode);
             loop {
-                let command = match due {
+                let command = match due.or(graph_due) {
                     None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     Some(at) => commands.recv_timeout(at.saturating_duration_since(Instant::now())),
                 };
@@ -225,8 +242,10 @@ impl Workers {
                         }
                         let resumed = mode.and_then(Pace::period).is_none();
                         mode = next;
+                        (graph_due, graph_base) = reset_graph(mode);
                         adaptive = Adaptive::new(Instant::now());
                         between.clear();
+                        preview.lock().unwrap().take();
                         match next.and_then(Pace::period) {
                             None => {
                                 due = None;
@@ -290,24 +309,46 @@ impl Workers {
                 let start = Instant::now();
                 let pace = mode.unwrap();
                 let system = SystemSample::read();
-                if pace == Pace::Auto && !adaptive.sample(start, last, system.activity()) {
-                    // Reuse the counters already read for Auto. Keep a single
-                    // pending preview, separate from the full snapshot slot.
-                    let point = (start, adaptive.load, memory_percent(system.ram));
+                let mut load = None;
+                let preview_only = if pace == Pace::Graphs {
+                    graph_due = Some(start + Duration::from_secs(1));
+                    load = std::mem::replace(&mut graph_base, system.cpu)
+                        .zip(system.cpu)
+                        .and_then(|(a, b)| crate::model::busy_percent(a, b));
+                    // A held list may go hours between F5 samples.
+                    between.retain(|p| {
+                        start.saturating_duration_since(p.0) <= Duration::from_secs(60)
+                    });
+                    due.is_none()
+                } else if pace == Pace::Auto {
+                    let scan = adaptive.sample(start, last, system.activity());
+                    load = adaptive.load;
+                    !scan
+                } else {
+                    false
+                };
+                if preview_only {
+                    // A single replaceable preview never advances the process
+                    // baseline or makes actions on old rows eligible again.
+                    let point = (start, load, memory_percent(system.ram));
                     between.push(point);
-                    if let (Some(&window), Some((free, _))) = (address.get(), system.ram) {
+                    if let Some((free, _)) = system.ram {
                         let notify = preview
                             .lock()
                             .unwrap()
                             .replace(Probe { point, free })
                             .is_none();
                         if notify {
-                            unsafe {
-                                PostMessageW(window as HWND, PROBE, 0, 0);
+                            if let Some(&window) = address.get() {
+                                unsafe {
+                                    PostMessageW(window as HWND, PROBE, 0, 0);
+                                }
                             }
                         }
                     }
-                    due = Some(start + Duration::from_secs(1));
+                    if pace == Pace::Auto {
+                        due = Some(start + Duration::from_secs(1));
+                    }
                     continue;
                 }
                 let rows = std::mem::take(&mut *recycle.lock().unwrap());
@@ -331,7 +372,7 @@ impl Workers {
                     if check_windows {
                         crate::collect::flag_unresponsive(&mut s.rows);
                     }
-                    s.cpu = graph_cpu(start, &mut between, s.cpu, adaptive.load);
+                    s.cpu = graph_cpu(start, &mut between, s.cpu, load);
                 } else {
                     adaptive.wake(start);
                     between.clear();
@@ -340,7 +381,7 @@ impl Workers {
                     .lock()
                     .unwrap()
                     .replace(Sample {
-                        manual: pace == Pace::Manual,
+                        manual: pace.holds_rows(),
                         started: start,
                         snapshot: snap,
                         interval,
@@ -666,6 +707,42 @@ fn manual_worker_takes_one_sample_and_waits_for_another_request() {
 }
 
 #[test]
+fn paused_list_keeps_probing_without_scheduled_process_scans() {
+    let worker = Workers::start(Some(Pace::Graphs));
+    let wait = |probe: bool| {
+        let start = Instant::now();
+        loop {
+            let has_rows = worker.sample.lock().unwrap().is_some();
+            if probe {
+                assert!(!has_rows, "graph tick refreshed the held table");
+                if worker.probe.lock().unwrap().take().is_some() {
+                    return;
+                }
+            } else if has_rows {
+                return;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "sampler did not wake"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    worker.control.send(Control::Interact).unwrap();
+    worker.control.send(Control::CheckWindows(true)).unwrap();
+    worker.control.send(Control::CheckWindows(false)).unwrap();
+    wait(true);
+    worker.control.send(Control::Refresh).unwrap();
+    wait(false);
+    let sample = worker.sample.lock().unwrap().take().unwrap();
+    assert!(sample.manual && sample.snapshot.is_some());
+    wait(true);
+    worker.control.send(Control::Set(Some(Pace::Live))).unwrap();
+    wait(false);
+    assert!(!worker.sample.lock().unwrap().take().unwrap().manual);
+}
+
+#[test]
 fn refresh_policy() {
     assert_eq!(Pace::Auto.effective(false), Pace::Eco);
     assert_eq!(Pace::Auto.effective(true), Pace::Auto);
@@ -674,5 +751,7 @@ fn refresh_policy() {
     assert_eq!(Pace::Live.period(), Some(Duration::from_secs(1)));
     assert_eq!(Pace::Manual.effective(false), Pace::Manual);
     assert_eq!(Pace::Manual.period(), None);
+    assert_eq!(Pace::Graphs.period(), None);
+    assert!(Pace::Graphs.effective(false).holds_rows());
     assert_eq!(Pace::Eco.period(), Some(Duration::from_secs(5)));
 }

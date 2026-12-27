@@ -24,7 +24,7 @@ public static class PulseSmoke {
     static void SetRate(IntPtr w,int index){
         var combo=GetDlgItem(w,19);
         int count=Send(combo,0x0146,0,0).ToInt32();
-        Check(combo!=IntPtr.Zero && (count==3||count==4) && index>=0 && index<count,"refresh options");
+        Check(combo!=IntPtr.Zero && (count==3||count==4||count==5) && index>=0 && index<count,"refresh options");
         Send(combo,0x014e,index,0);
         Send(w,0x111,0x10000+19,0);
         Check(Send(combo,0x0147,0,0).ToInt32()==index,"select refresh rate");
@@ -298,17 +298,18 @@ public static class PulseSmoke {
     }
     // Hold the view, window dimensions and Details target constant. Only
     // change the filter (one build) or the executable (two builds).
-    public static void Filtered(string exe,string baseline,int seconds,bool fixedRate){
+    public static void Filtered(string exe,string baseline,int seconds,bool fixedRate,bool pauseList){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
-            bool both=!String.IsNullOrEmpty(baseline);
+            bool both=pauseList||!String.IsNullOrEmpty(baseline);
+            if(String.IsNullOrEmpty(baseline))baseline=exe;
             const string filter="company:Microsoft Corporation";
             for(int round=0;round<2;round++){
                 using(var app=new Meter())
                 using(var other=new Meter()){
-                    if(round==1){other.Open(both?baseline:exe);Thread.Sleep(400);}
+                    if(round==1){other.Open(baseline);Thread.Sleep(400);}
                     app.Open(exe);
-                    if(round==0){Thread.Sleep(400);other.Open(both?baseline:exe);}
+                    if(round==0){Thread.Sleep(400);other.Open(baseline);}
                     var meters=new[]{app,other};
                     foreach(var p in meters){
                         var w=p.Window;int dpi=(int)GetDpiForWindow(w);
@@ -328,13 +329,13 @@ public static class PulseSmoke {
                         if(target==null)target=path;
                         Check(String.Equals(target,path,StringComparison.OrdinalIgnoreCase),"different Details executables");
                         if(p==other&&!both)SetText(edit,12,0,"");
-                        Send(w,6,1,0);SetRate(w,fixedRate?1:0);
+                        Send(w,6,1,0);SetRate(w,pauseList&&p==app?4:fixedRate?1:0);
                     }
                     Thread.Sleep(3200);
                     app.Begin();other.Begin();
                     Thread.Sleep(seconds*1000);
-                    app.End("Current company");
-                    other.End(both?"Baseline company":"Unfiltered");
+                    app.End(pauseList?"Paused company":"Current company");
+                    other.End(pauseList?"Auto company":both?"Baseline company":"Unfiltered");
                     foreach(var p in meters){
                         var w=p.Window;
                         Check(SearchText(GetDlgItem(w,10))==(p==app||both?filter:"")&&
@@ -2898,7 +2899,7 @@ public static class PulseSmoke {
         }finally{SetThreadDpiAwarenessContext(context);}
     }
 
-    public static void Manual(string exe,string fixture,string image,int seconds){
+    public static void Manual(string exe,string fixture,string image,int seconds,bool graphs){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
             using(var app=new Meter()){
@@ -2906,7 +2907,18 @@ public static class PulseSmoke {
                 var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
                 var combo=GetDlgItem(w,19);
                 Action refresh=()=>Check(Post(edit,0x100,0x74,1),"post F5");
-                SetRate(w,3);
+                int rate=graphs?4:3;
+                Action toggle=()=>Check(Post(edit,0x100,0x13,1),"post Pause");
+                if(graphs){
+                    toggle();
+                    Wait(()=>Send(combo,0x147,0,0).ToInt32()==4,"Pause key did not hold list");
+                    Post(edit,0x100,0x13,0x40000001);
+                    Thread.Sleep(100);
+                    Check(Send(combo,0x147,0,0).ToInt32()==4,"key repeat toggled list");
+                    toggle();
+                    Wait(()=>Send(combo,0x147,0,0).ToInt32()==1,"Pause did not restore one-second refresh");
+                }
+                SetRate(w,rate);
                 using(var child=Process.Start(new ProcessStartInfo(fixture,"child"){
                     UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true
                 })){
@@ -2922,11 +2934,18 @@ public static class PulseSmoke {
                         Wait(()=>Selected(list)==0&&IsWindowEnabled(GetDlgItem(w,113)),"fresh selection");
                         CheckMenu(w,list,false,false,false,actionable:true);
                         Thread.Sleep(300);
+                        int prior=GraphPixels(w);
                         app.Begin();
                         Thread.Sleep(seconds*1000);
-                        app.End("Manual");
+                        app.End(graphs?"Pause list":"Manual");
+                        Check((GraphPixels(w)!=prior)==graphs,"unexpected graph state during hold");
                         Wait(()=>!IsWindowEnabled(GetDlgItem(w,113)),"old snapshot still actionable");
                         Check(Count(list)==1&&Selected(list)==0,"manual selection moved");
+                        if(graphs){
+                            int staleGraph=GraphPixels(w);
+                            Wait(()=>{Thread.Sleep(85);return GraphPixels(w)!=staleGraph;},"graphs stopped on stale snapshot");
+                            Check(!IsWindowEnabled(GetDlgItem(w,113)),"graph update enabled stale actions");
+                        }
                         if(!String.IsNullOrEmpty(image))Capture(w,image);
                         Check(PostContext(list,0x7b,list,-1),"stale process menu");
                         IntPtr menu=IntPtr.Zero;
@@ -2959,12 +2978,12 @@ public static class PulseSmoke {
                         Check(Count(list)==1,"filter or view change refreshed Manual");
                         Options(w,121,'o');
                         Wait(()=>Count(list)==0&&Selected(list)<0,"Refresh now did not remove the exited process");
-                        Check(Send(combo,0x147,0,0).ToInt32()==3,"manual rate changed");
+                        Check(Send(combo,0x147,0,0).ToInt32()==rate,"manual rate changed");
                         Send(GetDlgItem(w,107),0xf5,0,0);
                         Wait(()=>ActivePage(w,107),"CPU history from Manual");
                         Send(GetDlgItem(w,100),0xf5,0,0);
                         Wait(()=>ActivePage(w,100)&&IsWindowVisible(combo),"return to Manual");
-                        Check(Send(combo,0x147,0,0).ToInt32()==3,"return lost Manual");
+                        Check(Send(combo,0x147,0,0).ToInt32()==rate,"return lost refresh setting");
                         SetText(edit,12,0,"pid:"+app.Id);
                         Post(w,0x112,0xf020,0);
                         Wait(()=>IsIconic(w),"manual minimize");
@@ -2973,9 +2992,15 @@ public static class PulseSmoke {
                         Post(edit,0x100,0x28,1);
                         Wait(()=>Selected(list)==0,"select after restore");
                         Check(!IsWindowEnabled(GetDlgItem(w,113)),"restore used pre-pause data for actions");
-                        SetRate(w,1);
+                        if(graphs){
+                            int restored=GraphPixels(w);
+                            Wait(()=>{Thread.Sleep(85);return GraphPixels(w)!=restored;},"no graph after restore");
+                            Check(!IsWindowEnabled(GetDlgItem(w,113)),"restored graph enabled stale actions");
+                            toggle();
+                            Wait(()=>Send(combo,0x147,0,0).ToInt32()==1,"Pause did not resume prior rate after restore");
+                        }else SetRate(w,1);
                         Wait(()=>IsWindowEnabled(GetDlgItem(w,113)),"automatic sampling did not resume");
-                        Console.WriteLine("Manual refresh, idle selection, stale menu, F5, Refresh now, view changes, restore and live resume passed.");
+                        Console.WriteLine("{0}, idle selection, stale menu, F5, Refresh now, view changes, restore and live resume passed.",graphs?"Pause key and live graphs":"Manual refresh");
                     }finally{
                         if(!child.HasExited){child.StandardInput.Close();child.WaitForExit(3000);}
                     }

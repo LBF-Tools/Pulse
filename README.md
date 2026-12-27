@@ -1,4 +1,4 @@
-# Pulse 0.53
+# Pulse 0.54
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -14,7 +14,7 @@ Choose **List**, **Tree** or **Apps** above the table. The **…** menu beside t
 
 To flag high CPU or working set, press **Ctrl+Shift+A** on the process table. Choose a limit and click the bell beside the process count to see the matches. [How resource alerts work](#resource-alerts-in-044)
 
-For a still view, open **Auto refresh** and choose **Manual · F5**. Search and sort the snapshot, then press **F5** or choose **… → Refresh now** for a new reading. **Freeze order** keeps the rows in place while readings continue to update.
+Press **Pause** or choose **Auto refresh → Pause list** to hold the process rows while the CPU and memory graphs keep moving. Press **F5** for one new snapshot or **Pause** again to restore the previous setting. Choose **Manual · F5** to hold the graphs as well. **Freeze order** keeps readings live and holds the row order.
 
 | Input | Action |
 | --- | --- |
@@ -129,6 +129,7 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | Click a column heading | Sort, click again to reverse. Sorting also releases frozen order |
 | Ctrl+1 through Ctrl+6 | Sort by the corresponding column in its original order. Ctrl+6 sorts by peak CPU |
 | Ctrl+E or … → Export table as CSV | Save the current List, Tree, Apps or Recent exits table |
+| Pause on the process table or Recent exits | Toggle Pause list and return to the previous refresh setting |
 | F5 or … → Refresh now | Request a fresh table sample without changing the refresh setting |
 | … → Freeze order | Update readings in place, remove exited processes and append new arrivals |
 | … → Always on top | Keep the window above other windows while it is open |
@@ -526,13 +527,24 @@ In foreground Auto mode the two overview graphs update every second, even when t
 
 Choose **Every 1 s** to monitor short spikes or when pinning Pulse above another window. Auto can miss a short-lived process or average out an individual CPU spike that barely changes the system total. Choose **Every 5 s** for consistent lower overhead. The fixed modes bypass the extra checks. F5 requests a fresh sample in any mode. The refresh setting lasts until you exit.
 
-**Manual · F5** stops scheduled process scans and the Auto probes while the process table or Recent exits is on screen. The footer shows the snapshot time. Searching, scrolling, changing focus and switching between List, Tree and Apps use the held rows. Choose **Not responding** and press **F5** to check visible windows. Recent exits still ages and removes old entries.
+### Inspecting a snapshot
+
+| Refresh choice | Process rows | CPU and memory graphs |
+| --- | --- | --- |
+| Auto refresh | Every 1, 3 or 5 seconds | Every second in the foreground |
+| Every 1 s or Every 5 s | At the selected interval | At the selected interval |
+| Pause list | Held until refresh | Every second |
+| Manual · F5 | Held until refresh | Held until refresh |
+
+Use **Pause list** when rows are moving too quickly to inspect and you still want to see overall load. Press **Pause** to toggle it, or use the refresh selector if your keyboard lacks that key. The footer shows the time of the last process snapshot. The graphs use system counters, so they cannot attribute new spikes to a process while the rows are held.
+
+Both **Pause list** and **Manual · F5** hold the process table while you search, scroll, switch focus or move between List, Tree and Apps. Choose **Not responding** and press **F5** to check visible windows. Recent exits still ages and removes old entries.
 
 After seven seconds Pulse pauses actions that need current process data. Press **F5** to refresh the selection and re-enable eligible actions. CPU and I/O rates need two samples less than eight seconds apart. After a longer gap, press **F5**, wait about a second and press **F5** again. Pulse cannot reliably infer exits across a long gap.
 
-Other pages keep their own update schedules and can update the underlying snapshot. Returning to the table restores Manual. Explicit operations such as launching a new task can also request a reading. Choose **Auto refresh**, **Every 1 s** or **Every 5 s** to resume periodic sampling.
+Other pages keep their own update schedules and can update the underlying snapshot. Returning to the table restores the selected refresh setting with the latest available snapshot. Explicit operations such as launching a new task can also request a reading. Choose **Auto refresh**, **Every 1 s** or **Every 5 s** to resume periodic sampling.
 
-Minimizing or locking the session pauses collection. In Manual, press **F5** after restoring the window. The first sample after resume begins a new CPU interval. Processes that exit between samples can be missed. System idle PID 0 is excluded. The system CPU summary is unavailable above 64 logical processors in this version.
+Minimizing or locking the session pauses collection. After restoring the window in Pause list, the graphs restart. Press **F5** in either held mode to refresh the process data. The first sample after resume begins a new CPU interval. Processes that exit between samples can be missed. System idle PID 0 is excluded. The system CPU summary is unavailable above 64 logical processors in this version.
 
 Native collection validates the Windows x64 record layout and checks Pulse's own PID and creation time. If a query fails, Pulse switches to Tool Help and per-process queries, where some readings may be unavailable. It tries the native query again on the first scheduled scan after 30 seconds. If a returned batch fails layout or identity validation, Pulse discards it and stays in compatibility mode for the rest of the session.
 
@@ -580,6 +592,8 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\profile.ps1 -Adaptive -Seconds 30
 .\tools\profile.ps1 -CompareEco -Seconds 30
 .\tools\manual.ps1 -Capture -Seconds 15
+.\tools\manual.ps1 -LiveGraphs -Capture -Seconds 15
+.\tools\filtered.ps1 -ComparePaused -Seconds 20
 ```
 
 The portable output is `target\release\pulse.exe`. The tests include a live snapshot cross-check and a force-end check against a disposable child of the test binary. The ignored sleeper is the child fixture. The optional collector microbenchmark runs with `cargo test --release --locked profile_collection -- --ignored --nocapture`.
@@ -607,9 +621,34 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
-Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. The two windows can have different process counts when Windows starts or stops processes during a run.
+Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Pause list in 0.54
+
+[Windows x64 build](artifacts/v0.54.0/Pulse.exe) · [Paused view](artifacts/v0.54.0/paused.png) · [After F5](artifacts/v0.54.0/refreshed.png) · [Verification log](artifacts/v0.54.0/verification.txt) · [Source archive](artifacts/v0.54.0/source.zip)
+
+The **Pause** key and **Pause list** refresh option hold the process rows while the two overview graphs continue updating. The sampling worker reads system counters once a second and keeps up to a minute of graph points between refreshes. Graph samples leave the process timestamp, CPU and I/O baselines, and action eligibility unchanged. Auto now evaluates the outgoing snapshot against its previous refresh deadline. Switching from five seconds to one second can update just the timing label without forcing a full repaint.
+
+The unsigned Windows x64 executable is 892 KiB, up 1 KiB. On December 23, 2026, formatting, Clippy and 172 active Rust tests passed. Fifteen optional tests were skipped. Desktop checks covered both themes, all 13 sidebar pages, 1,120 live resize comparisons, Pause key repeats, F5, stale actions, view changes and recovery from minimize. The held table kept a process that had exited until an explicit refresh. The tests used a disposable process for this check.
+
+Over 40 alternating warm launches per build, the median time to the first populated list was 88.6 ms for 0.54 and 87.3 ms for 0.53. The 95th percentiles were 156.4 and 156.7 ms respectively. Both builds loaded 33 modules with no optional libraries detected. In a separate collector test on 0.53 with 422 rows, a Windows process query took 5.312 ms of CPU time per scan and parsing reused rows took 0.023 ms.
+
+### Live cost of holding the process list
+
+Two paired 20-second runs of 0.54 used the same company search and the same executable selected in Details. The windows swapped launch order in the second run. Each row below shows both measurements.
+
+| Measurement | Pause list | Auto |
+| --- | ---: | ---: |
+| Worker threads, million cycles per second | 0.32 / 0.31 | 7.94 / 7.96 |
+| UI thread, million cycles per second | 3.03 / 2.70 | 4.18 / 3.87 |
+| CPU time, ms per second | 1.56 / 0.00 | 3.90 / 3.90 |
+| Private memory, MiB | 4.05 / 3.99 | 4.05 / 3.99 |
+
+Holding the rows reduced worker cycles by about 96% on this desktop. The graphs continued to update. Windows reported zero CPU time in one short sample despite measurable CPU cycles, so the timing figures are approximate.
+
+In a separate comparison with Auto active in both versions, 0.54 used 3.90 and 2.34 ms/s of CPU time. The 0.53 runs used 3.90 and 3.12 ms/s. All four were below the 5 ms/s target on this workload. The small differences and mixed cycle counts do not establish a general Auto speedup.
 
 ## Smaller executable and filtered views in 0.53
 

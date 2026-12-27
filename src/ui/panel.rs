@@ -102,7 +102,7 @@ impl App {
             ShowWindow(h, SW_HIDE);
         }
         self.panel = Some(review);
-        if self.pace == Pace::Manual {
+        if self.pace.holds_rows() {
             self.schedule();
         } else {
             self.sync_window_checks();
