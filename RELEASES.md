@@ -49,6 +49,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.33.0 | Record | Pinned processes and keyboard navigation | 888,320 | `c94670b8b6e7f9d3f28850940a84fa606a15751437fc975f9219b5aa9a653766` |
 | 0.34.0 | Record | Window search | 910,336 | `b04cc5114319d6e383adac622caf45281840da141f3fc2101d9a5278ed373d2d` |
 | 0.35.0 | Record | Managing individual windows | 915,968 | `c3db6804a50df8d67141e791aa0891c2e8d56b0d5bd199e451b366f26cec0903` |
+| 0.36.0 | Record | Run new task | 935,936 | `af0459c91c40f04ebff66be4b28a0d8c1296499672d5a87f17e742d2857f4173` |
 
 ## Earliest build evidence
 
