@@ -1,5 +1,6 @@
 //! Disk and network scope and units on the throughput page.
 use super::*;
+use crate::watch::traffic::DiskMetric;
 pub(in crate::ui) const DISK: usize = 2124;
 pub(in crate::ui) const NETWORK: usize = 2120;
 pub(in crate::ui) fn command(group: usize) -> usize {
@@ -14,6 +15,7 @@ const BYTES: usize = 2122;
 const BITS: usize = 2123;
 const FIRST: usize = 2130;
 const IOPS: usize = 2125;
+const RESPONSE: usize = 2126;
 
 fn label(name: &str) -> String {
     let mut chars = name.chars();
@@ -97,11 +99,30 @@ pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>, group: usize) {
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         if group == 0 {
-            item(BYTES, "&Bytes per second\tMiB/s", !history.iops);
-            if history.iops || history.has_operations() {
-                item(IOPS, "&Operations per second\tIOPS", history.iops);
+            item(
+                BYTES,
+                "&Bytes per second\tMiB/s",
+                history.metric == DiskMetric::Bytes,
+            );
+            if history.metric == DiskMetric::Operations
+                || history.has_metric(DiskMetric::Operations)
+            {
+                item(
+                    IOPS,
+                    "&Operations per second\tIOPS",
+                    history.metric == DiskMetric::Operations,
+                );
             } else {
                 action_item(menu, IOPS, w!("Operations unavailable"), false);
+            }
+            if history.metric == DiskMetric::Response || history.has_metric(DiskMetric::Response) {
+                item(
+                    RESPONSE,
+                    "&Response time\tms",
+                    history.metric == DiskMetric::Response,
+                );
+            } else {
+                action_item(menu, RESPONSE, w!("Response time unavailable"), false);
             }
         } else {
             item(BYTES, "&Bytes per second\tKiB/s", !history.bits);
@@ -124,8 +145,9 @@ pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>, group: usize) {
         let history = a.traffic_mut()?;
         match cmd {
             ALL => history.choose(group, None),
-            BYTES if group == 0 => history.set_iops(false),
-            IOPS => history.set_iops(true),
+            BYTES if group == 0 => history.set_metric(DiskMetric::Bytes),
+            IOPS => history.set_metric(DiskMetric::Operations),
+            RESPONSE => history.set_metric(DiskMetric::Response),
             BYTES => history.bits = false,
             BITS => history.bits = true,
             id => history.choose(group, Some(keys.get(id.checked_sub(FIRST)?)?.clone())),

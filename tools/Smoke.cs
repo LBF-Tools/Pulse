@@ -2857,14 +2857,16 @@ public static class PulseSmoke {
                 Thread.Sleep(1150);
                 Check(TrafficStatus(w,dpi)!=live,"inspection survives sampling");
                 shot("marker");
+                string previousPick="initial disk click";
                 Func<IntPtr> picker=()=>{
                     IntPtr popup=IntPtr.Zero;
-                    Wait(()=>(popup=ProcessMenu(w))!=IntPtr.Zero&&State(popup,2121)!=uint.MaxValue,"network adapter menu");
+                    Wait(()=>(popup=ProcessMenu(w))!=IntPtr.Zero&&State(popup,2121)!=uint.MaxValue,"device menu after "+previousPick);
                     return popup;
                 };
                 Action<char> pick=key=>{
                     Post(w,0x102,key,1);
-                    Wait(()=>ProcessMenu(w)==IntPtr.Zero,"choose adapter or units");
+                    Wait(()=>ProcessMenu(w)==IntPtr.Zero,"choose device or metric");
+                    previousPick="choosing "+key;
                     Send(w,0,0,0);
                 };
                 Send(w,0x201,1,((107*dpi/96)<<16)|(248*dpi/96));
@@ -2872,6 +2874,8 @@ public static class PulseSmoke {
                 bool diskPresent=State(diskMenu,2130)!=uint.MaxValue;
                 bool multiple=State(diskMenu,2131)!=uint.MaxValue;
                 bool operations=(State(diskMenu,2125)&3)==0;
+                Check(State(diskMenu,2126)!=uint.MaxValue&&(State(diskMenu,2126)&8)==0,"response time menu entry");
+                bool response;
                 Check(State(diskMenu,2125)!=uint.MaxValue&&(State(diskMenu,2121)&8)!=0&&(State(diskMenu,2122)&8)!=0,"default physical disk and byte view");
                 if(!String.IsNullOrEmpty(image)){
                     Thread.Sleep(180);
@@ -2884,6 +2888,18 @@ public static class PulseSmoke {
                 pick(operations?'o':'b');
                 Check(TrafficStatus(w,dpi)!=live,"disk picker preserves chart marker");
                 shot("disk");
+                Post(back,0x100,0x44,1);
+                response=(State(picker(),2126)&3)==0;
+                if(response){
+                    int stamp=TrafficStatus(w,dpi);
+                    pick('r');
+                    shot("response");
+                    Check(TrafficStatus(w,dpi)==stamp,"response time preserves pinned instant");
+                    Post(back,0x100,0x44,1);
+                    diskMenu=picker();
+                    Check(State(diskMenu,2126)!=uint.MaxValue&&(State(diskMenu,2126)&8)!=0&&(State(diskMenu,2125)&8)==0&&(State(diskMenu,2122)&8)==0,"exclusive response mode");
+                }
+                pick(operations?'o':'b');
                 var diskPoint=new Point(x,step/2+95*dpi/96);
                 Check(ClientToScreen(w,ref diskPoint)&&PostContext(w,0x7b,w,(diskPoint.X&65535)|(diskPoint.Y<<16)),"disk chart context");
                 Check((State(picker(),operations?2125u:2122u)&8)!=0,"selected disk rate mode");
@@ -2936,6 +2952,12 @@ public static class PulseSmoke {
                 pick('a');
                 Post(back,0x100,0x44,1);
                 Check((State(picker(),2121)&8)!=0,"restore all disks");
+                if((State(picker(),2126)&3)==0){
+                    pick('r');
+                    shot("small-response");
+                    Post(back,0x100,0x44,1);
+                    Check((State(picker(),2126)&11)==8,"all disks response at minimum size");
+                }
                 pick('b');
                 Post(back,0x100,0x41,1);
                 picker();pick('a');
@@ -2987,6 +3009,10 @@ public static class PulseSmoke {
                 operations=(State(picker(),2125)&3)==0;
                 pick(operations?'o':'b');
                 shot("page-disk");
+                Post(w,0x100,0x44,1);
+                response=(State(picker(),2126)&3)==0;
+                pick(response?'r':(operations?'o':'b'));
+                if(response)shot("page-response");
                 Post(w,0x100,0x74,1);
                 Wait(()=>TrafficStatus(w,dpi)==live,"F5 clears inspection and recovers live rates");
                 Post(w,0x100,0x41,1);
@@ -2995,9 +3021,9 @@ public static class PulseSmoke {
                 pick('a');
                 Post(w,0x100,0x44,1);
                 diskMenu=picker();
-                Check((State(diskMenu,operations?2125u:2122u)&8)!=0&&(State(diskMenu,diskPresent?2130u:2121u)&8)!=0,"F5 preserves disk and rate mode");
+                Check((State(diskMenu,response?2126u:(operations?2125u:2122u))&11)==8&&(State(diskMenu,diskPresent?2130u:2121u)&8)!=0,"F5 preserves disk and rate mode");
                 pick('a');
-                Console.WriteLine("PASS disk picker, right click, D, aggregate restore and F5. Physical disk = "+diskPresent+", second disk = "+multiple+", IOPS = "+operations);
+                Console.WriteLine("PASS disk picker, right click, D, aggregate restore and F5. Physical disk = "+diskPresent+", second disk = "+multiple+", IOPS = "+operations+", response time = "+response);
                 Console.WriteLine("PASS adapter picker, right click, keyboard, units, aggregate restore, F5. Live hardware adapter selected = "+hardware);
                 Console.WriteLine("PASS throughput, shared marker, live link, stepping, peaks, End, F5, themes, resize, minimize, CPU charts, return and sidebar navigation");
             }

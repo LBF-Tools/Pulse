@@ -1,5 +1,19 @@
 use super::*;
-use crate::watch::traffic::History;
+use crate::watch::traffic::{DiskMetric, History};
+
+fn latency(ms: f64) -> String {
+    if ms == 0. {
+        "0 ms".into()
+    } else if ms < 0.01 {
+        "<0.01 ms".into()
+    } else if ms < 10. {
+        format!("{ms:.2} ms")
+    } else if ms < 1000. {
+        format!("{ms:.1} ms")
+    } else {
+        format!("{:.2} s", ms / 1000.)
+    }
+}
 
 fn operations(mut value: f64, rate: bool) -> String {
     let suffix = if rate { "IOPS" } else { "ops" };
@@ -219,7 +233,11 @@ impl Canvas<'_> {
         };
         let available = history.available();
         let selected = history.selected();
-        let live = selected.iter().any(Option::is_some);
+        let live = selected.iter().flatten().any(Option::is_some)
+            || (history.metric == DiskMetric::Response
+                && available[0]
+                && history.has_metric(history.metric)
+                && history.points.len() >= 2);
         let span = history.span();
         if let Some(at) = history.marker {
             text(
@@ -252,7 +270,7 @@ impl Canvas<'_> {
             };
             if live && !a.traffic_tile(0).details {
                 text(
-                    "Click a rate for peak",
+                    "Click a value for peak",
                     p(131),
                     w - p(170),
                     p(8),
@@ -318,9 +336,12 @@ impl Canvas<'_> {
                 t.line,
             );
             let bits = i == 1 && history.bits;
-            let iops = i == 0 && history.iops;
+            let iops = i == 0 && history.metric == DiskMetric::Operations;
+            let response = i == 0 && history.metric == DiskMetric::Response;
             let display = |bytes: f64| {
-                if iops {
+                if response {
+                    latency(bytes)
+                } else if iops {
                     operations(bytes, true)
                 } else if bits {
                     bit_rate(bytes * 8.)
@@ -369,21 +390,30 @@ impl Canvas<'_> {
                     DT_LEFT,
                 );
             }
-            let title = if iops && !history.points.is_empty() && !history.has_operations() {
-                "IOPS unavailable"
-            } else if available[i] || history.points.is_empty() || selected[i].is_some() {
-                if iops {
-                    "Disk operations"
+            let title =
+                if response && !history.points.is_empty() && !history.has_metric(history.metric) {
+                    "Timing unavailable"
+                } else if iops && !history.points.is_empty() && !history.has_metric(history.metric)
+                {
+                    "IOPS unavailable"
+                } else if available[i]
+                    || history.points.is_empty()
+                    || selected[i].iter().any(Option::is_some)
+                {
+                    if response {
+                        "Response time"
+                    } else if iops {
+                        "Disk operations"
+                    } else {
+                        name
+                    }
+                } else if i == 0 {
+                    "Disk unavailable"
+                } else if history.device(1).is_some() {
+                    "Network offline"
                 } else {
-                    name
-                }
-            } else if i == 0 {
-                "Disk unavailable"
-            } else if history.device(1).is_some() {
-                "Network offline"
-            } else {
-                "No active interface"
-            };
+                    "No active interface"
+                };
             text(
                 title,
                 p(32),
@@ -396,7 +426,9 @@ impl Canvas<'_> {
             );
             let peaks = [history.peak(i, 0), history.peak(i, 1)];
             let peak = peaks.iter().flatten().map(|p| p.1).fold(0., f64::max);
-            let scale = if iops {
+            let scale = if response {
+                decimal_scale(peak, 0.1)
+            } else if iops {
                 decimal_scale(peak, 1.)
             } else if bits {
                 bit_scale(peak)
@@ -455,7 +487,7 @@ impl Canvas<'_> {
                 let row = tile.row + j as i32 * tile.stride;
                 self.fill(p(32), row + p(10), p(9), p(3), color);
                 text(label, p(47), p(108), row, row + p(24), 0, t.muted, DT_LEFT);
-                let value = selected[i].map_or_else(|| "—".into(), |v| display(v[j]));
+                let value = selected[i][j].map_or_else(|| "—".into(), display);
                 text(
                     &value,
                     p(107),
@@ -494,18 +526,22 @@ impl Canvas<'_> {
                     );
                 }
                 if tile.totals {
-                    let total = history.observed[i].map_or_else(
-                        || "—".into(),
-                        |v| {
-                            if iops {
-                                operations(v[j] as f64, false)
-                            } else {
-                                amount(v[j] as f64, "")
-                            }
-                        },
-                    );
+                    let total = if response {
+                        history.response_mean()[j].map_or_else(|| "—".into(), latency)
+                    } else {
+                        history.observed[i].map_or_else(
+                            || "—".into(),
+                            |v| {
+                                if iops {
+                                    operations(v[j] as f64, false)
+                                } else {
+                                    amount(v[j] as f64, "")
+                                }
+                            },
+                        )
+                    };
                     text(
-                        "Observed",
+                        if response { "Mean" } else { "Observed" },
                         p(47),
                         p(121),
                         row + p(44),
@@ -541,10 +577,10 @@ impl Canvas<'_> {
                     }
                 };
                 for &(at, rates) in &history.points {
-                    if let Some(pair) = rates[i] {
+                    if let Some(value) = rates[i][j] {
                         line.push(POINT {
                             x: xpos(at),
-                            y: ypos(pair[j]),
+                            y: ypos(value),
                         });
                     } else {
                         flush(&mut line);
@@ -552,9 +588,10 @@ impl Canvas<'_> {
                 }
                 flush(&mut line);
             }
-            if let (Some(at), Some(pair)) = (history.marker, selected[i]) {
+            if let Some(at) = history.marker {
                 let x = xpos(at);
-                for (value, color) in pair.into_iter().zip([t.teal, t.blue]) {
+                for (value, color) in selected[i].into_iter().zip([t.teal, t.blue]) {
+                    let Some(value) = value else { continue };
                     let y = ypos(value);
                     let d = p(5);
                     rounded(
@@ -594,6 +631,15 @@ impl Canvas<'_> {
         };
         text(&footer, edge, w - p(19), h - p(34), h, 0, t.muted, DT_RIGHT);
     }
+}
+#[test]
+fn response_units_keep_fast_and_slow_io_distinct() {
+    assert_eq!(latency(0.), "0 ms");
+    assert_eq!(latency(0.001), "<0.01 ms");
+    assert_eq!(latency(0.32), "0.32 ms");
+    assert_eq!(latency(17.68), "17.7 ms");
+    assert_eq!(latency(1250.), "1.25 s");
+    assert_eq!(decimal_scale(0.33, 0.1), 0.5);
 }
 #[test]
 fn decimal_scale_encloses_the_peak() {

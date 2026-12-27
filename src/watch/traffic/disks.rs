@@ -1,5 +1,5 @@
 //! PhysicalDisk instance data and aggregate fallback in one PDH query.
-use super::{DeviceId, DeviceSample};
+use super::{DeviceId, DeviceSample, Timer};
 use std::{
     mem::{align_of, size_of},
     ptr::{null, null_mut},
@@ -9,7 +9,8 @@ use windows_sys::{core::w, Win32::System::Performance::*};
 pub(super) struct Disks {
     query: PDH_HQUERY,
     totals: [PDH_HCOUNTER; 2],
-    by_disk: [PDH_HCOUNTER; 4],
+    by_disk: [PDH_HCOUNTER; 6],
+    frequencies: [u64; 2],
     buffer: Vec<u64>,
 }
 impl Drop for Disks {
@@ -32,7 +33,7 @@ fn value(raw: PDH_RAW_COUNTER) -> Option<u64> {
 fn array(
     counter: PDH_HCOUNTER,
     buffer: &mut Vec<u64>,
-    mut accept: impl FnMut(&[u16], u64),
+    mut accept: impl FnMut(&[u16], u64, i64),
 ) -> Option<()> {
     if counter.is_null() {
         return None;
@@ -86,7 +87,7 @@ fn array(
                 )
             };
             if let Some(len) = name.iter().position(|&v| v == 0) {
-                accept(&name[..len], number);
+                accept(&name[..len], number, item.RawValue.SecondValue);
             }
         }
         return Some(());
@@ -98,6 +99,7 @@ fn array(
 struct Instance {
     name: Vec<u16>,
     values: [Option<u64>; 4],
+    timers: [Option<Timer>; 2],
 }
 impl Instance {
     fn finish(self) -> Option<DeviceSample> {
@@ -111,6 +113,7 @@ impl Instance {
             id: DeviceId::Disk(number, name),
             bytes: [read?, write?],
             operations: reads.zip(writes).map(|(r, w)| [r, w]),
+            timers: self.timers,
             speed: [0; 2],
         })
     }
@@ -124,7 +127,8 @@ impl Disks {
         let mut disks = Self {
             query,
             totals: [null_mut(); 2],
-            by_disk: [null_mut(); 4],
+            by_disk: [null_mut(); 6],
+            frequencies: [0; 2],
             buffer: Vec::new(),
         };
         for (handle, name) in disks.totals.iter_mut().chain(&mut disks.by_disk).zip([
@@ -134,9 +138,18 @@ impl Disks {
             w!(r"\PhysicalDisk(*)\Disk Write Bytes/sec"),
             w!(r"\PhysicalDisk(*)\Disk Reads/sec"),
             w!(r"\PhysicalDisk(*)\Disk Writes/sec"),
+            w!(r"\PhysicalDisk(*)\Avg. Disk sec/Read"),
+            w!(r"\PhysicalDisk(*)\Avg. Disk sec/Write"),
         ]) {
             if unsafe { PdhAddEnglishCounterW(query, name, 0, handle) } != 0 {
                 *handle = null_mut();
+            }
+        }
+        for (freq, &handle) in disks.frequencies.iter_mut().zip(&disks.by_disk[4..]) {
+            let mut hz = 0;
+            if !handle.is_null() && unsafe { PdhGetCounterTimeBase(handle, &mut hz) } == 0 && hz > 0
+            {
+                *freq = hz as u64;
             }
         }
         Some(disks)
@@ -157,13 +170,26 @@ impl Disks {
         });
         let mut instances = Vec::<Instance>::new();
         for (index, counter) in self.by_disk.into_iter().enumerate() {
-            array(counter, &mut self.buffer, |name, v| {
+            array(counter, &mut self.buffer, |name, v, base| {
                 if let Some(row) = instances.iter_mut().find(|r| r.name == name) {
-                    row.values[index] = Some(v);
+                    if index < 4 {
+                        row.values[index] = Some(v);
+                    } else {
+                        let j = index - 4;
+                        let hz = self.frequencies[j];
+                        if hz > 0 && base >= 0 {
+                            row.timers[j] = Some(Timer {
+                                ticks: v,
+                                count: base as u64,
+                                hz,
+                            });
+                        }
+                    }
                 } else if index == 0 && name.first().is_some_and(|c| (48..=57).contains(c)) {
                     instances.push(Instance {
                         name: name.to_vec(),
                         values: [Some(v), None, None, None],
+                        ..Default::default()
                     });
                 }
             });
@@ -180,6 +206,7 @@ fn only_complete_numbered_disks_are_listed() {
         Instance {
             name: s.encode_utf16().collect(),
             values: [Some(3), write, Some(9), None],
+            ..Default::default()
         }
         .finish()
     };

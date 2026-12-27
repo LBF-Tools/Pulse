@@ -14,8 +14,15 @@ pub enum DeviceId {
     Disk(u32, String),
     Adapter(u64),
 }
+#[derive(Clone, Copy, Debug)]
+struct Timer {
+    ticks: u64,
+    count: u64,
+    hz: u64,
+}
 #[derive(Debug)]
 struct DeviceSample {
+    timers: [Option<Timer>; 2],
     id: DeviceId,
     bytes: [u64; 2],
     operations: Option<[u64; 2]>,
@@ -60,6 +67,7 @@ fn network() -> Option<Vec<DeviceSample>> {
             };
             links.push(DeviceSample {
                 id: DeviceId::Adapter(unsafe { row.InterfaceLuid.Value }),
+                timers: [None; 2],
                 operations: None,
                 bytes: [row.InOctets, row.OutOctets],
                 name,
@@ -127,15 +135,46 @@ fn combined_delta(
     }
     Some(total)
 }
-type Pair = Option<[f64; 2]>;
+type Pair = [Option<f64>; 2];
 
-fn measure(total: &mut Option<[u64; 2]>, change: Option<[u64; 2]>, seconds: f64) -> Pair {
-    let bytes = change?;
-    let sum = total.get_or_insert([0; 2]);
-    for j in 0..2 {
-        sum[j] = sum[j].saturating_add(bytes[j]);
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiskMetric {
+    #[default]
+    Bytes,
+    Operations,
+    Response,
+}
+
+// PERF_AVERAGE_TIMER uses elapsed ticks and a base count of completed
+// requests. Accumulate both before dividing, across both disks and samples.
+#[derive(Default, Clone, Copy)]
+struct Response {
+    ms: f64,
+    count: u64,
+}
+impl Response {
+    fn average(self) -> Option<f64> {
+        (self.count != 0).then(|| self.ms / self.count as f64)
     }
-    Some(bytes.map(|v| v as f64 / seconds))
+    fn interval(before: &[DeviceSample], after: &[DeviceSample], j: usize) -> Option<Self> {
+        if before.is_empty() || before.len() != after.len() {
+            return None;
+        }
+        let mut sum = Self::default();
+        for (a, b) in before.iter().zip(after) {
+            let (old, new) = (a.timers[j]?, b.timers[j]?);
+            if a.id != b.id || old.hz != new.hz || new.hz == 0 {
+                return None;
+            }
+            let ticks = new.ticks.checked_sub(old.ticks)?;
+            let count = new.count.checked_sub(old.count)?;
+            if count > 0 {
+                sum.ms += ticks as f64 * 1000. / new.hz as f64;
+                sum.count = sum.count.checked_add(count)?;
+            }
+        }
+        Some(sum)
+    }
 }
 
 // The newest element always corresponds to the newest chart sample, including
@@ -146,13 +185,21 @@ struct Series {
     total: Option<[u64; 2]>,
 }
 impl Series {
-    fn push(&mut self, change: Option<[u64; 2]>, seconds: f64, len: usize) -> Pair {
-        let rate = measure(&mut self.total, change, seconds);
+    fn push(&mut self, change: Option<[u64; 2]>, seconds: f64, len: usize) {
+        let rate = change.map_or([None; 2], |values| {
+            let sum = self.total.get_or_insert([0; 2]);
+            for j in 0..2 {
+                sum[j] = sum[j].saturating_add(values[j]);
+            }
+            values.map(|v| Some(v as f64 / seconds))
+        });
+        self.record(rate, len);
+    }
+    fn record(&mut self, rate: Pair, len: usize) {
         while self.rates.len() >= len {
             self.rates.pop_front();
         }
         self.rates.push_back(rate);
-        rate
     }
 }
 pub struct Device {
@@ -168,14 +215,36 @@ pub struct Device {
 struct Tracks {
     bytes: Series,
     ops: Series,
+    response: Series,
+    elapsed: [Response; 2],
 }
 impl Tracks {
-    fn get(&self, operations: bool) -> &Series {
-        if operations {
-            &self.ops
-        } else {
-            &self.bytes
+    fn get(&self, metric: DiskMetric) -> &Series {
+        match metric {
+            DiskMetric::Bytes => &self.bytes,
+            DiskMetric::Operations => &self.ops,
+            DiskMetric::Response => &self.response,
         }
+    }
+    fn push_disk(
+        &mut self,
+        before: Option<&[DeviceSample]>,
+        after: &[DeviceSample],
+        seconds: f64,
+        len: usize,
+    ) {
+        self.ops.push(
+            before.and_then(|b| combined_delta(b, after, true)),
+            seconds,
+            len,
+        );
+        let pair = std::array::from_fn(|j| {
+            let value = Response::interval(before?, after, j)?;
+            self.elapsed[j].ms += value.ms;
+            self.elapsed[j].count = self.elapsed[j].count.saturating_add(value.count);
+            value.average()
+        });
+        self.response.record(pair, len);
     }
 }
 
@@ -190,10 +259,8 @@ impl Group {
         let id = self.chosen.as_ref()?;
         self.devices.iter().find(|a| &a.id == id)
     }
-    fn series(&self, ops: bool) -> &Series {
-        self.selected()
-            .map_or(&self.aggregate, |a| &a.series)
-            .get(ops)
+    fn tracks(&self) -> &Tracks {
+        self.selected().map_or(&self.aggregate, |a| &a.series)
     }
     fn reset(&mut self) {
         self.aggregate = Tracks::default();
@@ -227,11 +294,7 @@ impl Group {
         };
         self.aggregate.bytes.push(aggregate, seconds, len);
         if disk {
-            self.aggregate.ops.push(
-                before.and_then(|b| combined_delta(b, after, true)),
-                seconds,
-                len,
-            );
+            self.aggregate.push_disk(before, after, seconds, len);
         }
         for a in &mut self.devices {
             a.active = false;
@@ -269,8 +332,9 @@ impl Group {
                 len,
             );
             if disk {
-                a.series.ops.push(
-                    prior.and_then(|p| delta(p.operations?, sample.operations?)),
+                a.series.push_disk(
+                    prior.map(std::slice::from_ref),
+                    std::slice::from_ref(sample),
                     seconds,
                     len,
                 );
@@ -280,7 +344,7 @@ impl Group {
             if !a.active {
                 a.series.bytes.push(None, seconds, len);
                 if disk {
-                    a.series.ops.push(None, seconds, len);
+                    a.series.push_disk(None, &[], seconds, len);
                 }
             }
             Some(&a.id) == self.chosen.as_ref()
@@ -295,7 +359,7 @@ struct Tick {
     disk: bool,
 }
 
-pub type Rates = [Option<[f64; 2]>; 2];
+pub type Rates = [Pair; 2];
 #[derive(Default)]
 pub struct History {
     pub points: VecDeque<(Instant, Rates)>,
@@ -303,7 +367,7 @@ pub struct History {
     pub observed: [Option<[u64; 2]>; 2],
     previous: Option<Sample>,
     groups: [Group; 2],
-    pub iops: bool,
+    pub metric: DiskMetric,
     pub bits: bool,
 }
 impl History {
@@ -311,17 +375,19 @@ impl History {
         super::timeline::span(&self.points)
     }
     pub fn near(&self, fraction: f64, group: usize) -> Option<Instant> {
-        super::timeline::near(&self.points, fraction, |r| r[group].is_some())
+        super::timeline::near(&self.points, fraction, |r| {
+            r[group].iter().any(Option::is_some)
+        })
     }
     pub fn seek(&mut self, newer: bool) {
         self.marker = super::timeline::seek(&self.points, self.marker, newer, |r| {
-            r.iter().any(Option::is_some)
+            r.iter().flatten().any(Option::is_some)
         });
     }
     pub fn peak(&self, group: usize, direction: usize) -> Option<(Instant, f64)> {
         self.points
             .iter()
-            .filter_map(|(at, r)| Some((*at, r[group]?[direction])))
+            .filter_map(|(at, r)| Some((*at, r[group][direction]?)))
             .max_by(|a, b| a.1.total_cmp(&b.1))
     }
     pub fn selected(&self) -> Rates {
@@ -348,16 +414,19 @@ impl History {
         g.chosen = id;
         self.project(group);
     }
-    pub fn set_iops(&mut self, on: bool) {
-        self.iops = on;
+    pub fn response_mean(&self) -> Pair {
+        self.groups[0].tracks().elapsed.map(Response::average)
+    }
+    pub fn set_metric(&mut self, metric: DiskMetric) {
+        self.metric = metric;
         self.project(0);
     }
     fn project(&mut self, group: usize) {
-        let series = self.groups[group].series(group == 0 && self.iops);
+        let series = self.groups[group].tracks().get(self.metric_for(group));
         self.observed[group] = series.total;
         let mut rates = series.rates.iter().rev();
         for (_, frame) in self.points.iter_mut().rev() {
-            frame[group] = rates.next().copied().flatten();
+            frame[group] = rates.next().copied().unwrap_or_default();
         }
     }
     pub fn reset(&mut self) {
@@ -369,11 +438,20 @@ impl History {
             g.reset();
         }
     }
-    pub fn has_operations(&self) -> bool {
+    fn metric_for(&self, group: usize) -> DiskMetric {
+        if group == 0 {
+            self.metric
+        } else {
+            DiskMetric::Bytes
+        }
+    }
+    pub fn has_metric(&self, metric: DiskMetric) -> bool {
         if self.groups[0]
-            .series(true)
+            .tracks()
+            .get(metric)
             .rates
             .iter()
+            .flatten()
             .any(Option::is_some)
         {
             return true;
@@ -381,12 +459,15 @@ impl History {
         let Some(s) = self.previous.as_ref() else {
             return false;
         };
+        let supports = |d: &DeviceSample| match metric {
+            DiskMetric::Bytes => true,
+            DiskMetric::Operations => d.operations.is_some(),
+            DiskMetric::Response => d.timers.iter().any(Option::is_some),
+        };
         if let Some(device) = self.device(0) {
-            s.drives
-                .iter()
-                .any(|d| d.id == device.id && d.operations.is_some())
+            s.drives.iter().any(|d| d.id == device.id && supports(d))
         } else {
-            !s.drives.is_empty() && s.drives.iter().all(|d| d.operations.is_some())
+            !s.drives.is_empty() && s.drives.iter().all(supports)
         }
     }
     pub fn available(&self) -> [bool; 2] {
@@ -444,9 +525,9 @@ impl History {
             None,
         );
         let rates = std::array::from_fn(|i| {
-            let series = self.groups[i].series(i == 0 && self.iops);
+            let series = self.groups[i].tracks().get(self.metric_for(i));
             self.observed[i] = series.total;
-            series.rates.back().copied().flatten()
+            series.rates.back().copied().unwrap_or_default()
         });
         self.points.push_back((s.at, rates));
         if self.marker.is_some_and(|at| at < self.points[0].0) {
@@ -462,6 +543,7 @@ mod tests {
         DeviceSample {
             id: DeviceId::Adapter(id),
             bytes,
+            timers: [None; 2],
             operations: None,
             name: format!("Adapter {id}"),
             speed: [100_000_000; 2],
@@ -491,6 +573,13 @@ mod tests {
                 h.links(),
                 h.points.back().unwrap().1
             );
+            h.set_metric(DiskMetric::Response);
+            eprintln!(
+                "ms/op {:?}, session mean {:?}",
+                h.selected()[0],
+                h.response_mean()
+            );
+            h.set_metric(DiskMetric::Bytes);
             std::thread::sleep(Duration::from_millis(500));
         }
     }
@@ -509,9 +598,101 @@ mod tests {
             id: DeviceId::Disk(number, name.clone()),
             name,
             bytes: [bytes, 2 * bytes],
+            timers: [None; 2],
             operations: operations.map(|v| [v, v * 2]),
             speed: [0; 2],
         }
+    }
+    fn timed_drive(id: u32, ticks: [u64; 2], counts: [u64; 2]) -> DeviceSample {
+        let mut d = drive(id, 1, None);
+        d.timers = std::array::from_fn(|j| {
+            Some(Timer {
+                ticks: ticks[j],
+                count: counts[j],
+                hz: 10_000_000,
+            })
+        });
+        d
+    }
+    #[test]
+    fn response_weights_requests_across_drives_and_intervals() {
+        let mut h = History::default();
+        let start = Instant::now();
+        for (t, first, second) in [
+            (
+                0,
+                timed_drive(0, [0, 0], [0, 0]),
+                timed_drive(1, [0, 0], [0, 0]),
+            ),
+            (
+                1,
+                timed_drive(0, [90_000, 0], [9, 0]),
+                timed_drive(1, [110_000, 0], [1, 0]),
+            ),
+            (
+                2,
+                timed_drive(0, [90_000, 0], [9, 2]),
+                timed_drive(1, [510_000, 0], [3, 0]),
+            ),
+        ] {
+            let mut s = sample(start, t, vec![link(0, [t, t])]);
+            s.drives = vec![first, second];
+            h.push(s);
+        }
+        let marker = Some(start + Duration::from_secs(1));
+        h.marker = marker;
+        h.set_metric(DiskMetric::Response);
+        assert!(h.has_metric(DiskMetric::Response));
+        assert_eq!(h.selected(), [[Some(2.), None], [Some(1.), Some(1.)]]);
+        assert_eq!(h.response_mean(), [Some(5.), Some(0.)]);
+        assert_eq!(h.peak(0, 0), Some((start + Duration::from_secs(2), 20.)));
+        h.choose(0, Some(DeviceId::Disk(0, "0".into())));
+        assert_eq!(h.marker, marker);
+        assert_eq!(h.selected()[0], [Some(1.), None]);
+        h.marker = None;
+        assert_eq!(h.selected()[0], [None, Some(0.)]);
+        assert_eq!(h.near(1., 0), Some(start + Duration::from_secs(2)));
+        h.reset();
+        assert_eq!(h.metric, DiskMetric::Response);
+        assert_eq!(h.response_mean(), [None; 2]);
+    }
+    #[test]
+    fn response_gaps_are_per_direction_and_do_not_bridge_device_changes() {
+        let mut h = History::default();
+        h.set_metric(DiskMetric::Response);
+        let start = Instant::now();
+        let mut readings = Vec::new();
+        for (t, mut d) in [
+            (0, timed_drive(0, [100, 100], [1, 1])),
+            (1, timed_drive(0, [100, 100], [1, 1])),
+            (2, timed_drive(0, [50, 10100], [2, 2])),
+            (3, timed_drive(0, [10050, 20100], [3, 1])),
+            (4, timed_drive(0, [20050, 30100], [4, 2])),
+            (5, timed_drive(1, [50000, 50000], [10, 10])),
+            (10, timed_drive(1, [60000, 60000], [11, 11])),
+        ] {
+            if t == 4 {
+                d.timers[0] = None;
+            }
+            let mut s = sample(start, t, vec![]);
+            s.drives = vec![d];
+            h.push(s);
+            readings.push(h.selected()[0]);
+            assert!(h.has_metric(DiskMetric::Response));
+        }
+        assert_eq!(
+            readings,
+            [
+                [None; 2],
+                [None; 2],
+                [None, Some(1.)],
+                [Some(1.), None],
+                [None, Some(1.)],
+                [None; 2],
+                [None; 2]
+            ]
+        );
+        assert_eq!(h.response_mean(), [Some(1.), Some(1.)]);
     }
     #[test]
     fn switching_drive_and_metric_keeps_network_and_marker() {
@@ -528,15 +709,15 @@ mod tests {
         }
         let marker = Some(start + Duration::from_secs(2));
         h.marker = marker;
-        assert_eq!(h.selected()[0], Some([110., 220.]));
-        h.set_iops(true);
-        assert!(h.has_operations());
-        assert_eq!(h.selected()[0], Some([7., 14.]));
+        assert_eq!(h.selected()[0], [Some(110.), Some(220.)]);
+        h.set_metric(DiskMetric::Operations);
+        assert!(h.has_metric(DiskMetric::Operations));
+        assert_eq!(h.selected()[0], [Some(7.), Some(14.)]);
         h.choose(0, Some(DeviceId::Disk(1, "1".into())));
         assert_eq!(h.observed[0], Some([12, 24]));
-        assert_eq!(h.selected(), [Some([4., 8.]), Some([1., 2.])]);
-        h.set_iops(false);
-        assert_eq!(h.selected()[0], Some([10., 20.]));
+        assert_eq!(h.selected(), [[Some(4.), Some(8.)], [Some(1.), Some(2.)]]);
+        h.set_metric(DiskMetric::Bytes);
+        assert_eq!(h.selected()[0], [Some(10.), Some(20.)]);
         assert_eq!(h.observed[0], Some([30, 60]));
         assert_eq!(h.marker, marker);
         h.reset();
@@ -559,13 +740,13 @@ mod tests {
             }
             h.push(s);
         }
-        assert_eq!(h.points[1].1[0], None);
+        assert_eq!(h.points[1].1[0], [None; 2]);
         h.choose(0, Some(DeviceId::Disk(1, "1".into())));
         assert_eq!(h.observed[0], Some([40, 80]));
-        h.set_iops(true);
+        h.set_metric(DiskMetric::Operations);
         assert_eq!(h.observed[0], Some([4, 8]));
-        assert_eq!(h.points[2].1[0], None);
-        assert_eq!(h.selected()[0], None);
+        assert_eq!(h.points[2].1[0], [None; 2]);
+        assert_eq!(h.selected()[0], [None; 2]);
         h.choose(0, Some(DeviceId::Disk(2, "2".into())));
         assert!(!h.device(0).unwrap().active);
         assert!(h.peak(0, 0).is_none());
@@ -585,15 +766,18 @@ mod tests {
             2,
             vec![link(10, [117, 236]), link(20, [49, 26])],
         ));
-        assert_eq!(h.selected()[1], Some([16., 12.]));
+        assert_eq!(h.selected()[1], [Some(16.), Some(12.)]);
         let marker = Some(start + Duration::from_secs(1));
         h.marker = marker;
-        assert_eq!(h.selected()[1], None);
+        assert_eq!(h.selected()[1], [None; 2]);
         h.choose(1, Some(DeviceId::Adapter(10)));
-        assert_eq!(h.selected(), [Some([10., 20.]), Some([10., 30.])]);
+        assert_eq!(
+            h.selected(),
+            [[Some(10.), Some(20.)], [Some(10.), Some(30.)]]
+        );
         assert_eq!(h.observed[1], Some([17, 36]));
         h.choose(1, Some(DeviceId::Adapter(20)));
-        assert_eq!(h.selected()[1], None);
+        assert_eq!(h.selected()[1], [None; 2]);
         assert_eq!(h.peak(1, 0), Some((start + Duration::from_secs(2), 9.)));
         assert_eq!(h.marker, marker);
         assert_eq!(h.observed[1], Some([9, 6]));
@@ -601,9 +785,9 @@ mod tests {
         assert_eq!(h.device(1).unwrap().id, DeviceId::Adapter(20));
         h.choose(1, None);
         assert_eq!(h.observed[1], Some([16, 12]));
-        assert_eq!(h.selected()[1], None);
+        assert_eq!(h.selected()[1], [None; 2]);
         h.marker = None;
-        assert_eq!(h.selected()[1], Some([16., 12.]));
+        assert_eq!(h.selected()[1], [Some(16.), Some(12.)]);
     }
 
     #[test]
@@ -615,17 +799,17 @@ mod tests {
         h.bits = true;
         h.push(sample(start, 1, vec![link(1, [1, 1])]));
         assert!(!h.device(1).unwrap().active);
-        assert_eq!(h.selected()[1], None);
+        assert_eq!(h.selected()[1], [None; 2]);
         h.push(sample(start, 2, vec![link(2, [9999, 9999])]));
-        assert_eq!(h.selected()[1], None);
+        assert_eq!(h.selected()[1], [None; 2]);
         let mut renamed = link(2, [10003, 10000]);
         renamed.name = "renamed".into();
         h.push(sample(start, 3, vec![renamed]));
         assert_eq!(h.device(1).unwrap().name, "renamed");
-        assert_eq!(h.selected()[1], Some([4., 1.]));
+        assert_eq!(h.selected()[1], [Some(4.), Some(1.)]);
         h.push(sample(start, 4, vec![link(2, [0, 0])]));
         assert_eq!(h.observed[1], Some([4, 1]));
-        assert_eq!(h.selected()[1], None);
+        assert_eq!(h.selected()[1], [None; 2]);
         h.push(sample(start, 70, vec![]));
         assert_eq!(h.devices(1).len(), 1);
         assert_eq!(h.peak(1, 0), None);
@@ -634,7 +818,7 @@ mod tests {
         assert!(h.bits && h.points.is_empty());
         assert_eq!(h.observed, [None; 2]);
         h.push(sample(start, 71, vec![link(2, [100, 300])]));
-        assert_eq!(h.selected()[1], None);
+        assert_eq!(h.selected()[1], [None; 2]);
     }
 
     #[test]
@@ -650,10 +834,10 @@ mod tests {
         }
         h.choose(1, Some(DeviceId::Adapter(1)));
         assert_eq!(h.points.len(), 61);
-        assert_eq!(h.points[0].1[1], Some([59., 1.]));
+        assert_eq!(h.points[0].1[1], [Some(59.), Some(1.)]);
         assert_eq!(h.observed[1], Some([8100, 90]));
         h.choose(1, None);
-        assert_eq!(h.selected()[1], Some([184., 3.]));
+        assert_eq!(h.selected()[1], [Some(184.), Some(3.)]);
         assert_eq!(h.observed[1], Some([8550, 270]));
     }
 
@@ -683,7 +867,7 @@ mod tests {
         assert_eq!(h.near(0.6, 1), None);
         h.marker = h.near(0.6, 0);
         assert_eq!(h.marker, Some(at(2)));
-        assert_eq!(h.selected(), [Some([37., 1.]), None]);
+        assert_eq!(h.selected(), [[Some(37.), Some(1.)], [None; 2]]);
         h.seek(false);
         h.seek(false);
         assert_eq!(h.marker, Some(at(1)));
@@ -735,25 +919,25 @@ mod tests {
         };
         assert_eq!(
             add(0, Some([2, 10]), Some(vec![link(1, [10, 20])])),
-            [None; 2]
+            [[None; 2]; 2]
         );
         assert_eq!(
             add(500, Some([3, 14]), Some(vec![link(1, [13, 25])])),
-            [Some([2., 8.]), Some([6., 10.])]
+            [[Some(2.), Some(8.)], [Some(6.), Some(10.)]]
         );
         assert_eq!(
             add(1500, Some([3, 14]), Some(vec![link(2, [40, 90])])),
-            [Some([0., 0.]), None]
+            [[Some(0.), Some(0.)], [None; 2]]
         );
         assert_eq!(
             add(2500, Some([1, 20]), Some(vec![link(2, [0, 100])])),
-            [None; 2]
+            [[None; 2]; 2]
         );
         assert_eq!(
             add(5500, Some([8, 24]), Some(vec![link(2, [1, 101])])),
-            [None; 2]
+            [[None; 2]; 2]
         );
-        assert_eq!(add(66000, None, None), [None; 2]);
+        assert_eq!(add(66000, None, None), [[None; 2]; 2]);
         assert_eq!(h.points.len(), 1);
         assert_eq!(
             combined_delta(
