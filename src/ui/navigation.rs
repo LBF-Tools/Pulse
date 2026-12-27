@@ -11,7 +11,7 @@ pub(super) const ITEMS: [(&str, &str, usize); NAV_LAST - NAV_FIRST + 1] = [
     ("Recent exits", "\u{e823}", RECENT),
     ("Performance", "\u{e9d2}", MONITOR),
     ("CPU history", "\u{e9d9}", SPIKES),
-    ("Disk and network", "\u{e968}", TRAFFIC),
+    ("Disk & network", "\u{e968}", TRAFFIC),
     ("GPU monitor", "\u{e7f4}", GPU),
     ("Startup apps", "\u{e7e8}", STARTUP_APPS),
     ("Services", "\u{e713}", SERVICES),

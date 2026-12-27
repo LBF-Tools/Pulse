@@ -84,6 +84,13 @@ impl App {
         }
     }
 
+    pub(super) fn traffic_mut(&mut self) -> Option<&mut crate::watch::traffic::History> {
+        match &mut self.watch.as_mut()?.target {
+            Target::System(history) => history.traffic.as_deref_mut(),
+            _ => None,
+        }
+    }
+
     pub(super) fn processor_charts_mut(&mut self) -> Option<&mut crate::watch::cpus::History> {
         match &mut self.watch.as_mut()?.target {
             Target::System(history) => history.processors.as_deref_mut(),
@@ -185,7 +192,10 @@ impl App {
             if let Some(g) = history.processors.as_mut() {
                 g.reload = true;
             }
-            if history.traffic.is_some() && !*pending {
+            if history.traffic.is_some() {
+                // Invalidate any in-flight reading before starting a new baseline.
+                self.watch_token = self.watch_token.wrapping_add(1);
+                *pending = false;
                 self.workers.request(Request::StopTraffic);
                 history.traffic = Some(Box::default());
             }

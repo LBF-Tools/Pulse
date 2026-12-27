@@ -1,6 +1,7 @@
 //! Read one verified process or aggregate system counters without enumerating processes.
 pub mod cpus;
 pub mod memory;
+mod timeline;
 pub mod traffic;
 use crate::{collect, model::Key};
 use std::time::{Duration, Instant};

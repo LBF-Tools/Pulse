@@ -1,4 +1,4 @@
-# Pulse 0.59
+# Pulse 0.60
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -62,7 +62,10 @@ For a small background meter, enable **… → Minimize to tray** and minimize P
 | Left / Right, Page Up / Page Down in GPU monitor | Switch adapters or page through engines |
 | Space or F5 in GPU monitor | Pause or resume sampling, or rescan adapters |
 | Ctrl+Shift+M or … → Go to → Disk and network | Monitor disk and network transfer rates, or return to the overview |
-| F5 in Disk and network | Reopen counters and start a fresh measurement |
+| Click a chart or press ↑ / ↓ in Disk and network | Inspect the same moment on both charts or move one sample earlier or later |
+| Click a rate or press 1 / 2 / 3 / 4 in Disk and network | Jump to the highest read, write, receive or send rate in view |
+| End or Live in Disk and network | Return to the newest rates |
+| F5 in Disk and network | Reopen counters and reset the graphs, marker and observed totals |
 | Ctrl+Shift+P or right-click a live process → Manage → CPU scheduling | Inspect and edit priority, efficiency mode and CPU affinity |
 | E in CPU scheduling | Stage an efficiency mode change |
 | 1–5, arrow keys and Space in CPU scheduling | Pick a priority class, move between logical processors and toggle a processor |
@@ -482,7 +485,13 @@ Pulse uses [GetPerformanceInfo](https://learn.microsoft.com/en-us/windows/win32/
 
 Press **Ctrl+Shift+M**, choose **… → Go to → Disk and network**, or click **Disk + net** in the monitor overview. Run `./dist/Pulse.exe --throughput` to skip process enumeration and start directly in this view. Click **Overview** or press **Ctrl+Shift+M** again to return to CPU and memory.
 
-The two charts show the last 60 seconds of read and write throughput across physical disks, and receive and send throughput across active hardware network adapters. The labels are bytes per second in binary units. Each chart has its own scale, shown at the upper right. A read or receive trace is teal. A write or send trace is blue.
+The two charts share a time range that starts at five seconds and grows to one minute. Each chart scales independently. Read and receive are teal, write and send are blue. The upper right shows the vertical scale in binary units per second.
+
+To check what happened during a burst, click either chart. Both markers follow the selected sample as new readings arrive. The header shows its local time, and the four rate labels show the values for that interval. A missing reading stays blank on the graph and shows a dash in the legend. **↑** and **↓** step through samples. Click **Live** or press **End** to return to the newest reading. The marker clears when its sample leaves the graph.
+
+Click a rate to jump to its highest value in view. **1** selects read, **2** write, **3** receive and **4** send. Pulse selects the most recent occurrence of a tied peak. Make the window taller to see each **Peak** alongside the current or selected reading.
+
+**Observed** shows the bytes transferred during valid intervals since this view opened, including intervals that have scrolled off the graph. These totals continue to update while a sample is selected. They exclude gaps and reset on **F5**, leaving the view, minimizing or locking Windows. Compact windows hide totals to keep the charts readable.
 
 Only active hardware interfaces contribute to the network total. Loopback, filter drivers and virtual interfaces are excluded, so virtual machines may show no active interface. Rates describe the whole machine. Use the process I/O columns for an individual process’s file, device and other transfers.
 
@@ -624,6 +633,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\catalog.ps1 -Seconds 15 -Capture
 .\tools\performance.ps1 -Seconds 20 -Capture
 .\tools\throughput.ps1 -Seconds 20 -Capture
+.\tools\grid-cost.ps1 -Throughput -Baseline .\artifacts\v0.59.0\Pulse.exe -Seconds 25 -Frames 80
 .\tools\memory-view.ps1 -Seconds 15 -Capture
 .\tools\activity.ps1 -Seconds 15 -Capture
 .\tools\responsiveness.ps1 -Capture
@@ -680,6 +690,31 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Inspect disk and network activity together in 0.60
+
+[Windows x64 build](artifacts/v0.60.0/Pulse.exe) · [Linked charts](artifacts/v0.60.0/page-marker.png) · [Live view](artifacts/v0.60.0/page.png) · [Compact monitor](artifacts/v0.60.0/marker.png) · [Minimum size](artifacts/v0.60.0/small-marker.png) · [Verification log](artifacts/v0.60.0/verification.txt) · [Source archive](artifacts/v0.60.0/source.zip)
+
+Press **Ctrl+Shift+M**, then **4** to find the biggest outgoing burst on the chart. The disk readings show what the machine was reading and writing during that same interval. These are machine-wide measurements. Timing alone cannot identify the process responsible. See [Disk and network](#disk-and-network) for peak shortcuts, observed byte totals and how Pulse handles gaps.
+
+The charts use the existing one-second counters and bounded history. A refresh now discards any outstanding reading from before the reset. The executable grew by 6.5 KiB to 945 KiB. It remains unsigned.
+
+### Measurements on this PC
+
+Both standalone monitors ran together for 25 seconds with an empty process table. A separate repaint test alternated which window drew first over 80 measured frames per build.
+
+| Disk and network | 0.59 | 0.60 |
+| --- | ---: | ---: |
+| CPU time, ms per second | 1.87 | 1.25 |
+| Private memory, MiB | 6.88 | 7.09 |
+| Median redraw, million UI thread cycles | 4.107 | 4.369 |
+| 95th percentile redraw, million UI thread cycles | 6.170 | 6.098 |
+
+The additional chart controls increased median redraw cost by about 6%. The CPU time difference amounts to one Windows accounting tick over the run. It is too small to establish a speedup.
+
+Across 40 alternating warm launches per build, the median time to the first populated process list was 166.6 ms in 0.60 and 176.1 ms in 0.59. The 95th percentiles were 368.6 and 435.5 ms. Opening Details for the first time had a higher 95th percentile in 0.60 at 209.6 ms versus 128.6 ms. Both builds loaded 31 modules. Launch times varied substantially.
+
+The build passed 198 regular tests. A separate live counter test read both sources. Windows checks covered chart inspection, live updates, both themes, all 13 sidebar pages, 1,120 live resize checks, menus and process list repainting.
 
 ## Expanded CPU charts and faster grid drawing in 0.59
 

@@ -770,22 +770,27 @@ public static class PulseSmoke {
     }
     // Compare the same live grid modes in two standalone processes. Force
     // equally many full repaints on both UI threads, alternating order.
-    public static void GridCost(string exe,string baseline,int frames,int seconds){
+    public static void GridCost(string exe,string baseline,int frames,int seconds,bool throughput=false){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
             using(var current=new Meter())
             using(var prior=new Meter()){
                 var apps=new[]{current,prior};
                 foreach(var a in apps){
+                    if(throughput){
+                        a.Open(a==current?exe:baseline,true,false,null,true);
+                        continue;
+                    }
                     a.Open(a==current?exe:baseline,true,true);
                     Options(a.Window,48,'k');
                     Check((Options(a.Window,48)&8)!=0,"enable kernel traces");
                 }
                 Thread.Sleep(2600);
                 foreach(bool physical in new[]{false,true}){
-                    string mode=physical?"Physical":"Logical";
+                    if(throughput && physical)break;
+                    string mode=throughput?"Disk and network":physical?"Physical":"Logical";
                     if(physical && System.Array.Exists(apps,a=>(Options(a.Window,2111)&3)!=0))break;
-                    foreach(var a in apps){
+                    if(!throughput)foreach(var a in apps){
                         if(physical)Options(a.Window,2111,'c');
                         Check(((Options(a.Window,2111)&8)!=0)==physical,"chart mode");
                     }
@@ -2770,6 +2775,15 @@ public static class PulseSmoke {
             }
         }finally{SetThreadDpiAwarenessContext(context);}
     }
+    static int TrafficStatus(IntPtr w,int dpi) {
+        using(var b=Painted(w)){
+            int hash=17;
+            for(int y=10*dpi/96;y<37*dpi/96;y++)
+                for(int x=b.Width-137*dpi/96;x<b.Width-72*dpi/96;x++)
+                    hash=unchecked(hash*31+b.GetPixel(x,y).ToArgb());
+            return hash;
+        }
+    }
     public static void TestThroughput(string exe,string image,int seconds){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
@@ -2787,11 +2801,39 @@ public static class PulseSmoke {
                     app.End("Disk and network");
                 }
                 Capture(w,image);
+                Action<string> shot=label=>{
+                    Thread.Sleep(150);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,label+".png"));
+                };
+                Rectangle box;Check(GetClientRect(w,out box),"throughput client");
+                int live=TrafficStatus(w,dpi);
+                int step=(box.Height-126*dpi/96)/2;
+                int x=box.Width-32*dpi/96-(box.Width-250*dpi/96)/4;
+                Send(w,0x201,1,((95*dpi/96+step/2)<<16)|x);
+                Wait(()=>TrafficStatus(w,dpi)!=live,"inspect disk time");
+                Thread.Sleep(1150);
+                Check(TrafficStatus(w,dpi)!=live,"inspection survives sampling");
+                shot("marker");
+                Send(w,0x201,1,((24*dpi/96)<<16)|(box.Width-93*dpi/96));
+                Wait(()=>TrafficStatus(w,dpi)==live,"live link");
+                Post(back,0x100,0x26,1);
+                Wait(()=>TrafficStatus(w,dpi)!=live,"inspect earlier sample");
+                Post(back,0x100,0x28,1);
+                Post(back,0x100,0x23,1);
+                Wait(()=>TrafficStatus(w,dpi)==live,"End restores live");
+                Post(back,0x100,0x32,1);
+                Wait(()=>TrafficStatus(w,dpi)!=live,"jump to write peak");
                 Check(SetWindowPos(w,IntPtr.Zero,0,0,485*dpi/96,340*dpi/96,0x16),"resize throughput");
                 if((Options(w,29)&3)==0)SwitchTheme(w);
                 Thread.Sleep(140);
-                Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                shot("small-marker");
+                int pinned=TrafficStatus(w,dpi);
+                Post(back,0x100,0x23,1);
+                Wait(()=>TrafficStatus(w,dpi)!=pinned,"unpin at minimum size");
+                shot("small");
                 Rectangle r;Check(GetClientRect(w,out r),"monitor client");
+                Send(w,0x201,1,(((95*dpi/96+(r.Height-126*dpi/96)/4-3*dpi/96))<<16)|(66*dpi/96));
+                Wait(()=>TrafficStatus(w,dpi)==pinned,"jump to read peak from legend");
                 Action<int> nav=(offset)=>Send(w,0x201,1,((73*dpi/96)<<16)|(r.Width-offset*dpi/96));
                 nav(80);
                 Check((Options(w,92)&8)==0,"overview link");
@@ -2813,7 +2855,15 @@ public static class PulseSmoke {
                 // Menu dismissal can precede command dispatch and WM_SIZE.
                 Wait(()=>!IsWindowVisible(list)&&ActivePage(w,108),"open throughput from table");
                 Check((Options(w,92)&8)!=0,"throughput mode after opening from table");
-                Console.WriteLine("PASS direct throughput, live updates, themes, resize, minimize, CPU charts, return and menu navigation");
+                Thread.Sleep(6500);
+                shot("page");
+                live=TrafficStatus(w,dpi);
+                Post(w,0x100,0x31,1);
+                Wait(()=>TrafficStatus(w,dpi)!=live,"inspect inline disk peak");
+                shot("page-marker");
+                Post(w,0x100,0x74,1);
+                Wait(()=>TrafficStatus(w,dpi)==live,"F5 clears inspection and recovers live rates");
+                Console.WriteLine("PASS throughput, shared marker, live link, stepping, peaks, End, F5, themes, resize, minimize, CPU charts, return and sidebar navigation");
             }
         }finally{SetThreadDpiAwarenessContext(context);}
     }

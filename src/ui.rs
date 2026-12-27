@@ -1760,6 +1760,7 @@ impl App {
                         || self.spike_hit(pt).is_some()
                         || self.over_memory_view(pt)
                         || self.over_traffic(pt)
+                        || self.traffic_marker(pt).is_some()
                         || self.over_processors(pt)
                         || self.processor_switch(pt)
                         || self.processor_marker(pt).is_some()
@@ -1819,6 +1820,11 @@ impl App {
                     self.command(MEMORY_VIEW);
                 } else if self.over_traffic(pt) {
                     self.command(TRAFFIC);
+                } else if let Some(marker) = self.traffic_marker(pt) {
+                    if let Some(charts) = self.traffic_mut() {
+                        charts.marker = marker;
+                        InvalidateRect(self.h, null(), 0);
+                    }
                 } else if self.over_processors(pt) {
                     self.command(
                         if self
@@ -2537,6 +2543,23 @@ impl App {
             {
                 if msg.lParam & (1 << 30) == 0 {
                     self.command(GROUP_CORES);
+                }
+            } else if !ctrl
+                && matches!(key, VK_UP | VK_DOWN | VK_END | VK_1..=VK_4)
+                && self.system_history().is_some_and(|s| s.traffic.is_some())
+            {
+                if let Some(charts) = self.traffic_mut() {
+                    match key {
+                        VK_END => charts.marker = None,
+                        VK_UP | VK_DOWN => charts.seek(key == VK_DOWN),
+                        _ => {
+                            let n = (key - VK_1) as usize;
+                            if let Some((at, _)) = charts.peak(n / 2, n % 2) {
+                                charts.marker = Some(at);
+                            }
+                        }
+                    }
+                    InvalidateRect(self.h, null(), 0);
                 }
             } else if matches!(key, VK_UP | VK_DOWN | VK_END) && grid.is_some_and(|g| g.expanded) {
                 if let Some(charts) = self.processor_charts_mut() {

@@ -92,48 +92,13 @@ pub struct History {
 }
 impl History {
     pub fn span(&self) -> f64 {
-        match (self.frames.front(), self.frames.back()) {
-            (Some((first, _)), Some((last, _))) => last
-                .saturating_duration_since(*first)
-                .as_secs_f64()
-                .clamp(5., 60.),
-            _ => 5.,
-        }
+        super::timeline::span(&self.frames)
     }
     pub fn near(&self, fraction: f64) -> Option<Instant> {
-        let now = self.frames.back()?.0;
-        let age = (1. - fraction.clamp(0., 1.)) * self.span();
-        self.frames
-            .iter()
-            .map(|(at, _)| {
-                (
-                    *at,
-                    (now.saturating_duration_since(*at).as_secs_f64() - age).abs(),
-                )
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .filter(|(_, diff)| *diff < 1.5)
-            .map(|p| p.0)
+        super::timeline::near(&self.frames, fraction, |_| true)
     }
     pub fn seek(&mut self, newer: bool) {
-        let Some((now, _)) = self.frames.back() else {
-            return;
-        };
-        let at = self.marker.unwrap_or(*now);
-        self.marker = if newer {
-            self.frames
-                .iter()
-                .find(|f| f.0 > at)
-                .map(|f| f.0)
-                .filter(|t| t < now)
-        } else {
-            self.frames
-                .iter()
-                .rev()
-                .find(|f| f.0 < at)
-                .map(|f| f.0)
-                .or(self.marker)
-        };
+        self.marker = super::timeline::seek(&self.frames, self.marker, newer, |_| true);
     }
     pub fn busiest(&self) -> Option<(usize, f32)> {
         let (_, values) = self.frames.back()?;
