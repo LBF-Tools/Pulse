@@ -3,6 +3,7 @@ use super::*;
 pub(super) enum Page {
     Image(Box<image_info::ImageInfo>),
     Threads(Box<threads::Inspector>),
+    Family(Box<family::Family>),
     Windows(Box<window_list::Windows>),
     Apps(Box<app_history::History>),
     Users(Box<users::Users>),
@@ -110,7 +111,9 @@ impl App {
         self.notice = None;
         SetWindowTextW(
             self.h,
-            if self.threads().is_some() {
+            if self.family().is_some() {
+                w!("Pulse — Family usage")
+            } else if self.threads().is_some() {
                 w!("Pulse — Threads and waits")
             } else if self.windows().is_some() {
                 w!("Pulse — Windows")
@@ -148,6 +151,9 @@ impl App {
         let Some(saved) = self.panel.take() else {
             return;
         };
+        if matches!(saved.page, Page::Family(_)) && !self.live_columns.io() {
+            let _ = self.workers.control.send(Control::Io(false));
+        }
         if self.manual_table() {
             self.schedule();
         } else {

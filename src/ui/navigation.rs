@@ -44,6 +44,7 @@ impl App {
         use panel::Page;
         let command = if let Some(panel) = &self.panel {
             match &panel.page {
+                Page::Family(_) => return Some(self.process_page()),
                 Page::Windows(_) => WINDOWS,
                 Page::Apps(_) => APP_HISTORY,
                 Page::History(_) => SPIKES,
@@ -70,16 +71,19 @@ impl App {
         } else if self.review.is_some() {
             RECENT
         } else {
-            return Some(match self.view.filter.as_str() {
-                "is:hung" => NAV_FIRST + 1,
-                "is:pinned" => PINNED,
-                _ => NAV_FIRST,
-            });
+            return Some(self.process_page());
         };
         ITEMS
             .iter()
             .position(|item| item.2 == command)
             .map(|i| NAV_FIRST + i)
+    }
+    fn process_page(&self) -> usize {
+        match self.view.filter.as_str() {
+            "is:hung" => NAV_FIRST + 1,
+            "is:pinned" => PINNED,
+            _ => NAV_FIRST,
+        }
     }
     pub(super) unsafe fn refresh_pin_count(&self) {
         self.update_control_style();

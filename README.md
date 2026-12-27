@@ -1,4 +1,4 @@
-# Pulse 0.48
+# Pulse 0.49
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -23,6 +23,10 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | Up / Down, Home / End with sidebar focus | Move between destinations. Enter or Space opens the focused page. |
 | Ctrl+P on a process | Pin or unpin this process instance |
 | Ctrl+W on a process | Open Threads and waits |
+| Ctrl+Shift+T on a process | Open Family usage to monitor the selected process and its descendants |
+| Left / Right in Family usage | Rank by CPU, working set, read I/O or write I/O |
+| Enter or double-click in Family usage | Reveal the selected member in Tree |
+| Esc or Ctrl+Shift+T in Family usage | Restore the previous process view |
 | Ctrl+Shift+W on a process | Show windows belonging to this process instance |
 | Ctrl+W on the Windows page | Review a request to close the selected window |
 | Space in Threads and waits | Switch between all inspected threads and waiting threads |
@@ -400,6 +404,24 @@ Right-click a process and choose **Show in tree** to reveal it with its ancestor
 
 Windows can recycle process IDs. The `parent:` rule compares the reported number, which can refer to an exited process. **Go to parent** requires a matching live PID with a known creation time strictly earlier than the child’s. Pulse rechecks the parent identity when the menu closes.
 
+## Monitoring a process family
+
+Select a live process and press **Ctrl+Shift+T**, or right-click it and choose **Family usage**. For a browser or development tool with several workers, start from its parent process. The count includes the original process, labeled **ROOT**. Search filters, collapsed branches and application groups do not limit membership. New descendants join as Pulse observes them.
+
+Select one of the four totals or a numeric column heading to rank the members from highest to lowest. The small graphs show up to 60 seconds of readings since opening the view. Each graph scales independently. Use the arrow keys, Page Up / Page Down, Home / End or mouse wheel to move through the list. The footer identifies the selected member and its parent. **Enter**, a double-click or **Show in tree** reveals the selected member in the main process tree.
+
+**Close ×** or **Esc** restores the original process view, filter and selection when available. The collapsible sidebar stays available throughout. **F5** requests a fresh reading. If you enter from Manual, the monitor uses Auto while open and returns to Manual with the latest readings. For an older Manual snapshot, press **F5** in the table before opening the monitor.
+
+| Reading | How to interpret it |
+| --- | --- |
+| CPU | Sum of current process percentages, using the same machine-wide scale as the process table |
+| Working set | Combined resident memory. Pages shared between processes can count multiple times. |
+| Read I/O and Write I/O | Combined transfer rates, including file, network and device activity. Allow two samples for a new rate. |
+| ≥ | Only part of the total was available. Pulse leaves a gap in the corresponding graph. |
+| — | No verified reading for that metric |
+
+Pulse follows the original PID and creation time. It includes a child only when the reported parent is present and started earlier. A child of a missing intermediate parent cannot be linked. If the root exits, Pulse stops showing totals. A new process with the same PID cannot take its place.
+
 ## Inspecting a process
 
 Choose **Details**, **Manage windows** or **End process** from the process menu. Close the details panel with its × or press Enter again on the selected process. A menu command is canceled if the selected process changes or disappears while the menu is open. An application group offers only expand or collapse. Select an individual member to inspect its file or manage its window.
@@ -539,6 +561,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\windows.ps1 -Capture -Seconds 20
 .\tools\launch.ps1 -Capture
 .\tools\tree.ps1 -Capture
+.\tools\family.ps1 -Capture
 .\tools\export.ps1
 .\tools\navigation.ps1 -Capture
 .\tools\users.ps1 -Capture
@@ -576,6 +599,29 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Family usage in 0.49
+
+[Family usage](artifacts/pulse.family.png) · [Compact sidebar](artifacts/pulse.family.compact.png) · [Light theme](artifacts/pulse.family.small.png) · [Instructions](#monitoring-a-process-family) · [Verification log](artifacts/v0.49.0/verification.txt)
+
+The monitor builds a parent index from the full process snapshot only while open. It walks the descendants iteratively, so even a long chain does not use a recursive call per child. It reuses the process sampler, enables I/O rates if needed and restores the table’s I/O setting when closed. A bounded in-memory history is discarded when the view closes. Minimizing or locking Windows clears the graphs.
+
+### Local verification on 2026-12-23
+
+The Windows test launched a parent, a worker and a grandchild that generated local I/O. Filtering to just the parent still produced a three-member family. Pulse detected a fourth process as it joined. The test covered metric selection, sidebar resizing, both themes, returning to the filtered selection, jumping to Tree and returning to Manual after the parent exited. Pulse refused a jump after the exit.
+
+Formatting, Clippy and 164 Rust tests passed. Thirteen optional tests were skipped. The new tests cover nested totals, recycled PIDs, unknown links, missing readings, selection after reordering, history limits and a 5,000-process chain. The process-table, CSV export and process-tree action checks passed, as did all 13 sidebar destinations and 1,120 immediate resize checks.
+
+The portable executable is 1,008 KiB, up 26.5 KiB. Across 40 alternating warm launches per build, the median time to a populated table was 77.1 ms for 0.49 and 75.3 ms for 0.48. The 95th percentiles were 95.0 and 91.2 ms. First search after the table appeared took a median 13.6 and 14.4 ms respectively. Both builds loaded 31 modules. The optional libraries checked by the script stayed unloaded at startup.
+
+With the four-member test family open, the packaged build used 2.08 ms of CPU time per second on Auto and 11.46 ms/s with a fixed one-second interval. Both 30-second runs ended at 3.79 MiB of private memory. An earlier fixed-rate run measured 10.93 ms/s and 3.86 MiB. The test generates file transfers in one grandchild. These figures are for Pulse itself, excluding the fixture processes. The row count printed by the performance tool refers to the one filtered process in the underlying table.
+
+With the default process table open, two 25-second Auto runs averaged 3.75 ms/s for 0.49 versus 2.19 ms/s for 0.48. Two 35-second runs averaged 2.24 versus 2.68 ms/s. Across 120 seconds per build and 469–492 processes, the time-weighted averages were approximately 2.87 and 2.47 ms/s. The ordering changed between comparisons, so these runs cannot establish a consistent regression or improvement. Private memory ranged from 3.71 to 3.96 MiB in 0.49 versus 3.76 to 3.89 MiB in 0.48.
+
+```powershell
+.\tools\family.ps1 -Exe .\dist\Pulse.exe -Auto -Seconds 30
+.\tools\family.ps1 -Exe .\dist\Pulse.exe -Capture -Seconds 30
+```
 
 ## CSV export in 0.48
 

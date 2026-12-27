@@ -97,9 +97,9 @@ public static class PulseSmoke {
                 Check(GetMenuItemCount(menu)==1 && (GetMenuState(menu,26,0)&3)==0,"group menu actions");
             }else{
                 uint treeState=GetMenuState(menu,126,0);
-                Check(GetMenuItemCount(menu)==(treeState==uint.MaxValue?18:19),"process menu actions");
+                Check(GetMenuItemCount(menu)==(treeState==uint.MaxValue?19:20),"process menu actions");
                 if(treeState!=uint.MaxValue&&!actionable)Check((treeState&3)!=0,"tree enabled on a protected row");
-                foreach(uint id in new uint[]{17,24,25,34,37,71,82,87,91,113,114})Check((GetMenuState(menu,id,0)&3)==0,"file or copy action missing");
+                foreach(uint id in new uint[]{17,24,25,34,37,71,82,87,91,113,114,128})Check((GetMenuState(menu,id,0)&3)==0,"file or copy action missing");
                 foreach(uint id in new uint[]{15,16,84,88}){
                     var state=GetMenuState(menu,id,0);
                     Check(state!=uint.MaxValue && ((state&3)==0)==actionable,"incorrect process action availability");
@@ -1753,6 +1753,103 @@ public static class PulseSmoke {
                 child.WaitForExit(3000);
             }
         }
+    }
+    public static void TestFamily(string exe,string fixture,string image,int seconds,bool auto){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var root=Process.Start(new ProcessStartInfo(fixture){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+            }))
+            using(var app=new Meter()){
+                try{
+                    Check(root.StandardOutput.ReadLine()=="ready","nested family ready");
+                    app.Open(exe);
+                    var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                    var query="pid:"+root.Id;
+                    int dpi=(int)GetDpiForWindow(w);
+                    Action select=()=>{
+                        Send(w,0x111,20,0);
+                        SetText(edit,12,0,query);
+                        Wait(()=>Count(list)==1,"filtered to parent");
+                        Post(edit,0x100,0x28,1);
+                        Wait(()=>Selected(list)==0,"select parent");
+                    };
+                    Action<int> expect=count=>Wait(()=>!IsWindowVisible(list)&&Caption(w).Contains("Family usage")&&Caption(w).Contains("PID "+root.Id+" ")&&Caption(w).EndsWith(count+" processes"),"family count "+count);
+                    if(auto){Send(w,6,1,0);SetRate(w,0);}
+                    select();
+                    ChooseRowCommand(w,list,128,'y');
+                    expect(3);
+                    Check(ActivePage(w,100),"family sidebar, no Back");
+                    root.StandardInput.WriteLine("add");
+                    Check(root.StandardOutput.ReadLine()=="added","new child");
+                    Post(w,0x100,0x74,1);
+                    expect(4);
+                    Thread.Sleep(2250);
+                    if(seconds>0){
+                        app.Begin();Thread.Sleep(seconds*1000);app.End("Family usage (4 members, "+(auto?"Auto":"fixed 1 s")+", parent-only source filter)");
+                    }
+                    Capture(w,image);
+                    if(ExpandedNav(w)){
+                        Post(w,0x100,0x75,1);
+                        Wait(()=>!ExpandedNav(w)&&ActivePage(w,100),"collapse sidebar in family");
+                        Post(w,0x100,0x75,1);
+                        Wait(()=>ExpandedNav(w)&&ActivePage(w,100),"expand sidebar in family");
+                    }
+                    Rectangle client;GetClientRect(w,out client);
+                    int rail=(ExpandedNav(w)?174:56)*dpi/96;
+                    int click=(142*dpi/96<<16)|(rail+(client.Width-rail)*5/8);
+                    Send(w,0x201,1,click);Send(w,0x202,0,click);
+                    Check(SetWindowPos(w,IntPtr.Zero,0,0,770*dpi/96,530*dpi/96,0x16),"minimum family size");
+                    Thread.Sleep(130);
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"compact.png"));
+                    if((Options(w,29)&3)==0)SwitchTheme(w);
+                    Thread.Sleep(180);
+                    expect(4);
+                    Check(!ExpandedNav(w)&&ActivePage(w,100),"collapsed family sidebar");
+                    if(!String.IsNullOrEmpty(image))Capture(w,System.IO.Path.ChangeExtension(image,"small.png"));
+                    Post(w,0x100,27,0);
+                    Wait(()=>IsWindowVisible(list)&&Count(list)==1&&Selected(list)==0&&SearchText(edit)==query,"restore filtered parent");
+                    ChooseRowCommand(w,list,128,'y');
+                    expect(4);
+                    Post(w,0x100,0x27,1);
+                    Post(w,0x100,0x23,1);
+                    Post(w,0x100,13,1);
+                    Wait(()=>IsWindowVisible(list)&&SearchText(edit)==""&&Selected(list)>=0&&Send(GetDlgItem(w,21),0xf0,0,0).ToInt32()==1,"member to Tree");
+                    select();
+                    SetRate(w,3);
+                    ChooseRowCommand(w,list,128,'y');
+                    expect(4);
+                    root.StandardInput.Close();
+                    Check(root.WaitForExit(5500),"fixture shutdown");
+                    Post(w,0x100,0x74,1);
+                    Wait(()=>Caption(w).EndsWith("Unavailable"),"detect root exit");
+                    Post(w,0x100,13,1);
+                    Send(w,0,0,0);
+                    Check(!IsWindowVisible(list),"stale member jump");
+                    Post(w,0x100,27,0);
+                    Wait(()=>IsWindowVisible(list)&&Count(list)==0&&SearchText(edit)==query&&Send(GetDlgItem(w,19),0x147,0,0).ToInt32()==3,"return to Manual after exit");
+                    SetRate(w,1);
+                    SetText(edit,12,0,"pid:"+app.Id);
+                    Wait(()=>Count(list)==1,"select Pulse after exit");
+                    Post(edit,0x100,0x28,1);
+                    Wait(()=>Selected(list)==0,"self selection");
+                    ChooseRowCommand(w,list,128,'y');
+                    Wait(()=>Caption(w).Contains("Family usage"),"self monitoring");
+                    GetClientRect(w,out client);
+                    int close=(75*dpi/96<<16)|(client.Width-50*dpi/96);
+                    Send(w,0x201,1,close);Send(w,0x202,0,close);
+                    Wait(()=>IsWindowVisible(list)&&Count(list)==1&&Selected(list)==0,"Close restores process selection");
+                    ChooseRowCommand(w,list,128,'y');
+                    Wait(()=>Caption(w).Contains("Family usage"),"reopen family");
+                    Send(w,0x111,105,0);
+                    Wait(()=>ActivePage(w,105)&&IsWindowVisible(list),"navigate directly to Recent exits");
+                    Console.WriteLine("Family usage passed | persistent sidebar | root-only filter | grandchild | live 3 to 4 | rank by card | themes and minimum width | selection restore | jump to Tree | root exit | Manual restore");
+                }finally{
+                    if(!root.HasExited)root.StandardInput.Close();
+                    root.WaitForExit(6000);
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
     }
     public static void TestEndTree(string exe,string fixture,string image){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));

@@ -1,6 +1,7 @@
 use super::*;
 mod app_history_view;
 mod catalog;
+mod family_view;
 mod files;
 mod network;
 mod performance;
@@ -1107,6 +1108,8 @@ impl App {
             }
             if let Some(watch) = watch {
                 canvas.monitor(watch);
+            } else if let Some(view) = self.family() {
+                canvas.family_view(view);
             } else if let Some(view) = self.threads() {
                 canvas.thread_view(view);
             } else if let Some(view) = self.windows() {

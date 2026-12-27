@@ -263,6 +263,7 @@ impl App {
             popup.add(SCHEDULING, "CPU &scheduling…\tCtrl+Shift+P", action);
             popup.add(NETWORK, "&Network\tCtrl+N", file);
             popup.add(WATCH, "&Watch process\tCtrl+Enter", file);
+            popup.add(FAMILY, "Famil&y usage\tCtrl+Shift+T", file);
             popup.add(SHOW_TREE, "Show in &tree\tCtrl+T", !self.stale());
             popup.add(
                 PARENT,
@@ -777,7 +778,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
                 )
             }),
             app.threads().is_some(),
-            app.users().is_some(),
+            app.users().is_some() || app.family().is_some(),
             app.windows().map(|v| {
                 (
                     window_list::selected(app),

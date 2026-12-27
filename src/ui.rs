@@ -27,6 +27,7 @@ mod columns;
 use columns::{Columns, HEADINGS};
 mod exits;
 mod export;
+mod family;
 mod files;
 mod focus;
 mod icons;
@@ -72,6 +73,7 @@ const FILE_SECURITY: usize = 124;
 const COPY_HASH: usize = 125;
 const END_TREE: usize = 126;
 const EXPORT: usize = 127;
+const FAMILY: usize = 128;
 const RATES: [&str; 4] = ["Auto refresh", "Every 1 s", "Every 5 s", "Manual · F5"];
 const LIST: usize = 20;
 const TREE: usize = 21;
@@ -725,6 +727,7 @@ impl App {
         }
         if self.panel.is_some() {
             self.update_users(&s);
+            self.update_family(&s);
         }
         if let Some(old) = self.view.snap.replace(s) {
             *self.workers.spare.lock().unwrap() = old.rows;
@@ -1150,6 +1153,11 @@ impl App {
         if self.panel.is_some() {
             match id {
                 BACK => return self.close_panel(),
+                FAMILY if self.family().is_some() => return self.close_panel(),
+                PERF_REFRESH if self.family().is_some() => {
+                    self.family_key(VK_F5);
+                    return;
+                }
                 THREADS if self.threads().is_some() => return self.close_panel(),
                 PERF_REFRESH if self.threads().is_some() => return self.refresh_threads(),
                 SEARCH | CLEAR | PERF_REFRESH | SHOW_TREE | SWITCH_WINDOW | CLEAR_OWNER
@@ -1262,6 +1270,7 @@ impl App {
                 }
             }
             THREADS => self.show_threads(),
+            FAMILY => self.show_family(),
             WINDOWS => self.show_windows(None),
             APP_HISTORY => self.show_app_history(),
             USERS => self.show_users(),
@@ -1432,6 +1441,9 @@ impl App {
             self.paused = pause;
             if pause {
                 self.hide_command();
+                if let Some(panel::Page::Family(v)) = self.panel.as_mut().map(|p| &mut p.page) {
+                    v.history.clear();
+                }
             }
             self.thread_pause(pause);
             self.pause_windows(pause);
@@ -1641,7 +1653,9 @@ impl App {
                     return Some(0);
                 }
                 if self.panel.is_some() {
-                    if self.threads().is_some() {
+                    if self.family().is_some() {
+                        self.family_click(pt, m == WM_LBUTTONDBLCLK);
+                    } else if self.threads().is_some() {
                         self.thread_click(pt);
                     } else if self.windows().is_some() {
                         self.window_click(pt, m == WM_LBUTTONDBLCLK);
@@ -1689,6 +1703,12 @@ impl App {
                 }
             }
             WM_DROPFILES => self.drop_file(w as _),
+            WM_MOUSEWHEEL if self.family().is_some() => {
+                let delta = (w >> 16) as i16;
+                if delta != 0 {
+                    self.family_key(if delta > 0 { VK_UP } else { VK_DOWN });
+                }
+            }
             WM_MOUSEWHEEL if self.threads().is_some() => {
                 let delta = (w >> 16) as i16;
                 if delta != 0 {
@@ -1889,6 +1909,11 @@ impl App {
                             }
                             self.spikes.clear();
                             self.history.clear();
+                            if let Some(panel::Page::Family(v)) =
+                                self.panel.as_mut().map(|p| &mut p.page)
+                            {
+                                v.history.clear();
+                            }
                             self.clear_exits();
                             self.auto_seconds = 1;
                             self.error = true;
@@ -2088,6 +2113,17 @@ impl App {
         }
         if ctrl && key == VK_D {
             self.command(THEME);
+        } else if self.family().is_some() && key != VK_F6 {
+            if ctrl && key == VK_T && GetKeyState(VK_SHIFT as i32) < 0 {
+                if msg.lParam & (1 << 30) == 0 {
+                    self.close_panel();
+                }
+                return true;
+            }
+            if msg.lParam & (1 << 30) != 0 && matches!(key, VK_ESCAPE | VK_RETURN | VK_F5) {
+                return true;
+            }
+            return self.family_key(key);
         } else if self.threads().is_some() {
             if msg.lParam & (1 << 30) != 0 && matches!(key, VK_ESCAPE | VK_F5 | VK_W) {
                 return true;
@@ -2281,7 +2317,13 @@ impl App {
         {
             return true;
         } else if ctrl && key == VK_T && focus == self.list && self.active().is_some() {
-            self.command(SHOW_TREE);
+            if GetKeyState(VK_SHIFT as i32) < 0 {
+                if msg.lParam & (1 << 30) == 0 {
+                    self.command(FAMILY);
+                }
+            } else {
+                self.command(SHOW_TREE);
+            }
         } else if ctrl && key == VK_UP && focus == self.list && self.active().is_some() {
             self.command(PARENT);
         } else if ctrl && key == VK_RETURN && focus == self.list {

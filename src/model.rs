@@ -58,7 +58,7 @@ fn io_rate(old: [u64; 2], new: [u64; 2], elapsed: Duration) -> Option<[u64; 2]> 
     Some([bytes_per_second(0)?, bytes_per_second(1)?])
 }
 
-fn rate_label(value: Option<u64>) -> String {
+pub(crate) fn rate_label(value: Option<u64>) -> String {
     let Some(bytes) = value else {
         return "—".into();
     };
