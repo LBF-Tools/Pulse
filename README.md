@@ -1,32 +1,32 @@
-# Pulse 0.20.0
+# Pulse 0.21.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## CPU history in 0.20
+## File users and Auto refresh in 0.21
 
-Pulse uses the existing snapshots and timestamps. A single pass through the rows keeps five candidates and copies only the winners into the rolling history. It stores a process identity, a bounded name, CPU share and working set for each winner. Matching a point by its exact timestamp prevents a system-only probe from inheriting a nearby scan's ranking. There is no new background timer, process query or disk log.
+The file lookup takes inspiration from [Argus](https://github.com/Ray-lea/Argus). It uses the existing background worker. The release executable delay-loads the common file dialog and Restart Manager libraries. Each check starts a separate [Restart Manager session](https://learn.microsoft.com/en-us/windows/win32/rstmgr/using-restart-manager-with-a-primary-installer), registers one file, reads the affected applications and ends the session. A result from a previous request cannot replace a newer lookup or reopen a dismissed view.
 
-Run `./tools/spikes.ps1 -Exe ./dist/Pulse.exe -Seconds 20 -Capture` to check navigation, keyboard controls, clearing, theme changes, resizing, restoration after minimizing and a jump into the live tree. The optional measurement includes full process scans while the chart is open. The hidden table retains its previous row count until you leave the chart.
+Run `./tools/files.ps1 -Exe ./dist/Pulse.exe -Capture` to test an exclusively held file with spaces and Unicode in the path. This exercises direct launch, Tree navigation, the native file picker, minimum sizing, theme switching, release, refresh and selection restoration. The second test opens one file in six test processes to exercise the growing result buffer and pagination.
 
-### Local verification on 2026-12-19
+### Local verification on 2026-12-20
 
-This comparison alternated 50 warm launches per build. Two 20-second rounds measured the full process list at a fixed one-second refresh, with launch order reversed for the second round. Both builds ran together with 546–560 rows.
+The startup comparison used 50 alternating warm launches per build. Auto ran twice for 20 seconds with both builds open and launch order reversed. Both builds used foreground Auto with 608–623 processes. The fixed one-second comparison used two 15-second rounds with 618–623 processes. No file lookup was active during these measurements.
 
-| Measurement | 0.19 | 0.20 |
+| Measurement | 0.20 | 0.21 |
 | --- | ---: | ---: |
-| Median time to populated list | 104.7 ms | 102.0 ms |
-| 95th percentile time to populated list | 363.0 ms | 209.3 ms |
-| Median time from launch through first search | 127.6 ms | 123.1 ms |
-| Mean CPU time per second | 16.71 ms | 17.96 ms |
-| Mean private memory | 4.11 MiB | 4.18 MiB |
-| Executable size | 532.5 KiB | 555.5 KiB |
+| Median time to populated list | 79.1 ms | 79.6 ms |
+| 95th percentile time to populated list | 133.2 ms | 185.4 ms |
+| Median launch through first search | 97.4 ms | 97.4 ms |
+| Mean CPU time per second in Auto | 8.58 ms | 8.59 ms |
+| Mean private memory in Auto | 4.10 MiB | 4.32 MiB |
+| Mean CPU time per second at fixed 1 s | 20.79 ms | 21.34 ms |
+| Mean private memory at fixed 1 s | 4.42 MiB | 4.57 MiB |
+| Executable size | 555.5 KiB | 588 KiB |
 
-The paired CPU readings for 0.20 were 20.30 and 15.61 ms/s. The baseline measured 16.26 and 17.16 ms/s. The direction changed between rounds, and both builds exceeded the 5 ms/s goal. Load and scheduling varied during the comparison.
+The CPU difference between the two Auto runs changed direction. Both averages exceeded the 5 ms/s target. The final build had a similar median and a higher 95th percentile. A separate 50-launch run before the last file-label fix also showed a higher 95th percentile (117.9 vs 97.8 ms), with medians of 66.6 and 67.4 ms respectively. The cause of the slower tail remains unverified.
 
-To separate the costs, run `cargo test --release --locked --offline profile_view -- --ignored --nocapture` for the synthetic model and `cargo test --release --locked --offline compare_collectors -- --ignored --nocapture` for the Windows providers. In this run the history update took 0.59 µs for 300 synthetic rows, 1.47 µs for 1,000 and 6.51 µs for 5,000. These are elapsed times per sample, measured separately from collection and painting.
+A deterministic simulation of steady 70% CPU with no input or memory pressure triggered 21 full scans in 61 probes, including the initial baseline. The 0.20 policy would scan on all 61. Replaying a variable workload recorded on this desktop produced 75 scans from 91 probes in both versions. User interaction and changes in load still take priority. Run `cargo test --locked --offline replay_load -- --ignored --nocapture` with a trace from `./tools/record-load.ps1` to compare policies on the same input.
 
-On a desktop with roughly 600 processes, the native Windows query alone averaged 15.19 ms of calling-thread CPU per scan. The complete native read and parse averaged 15.34 ms. Parsing the same buffer took 0.021 ms of wall time. Each case ran 108 times in rotating batches. The query alone exceeded the one-second mode's CPU budget on this machine.
+All 68 regular tests passed, including a real exclusive-file check and a Windows shell drop test with Unicode and multiple paths. The packaged app passed the native picker, six shared owners, paging, refresh, Tree jump and return checks. When an application has a blank file description, Pulse substitutes a label based on the Windows application type. The CPU and memory measurements preceded this final display adjustment.
 
-With CPU history open and full scans continuing every second, a separate 20-second run used 21.85 ms of CPU time per second and 4.22 MiB of private memory. The system was under variable load, so this figure cannot isolate the cost of drawing the chart.
-
-All 60 regular tests passed. Windows checks covered CPU history, Recent exits, live graphs, themes, sorting, filters, process selection, Tree, Apps, System monitor and logical processors. All 952 immediate and 952 delayed resize comparisons matched.
+The Windows regression checks covered the main list, Tree, Apps, CPU history, Recent exits, process Watch, System monitor and logical processors. All 952 immediate and 952 delayed control image comparisons matched during resizing.
