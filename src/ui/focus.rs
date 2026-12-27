@@ -355,6 +355,10 @@ impl App {
     }
 
     pub(super) unsafe fn leave_watch(&mut self) {
+        self.dismiss_watch(true);
+    }
+
+    pub(super) unsafe fn dismiss_watch(&mut self, resume: bool) {
         let Some(w) = self.watch.take() else {
             return;
         };
@@ -377,9 +381,11 @@ impl App {
             ShowWindow(child, SW_SHOWNA);
         }
         self.nav_visibility();
-        self.schedule();
+        if resume {
+            self.schedule();
+        }
         self.restore_list(w.selection, w.anchor, w.focus == self.edit);
-        if !w.compact && !self.manual_table() {
+        if resume && !w.compact && !self.manual_table() {
             let _ = self.workers.control.send(Control::Refresh);
         }
     }

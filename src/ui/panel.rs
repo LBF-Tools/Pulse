@@ -147,6 +147,10 @@ impl App {
     }
 
     pub(super) unsafe fn close_panel(&mut self) {
+        self.dismiss_panel(true);
+    }
+
+    pub(super) unsafe fn dismiss_panel(&mut self, resume: bool) {
         self.hide_command();
         let Some(saved) = self.panel.take() else {
             return;
@@ -154,10 +158,12 @@ impl App {
         if matches!(saved.page, Page::Family(_)) && !self.live_columns.io() {
             let _ = self.workers.control.send(Control::Io(false));
         }
-        if self.manual_table() {
-            self.schedule();
-        } else {
-            self.sync_window_checks();
+        if resume {
+            if self.manual_table() {
+                self.schedule();
+            } else {
+                self.sync_window_checks();
+            }
         }
         if saved.rebuild_on_return {
             self.view.rebuild();
@@ -181,7 +187,7 @@ impl App {
             self.update_control_style();
             self.notice = None;
         }
-        if saved.page.independent() && !self.manual_table() {
+        if resume && saved.page.independent() && !self.manual_table() {
             self.schedule();
             let _ = self.workers.control.send(Control::Refresh);
         }

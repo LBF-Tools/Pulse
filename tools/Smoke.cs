@@ -1055,6 +1055,107 @@ public static class PulseSmoke {
         Rectangle r;
         return IsWindowVisible(GetDlgItem(w,100))&&GetClientRect(GetDlgItem(w,100),out r)&&r.Width>80*GetDpiForWindow(w)/96;
     }
+    public static void PageCost(string exe,string label){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;
+                Action<int> page=id=>{
+                    Send(GetDlgItem(w,id),0xf5,0,0);
+                    Wait(()=>ActivePage(w,id),"open page "+id);
+                };
+                Send(w,6,1,0);
+                SetRate(w,0);
+                Thread.Sleep(500);
+                page(110);
+                Thread.Sleep(300);
+                app.Begin();
+                for(int i=0;i<12;i++){
+                    page(i%2==0?106:110);
+                    Thread.Sleep(245);
+                }
+                app.End(label+" 12 page switches");
+                page(100);
+                Check(IsWindowVisible(GetDlgItem(w,11)),"list not restored");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
+    public static void TestSampling(string exe,string fixture,bool baseline){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            Func<Process> launch=()=>Process.Start(new ProcessStartInfo(fixture,"child"){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true
+            });
+            using(var app=new Meter()){
+                app.Open(exe);
+                var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                Action<int> page=id=>{
+                    Send(GetDlgItem(w,id),0xf5,0,0);
+                    Wait(()=>ActivePage(w,id),"switch to "+id);
+                };
+                Action refresh=()=>Post(edit,0x100,0x74,1);
+                // Use Manual to examine the exact last snapshot on return.
+                // All intermediate pages already have their own data sources.
+                SetRate(w,3);
+                page(110);
+                Thread.Sleep(850);
+                using(var child=launch()){
+                    try{
+                        var t=Stopwatch.StartNew();
+                        foreach(int id in new[]{111,106,103,110,111}){
+                            page(id);Thread.Sleep(250);
+                        }
+                        page(100);
+                        SetText(edit,12,0,"pid:"+child.Id);
+                        Check(t.ElapsedMilliseconds<3700,"navigation overlapped the regular 5 s sample");
+                        int found=Count(list);
+                        Console.WriteLine("Five page changes in {0} ms | new fixture in hidden snapshot: {1}",t.ElapsedMilliseconds,found!=0);
+                        if(!baseline)Check(found==0,"switching background pages triggered a process scan");
+                        refresh();
+                        Wait(()=>Count(list)==1,"F5 after background page switches");
+                        SetText(edit,12,0,"");
+                    }finally{child.StandardInput.Close();child.WaitForExit(3000);}
+                }
+                Send(w,6,1,0);
+                SetRate(w,0);
+                Thread.Sleep(1550);
+                var fast=StatusPixels(w);
+                bool observed=false;
+                for(int attempt=0;attempt<(baseline?1:3)&&!observed;attempt++){
+                    var t=Stopwatch.StartNew();
+                    while(AutoFooter(w,fast)!=Footer.Slower&&t.ElapsedMilliseconds<18000)Thread.Sleep(60);
+                    Check(AutoFooter(w,fast)==Footer.Slower,"Auto did not reach a slower interval");
+                    using(var child=launch()){
+                        try{
+                            SetText(edit,12,0,"pid:"+child.Id);
+                            Thread.Sleep(90);
+                            int graph=GraphPixels(w);
+                            t.Restart();
+                            while(t.ElapsedMilliseconds<1750&&Count(list)==0){
+                                Thread.Sleep(75);
+                                if(GraphPixels(w)==graph)continue;
+                                Send(w,0,0,0);
+                                if(Count(list)==0)observed=true;
+                                break;
+                            }
+                            Console.WriteLine("Graph advanced while new PID still absent: {0} ({1} ms)",observed,t.ElapsedMilliseconds);
+                            refresh();
+                            Wait(()=>Count(list)==1,"F5 must collect new PID");
+                            SetText(edit,12,0,"");
+                        }finally{child.StandardInput.Close();child.WaitForExit(3000);}
+                    }
+                }
+                if(!baseline)Check(observed,"no graph update between scans");
+                SetRate(w,3);
+                Thread.Sleep(200);
+                int held=GraphPixels(w);
+                Thread.Sleep(1250);
+                Check(held==GraphPixels(w),"Manual chart moved");
+                Console.WriteLine("Manual chart held | F5 collected both fixtures");
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
     public static void TestNavigation(string exe,string image){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
@@ -3454,13 +3555,18 @@ public static class PulseSmoke {
                 CheckMenu(w,list,true,false,false);
                 SetText(edit,12,0,"");
                 Check(Send(list,0x100c,-1,2).ToInt32()>=0,"group selection survives clearing search");
-                int groupIndex=Selected(list);
+                // An unrelated process can start or exit above the group. Identify
+                // the member by its process-only control and verify the actual
+                // group after narrowing the list, instead of saving a row number.
                 Post(list,0x100,0x27,0); // Right opens group
                 Post(list,0x100,0x27,0); // Right enters first child
-                Wait(()=>Selected(list)>groupIndex,"expanded member");
+                Wait(()=>Selected(list)>0&&IsWindowVisible(GetDlgItem(w,113)),"expanded member");
                 Post(list,0x100,0x25,0);
-                Wait(()=>Selected(list)==groupIndex,"return to group header");
+                Wait(()=>Selected(list)>=0&&!IsWindowVisible(GetDlgItem(w,113)),"return to group header");
                 CheckMenu(w,list,true,false,false,footer:true);
+                SetText(edit,12,0,"pulsefixture.exe");
+                Check(Selected(list)==0,"return to the original fixture group");
+                SetText(edit,12,0,"");
                 Post(list,0x100,0x25,0); // collapse
                 Send(GetDlgItem(w,20),0xf5,0,0);
                 Check(Selected(list)<0,"summary cannot turn into a process");

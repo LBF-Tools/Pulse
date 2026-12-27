@@ -185,7 +185,10 @@ impl Canvas<'_> {
         let base = p(49);
         self.fill(left, base, right - left, 1, t.line);
         if !cpu && (a.manual_table() || !a.stale()) {
-            if let Some((free, _)) = a.view.snap.as_ref().and_then(|s| s.ram) {
+            if let Some(free) = a
+                .preview_free
+                .or_else(|| a.view.snap.as_ref()?.ram.map(|m| m.0))
+            {
                 self.label(
                     &format!("{:.1} GiB free", free as f64 / 1073741824.),
                     x,

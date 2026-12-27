@@ -214,6 +214,7 @@ struct App {
     error: bool,
     notice: Option<(String, Instant)>,
     history: Vec<GraphPoint>,
+    preview_free: Option<u64>,
     width: i32,
     height: i32,
 }
@@ -389,6 +390,7 @@ impl App {
             error: false,
             notice: None,
             history: vec![],
+            preview_free: None,
             width: 0,
             height: 0,
         };
@@ -1867,6 +1869,31 @@ impl App {
                     }
                 }
             }
+            PROBE => {
+                let pending = self.workers.probe.lock().unwrap().take();
+                // A preview never changes table timestamps, rates, rankings or
+                // action eligibility. Only the two overview cards need paint.
+                if let Some(probe) = pending.filter(|p| {
+                    self.panel.is_none()
+                        && self.watch.is_none()
+                        && self.process_pace() == Pace::Auto
+                        && !self.stale()
+                        && self.history.last().is_some_and(|last| last.0 < p.point.0)
+                }) {
+                    self.history.retain(|p| {
+                        probe.point.0.saturating_duration_since(p.0) <= Duration::from_secs(60)
+                    });
+                    self.history.push(probe.point);
+                    self.preview_free = Some(probe.free);
+                    let metrics = RECT {
+                        left: self.metric_left(),
+                        top: 0,
+                        right: self.width,
+                        bottom: self.px(OVERVIEW),
+                    };
+                    InvalidateRect(self.h, &metrics, 0);
+                }
+            }
             SAMPLE => {
                 let pending = self.workers.sample.lock().unwrap().take();
                 // A scan already in flight when Manual was selected must
@@ -1890,7 +1917,11 @@ impl App {
                                 1
                             };
                             self.spikes.record(&s, interval);
-                            self.history.extend(between);
+                            if self.preview_free.take().is_some() {
+                                merge_probes(&mut self.history, &between, started);
+                            } else {
+                                self.history.extend(between);
+                            }
                             self.rebuild(Update::Sample(s));
                             self.finish_host_jump(started);
                             checkpoint!("rows");

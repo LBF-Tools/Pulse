@@ -64,6 +64,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.48.0 | Source | CSV export | 1,005,056 | `0e48feac4d28ca8466ad999c3303927ad84781ab98d8ce1a009e9c8833eeefa0` |
 | 0.49.0 | Source | Family usage | 1,032,192 | `c4e9111c429364454927536675d7c273540d2d565e08eee9ae55c6e1a4bed93c` |
 | 0.50.0 | Source | Process menus and list refresh | 1,033,728 | `dbd60b137afd937f59ea4264206fcc9cfd6c6cc4fc6c978fc82607e8abc2b6df` |
+| 0.51.0 | Source | Live overview graphs | 1,035,264 | `e1a0572bd9a8e264fc45a10b941b221aaacff3dfa81259221e97ef0733022c60` |
 
 ## Earliest build evidence
 

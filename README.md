@@ -1,4 +1,4 @@
-# Pulse 0.50
+# Pulse 0.51
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -517,7 +517,7 @@ Without input, Pulse can slow down after three seconds when CPU stays below 15% 
 
 A CPU rise of 12 percentage points, high CPU (60% or more) or a drop of 256 MiB in available memory requests faster scans. A CPU rise of 25 points, crossing into 85% CPU or losing at least 1 GiB of available memory triggers a full scan on that probe regardless of the interval. Missing counters restore one-second sampling. An isolated spike can settle after a follow-up when CPU drops back to within six points of the previous reading. High CPU can also settle after eight seconds within an eight-point range.
 
-The graphs update with each full scan and include the intervening one-second system readings. The latest CPU percentage in the header can therefore cover a shorter interval than the per-process percentages. Process rows still show averages between full scans.
+In foreground Auto mode the two overview graphs update every second, even when the process list refreshes every three or five seconds. The header shows the latest system reading. Process rows still show averages between full scans. A graph update alone cannot refresh a process action or assign a spike to a particular process.
 
 Choose **Every 1 s** to monitor short spikes or when pinning Pulse above another window. Auto can miss a short-lived process or average out an individual CPU spike that barely changes the system total. Choose **Every 5 s** for consistent lower overhead. The fixed modes bypass the extra checks. F5 requests a fresh sample in any mode. The refresh setting lasts until you exit.
 
@@ -563,6 +563,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\tree.ps1 -Capture
 .\tools\family.ps1 -Capture
 .\tools\menus.ps1 -Capture
+.\tools\sampling.ps1
 .\tools\export.ps1
 .\tools\navigation.ps1 -Capture
 .\tools\users.ps1 -Capture
@@ -600,6 +601,34 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Live overview graphs in 0.51
+
+With **Auto refresh** active in the foreground, the CPU and memory cards now update every second on the process list and in Recent exits. When the footer says **Auto · 5 s refresh**, it describes the process rows. Press **F5** for a fresh table. Switching between Windows, Performance, Disk and network, GPU monitor, Services and Startup apps also avoids waking the hidden process list just to change pages.
+
+The sampler reuses the system readings it already takes to decide when to scan. A single pending reading updates only the two cards, including free memory. A graph update keeps the existing process timestamps, action permissions and CPU rankings. The next complete sample fills any gaps in the graph and merges an immediate refresh with the preceding reading. The worker keeps its regular five-second background schedule on pages with their own data sources. Manual still holds the charts on the process table.
+
+### Local verification on 2026-12-23
+
+[Verification log](artifacts/v0.51.0/verification.txt) · [Portable executable](artifacts/v0.51.0/Pulse.exe) · [Source archive](artifacts/v0.51.0/source.zip)
+
+The Windows test started a temporary process while the process list was hidden. It switched pages five times in about 1.4 seconds, then returned to Manual to inspect the last snapshot. The test process had appeared in 0.50. It stayed absent in 0.51 until F5. In a separate Auto check, the graph advanced after 960 ms while the new PID was still absent. The chart held steady in Manual on both versions.
+
+A separate test switched between Performance and Startup apps 12 times in 3.3 seconds. Two runs per version, with the order reversed, averaged 86.34 million worker-thread cycles per second on 0.50 and 3.11 million on 0.51. This 96% drop applies to background work in the switch test. The UI thread still draws each page. Total CPU time during those rapid switches averaged 69.18 and 49.66 ms/s respectively, with considerable variation between runs.
+
+With the process table open, two paired 30-second Auto runs averaged 2.60 ms/s of CPU time on 0.51 and 3.38 ms/s on 0.50. The extra graph updates increased UI work from 3.71 to 5.26 million cycles per second. Private memory ranged from 3.84 to 3.89 MiB on 0.51 and from 3.84 to 4.06 MiB on 0.50. These short measurements cannot establish a consistent overall CPU improvement.
+
+The Windows query still accounts for most of a scan. With 453 processes the separate collection benchmark averaged 5.84 ms for the query alone and 5.93 ms for collecting and sorting. The changes reduce how often Pulse needs that query when switching pages.
+
+Across 50 alternating warm launches per build, the packaged 0.51 reached a populated table in a median 79.9 ms versus 78.1 ms for 0.50. The 95th percentiles were 105.8 and 94.5 ms. An earlier 40-launch comparison favored 0.51 and had more outliers for both versions. The portable build is 1,011 KiB, up 1.5 KiB.
+
+Formatting, Clippy and 167 Rust tests passed. Fourteen optional tests were skipped during the regular run. Windows checks covered all 13 sidebar pages, 1,120 immediate resize checks, both themes, selection and redraws, Manual refresh, CPU history, App history and the standalone monitor.
+
+```powershell
+.\tools\sampling.ps1 -Exe .\dist\Pulse.exe -Baseline .\artifacts\v0.50.0\Pulse.exe
+.\tools\sampling.ps1 -Exe .\dist\Pulse.exe -Baseline .\artifacts\v0.50.0\Pulse.exe -MeasurePages
+.\tools\profile.ps1 -Exe .\dist\Pulse.exe -Adaptive -Baseline .\artifacts\v0.50.0\Pulse.exe -Seconds 30
+```
 
 ## Process menus and list refresh in 0.50
 

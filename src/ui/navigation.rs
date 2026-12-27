@@ -194,18 +194,28 @@ impl App {
             self.system_page(command);
             return;
         }
+        // These destinations schedule their own background pace. Avoid briefly
+        // waking the process list and requesting a full scan on the way there.
+        let resume = !matches!(
+            command,
+            WINDOWS | MONITOR | TRAFFIC | PROCESSORS | GPU | STARTUP_APPS | SERVICES
+        );
         if self.panel.is_some() {
-            self.close_panel();
+            self.dismiss_panel(resume);
         } else if self.review.is_some() {
             self.close_exits();
         } else if self.watch.is_some() {
-            self.leave_watch();
+            self.dismiss_watch(resume);
         }
         match command {
             NAV_FIRST => self.set_search(""),
             id if id == NAV_FIRST + 1 => self.set_search("is:hung"),
             PINNED => self.set_search("is:pinned"),
             _ => self.command(command),
+        }
+        // A monitor can fail to open (for example, GetWindowPlacement failed).
+        if !resume && self.live_table() {
+            self.schedule();
         }
     }
 }

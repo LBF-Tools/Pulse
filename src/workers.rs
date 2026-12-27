@@ -22,6 +22,7 @@ use adaptive::Reading;
 
 pub const SAMPLE: u32 = WM_APP + 1;
 pub const DONE: u32 = WM_APP + 2;
+pub const PROBE: u32 = WM_APP + 4;
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Pace {
     Auto,
@@ -122,6 +123,24 @@ pub struct Sample {
     pub between: Vec<GraphPoint>,
 }
 pub type GraphPoint = (Instant, Option<f64>, Option<f64>);
+
+pub struct Probe {
+    pub point: GraphPoint,
+    pub free: u64,
+}
+
+// Full packets retain every intervening probe. Replace the visible preview
+// with that sequence, including any points missed by a busy UI. graph_cpu
+// may have merged a probe less than 50 ms before an input-triggered scan.
+pub fn merge_probes(history: &mut Vec<GraphPoint>, between: &[GraphPoint], started: Instant) {
+    let first = between.first().map_or(started, |p| p.0);
+    while history.last().is_some_and(|p| {
+        p.0 >= first || started.saturating_duration_since(p.0) < Duration::from_millis(50)
+    }) {
+        history.pop();
+    }
+    history.extend_from_slice(between);
+}
 pub fn memory_percent(ram: Option<(u64, u64)>) -> Option<f64> {
     ram.filter(|&(free, total)| total > 0 && free <= total)
         .map(|(free, total)| 100.0 * (1. - free as f64 / total as f64))
@@ -159,6 +178,7 @@ impl SystemSample {
 type Slot = Arc<Mutex<Option<Sample>>>;
 pub struct Workers {
     pub sample: Slot,
+    pub probe: Arc<Mutex<Option<Probe>>>,
     pub spare: Arc<Mutex<Vec<Row>>>,
     pub control: Sender<Control>,
     hwnd: Arc<OnceLock<usize>>,
@@ -175,6 +195,8 @@ impl Workers {
         let (control, commands) = mpsc::channel();
         let sample: Slot = Arc::default();
         let write = sample.clone();
+        let probe: Arc<Mutex<Option<Probe>>> = Arc::default();
+        let preview = probe.clone();
         let spare: Arc<Mutex<Vec<Row>>> = Arc::default();
         let recycle = spare.clone();
         thread::spawn(move || {
@@ -267,9 +289,22 @@ impl Workers {
                 let pace = mode.unwrap();
                 let system = SystemSample::read();
                 if pace == Pace::Auto && !adaptive.sample(start, last, system.activity()) {
-                    // Retain the intermediate readings without waking the UI.
-                    // A five-second gap contains at most four one-second probes.
-                    between.push((start, adaptive.load, memory_percent(system.ram)));
+                    // Reuse the counters already read for Auto. Keep a single
+                    // pending preview, separate from the full snapshot slot.
+                    let point = (start, adaptive.load, memory_percent(system.ram));
+                    between.push(point);
+                    if let (Some(&window), Some((free, _))) = (address.get(), system.ram) {
+                        let notify = preview
+                            .lock()
+                            .unwrap()
+                            .replace(Probe { point, free })
+                            .is_none();
+                        if notify {
+                            unsafe {
+                                PostMessageW(window as HWND, PROBE, 0, 0);
+                            }
+                        }
+                    }
                     due = Some(start + Duration::from_secs(1));
                     continue;
                 }
@@ -339,6 +374,7 @@ impl Workers {
         });
         Self {
             sample,
+            probe,
             spare,
             control,
             hwnd,
@@ -509,6 +545,36 @@ impl ActionWorker {
             }
         });
         Self { request, reply }
+    }
+}
+
+#[test]
+fn preview_merge_fills_missed_points_without_duplicates() {
+    let t = Instant::now();
+    let point = |s| (t + Duration::from_secs(s), Some(s as f64), Some(33.));
+    let batch = [point(1), point(2), point(3), point(4)];
+    for mask in 0..16 {
+        let mut history = vec![point(0)];
+        for (i, &p) in batch.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                history.push(p);
+            }
+        }
+        merge_probes(&mut history, &batch, point(5).0);
+        assert_eq!(history, (0..5).map(point).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn preview_wake_coalesces_only_the_adjacent_probe() {
+    let t = Instant::now();
+    let first = (t, None, None);
+    let probe = (t + Duration::from_secs(1), Some(40.), Some(30.));
+    for (ms, count) in [(0, 1), (49, 1), (50, 2), (1000, 2)] {
+        let mut history = vec![first, probe];
+        merge_probes(&mut history, &[], probe.0 + Duration::from_millis(ms));
+        assert_eq!(history.len(), count);
+        assert_eq!(history[0], first);
     }
 }
 
