@@ -1,20 +1,24 @@
-# Pulse 0.12.0
+# Pulse 0.13.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Interface in 0.12
+## Single-process sampling in 0.13
 
-The header and collapsed status bar together use 150 logical pixels, down from 219 in 0.11. This gives the process table room for roughly two additional rows at the same window size. The compact graphs still use elapsed time and the existing sample history.
+A local benchmark on 574 processes measured 9.06 ms of CPU time per full Windows query and 0.008 ms to parse the reused rows. A complete query every second would exceed the 5 ms/s goal before drawing starts. The fixed one-second list continues to scan every process on every tick.
 
-The view tabs use native Windows controls with custom drawing. The **Actions** menu and right-click menu share the same selection checks. The **…** menu shows the current theme, frozen order and always-on-top state. All controls keep native rendering in high contrast. The update adds no dependencies.
+Watch uses [GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes) to check creation time on each read. It obtains the [memory counters](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo) and checks liveness on the same process handle. Each read releases its handle and a late reply from a previous session is discarded. The action worker performs the reads. This mode adds no dependencies or permanent threads.
+
+Run `./tools/watch.ps1 -Exe ./dist/Pulse.exe -Seconds 30 -Capture` to exercise the compact view. The test starts a temporary process, generates a brief CPU load and a memory allocation, then measures Pulse. It also checks theme switching, resizing, minimize and restore, process exit, and the return to normal and maximized windows.
 
 ### Local verification on 2026-12-17
 
-The portable x64 executable is 451 KiB. All 36 regular Rust tests passed. The Windows smoke test exercised light and dark themes, keyboard and mouse navigation, action availability, selection changes during a popup, search clearing and live updates. The resize test matched 840 of 840 control images immediately and 840 of 840 after a 95 ms delay. Explorer selected the exact test file. Windows high contrast was not exercised on this desktop.
+The portable executable is 464 KiB. All 38 regular Rust tests passed. The Windows smoke and Explorer checks passed, along with 840 immediate resize comparisons and 840 after 95 ms. The compact view was tested in both themes, including exit and restoration of a maximized window.
 
-| Time from launch | 0.11 median | 0.12 median | 0.11 p95 | 0.12 p95 |
+Two separate 30-second runs on this desktop used a one-second refresh interval. Watch followed a single test process after its initial CPU and memory changes. List tracked 581 live processes.
+
+| View | UI million cycles/s | Worker million cycles/s | Total million cycles/s | Private memory |
 | --- | ---: | ---: | ---: | ---: |
-| First nonempty list query | 102.7 ms | 94.1 ms | 168.9 ms | 119.9 ms |
-| First search settled | 116.8 ms | 111.9 ms | 189.3 ms | 140.3 ms |
+| Watch | 4.58 | 0.28 | 4.86 | 4.03 MiB |
+| List | 12.89 | 45.37 | 58.26 | 4.54 MiB |
 
-These are 20 alternating warm launches per build on this machine. Timings vary with desktop load. Visible private memory ranged from 4.57 to 4.64 MiB in the smoke test. List used 18.74 ms/s of CPU time at one-second refresh and 3.12 ms/s at five-second refresh in short samples. Fixed one-second refresh remains above the 5 ms/s goal.
+The numbers describe two different workloads. The coarse CPU timer registered 0 ms/s for Watch even though cycle counters recorded work. List used 17.18 ms/s, still above the 5 ms/s target. The tests do not establish a general CPU or battery-life guarantee.
