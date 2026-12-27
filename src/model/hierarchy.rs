@@ -268,10 +268,13 @@ impl View {
         }
     }
     pub fn depth(&self, pos: usize) -> usize {
+        self.tree_depth(pos).min(12)
+    }
+    pub fn tree_depth(&self, pos: usize) -> usize {
         self.order
             .get(pos)
             .and_then(|&i| self.hierarchy.nodes.get(i))
-            .map_or(0, |n| n.depth.min(12))
+            .map_or(0, |n| n.depth)
     }
     pub fn branch(&self, pos: usize) -> Option<bool> {
         let n = self.hierarchy.nodes.get(*self.order.get(pos)?)?;

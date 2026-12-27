@@ -724,6 +724,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
         theme,
         contrast,
         launch,
+        export,
         frozen,
         pinned,
         suspended,
@@ -755,6 +756,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
             theme,
             app.theme.contrast,
             (app.nav_page().is_some() && at.is_none()).then_some(!app.busy && !app.paused),
+            app.can_export(),
             (app.watch.is_none() && app.review.is_none() && app.panel.is_none())
                 .then_some(app.view.frozen),
             app.is_topmost(),
@@ -821,6 +823,12 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
     }
     if frozen.is_some() || reviewing {
         AppendMenuW(menu, MF_STRING, REFRESH_NOW, w!("Refresh n&ow\tF5"));
+        AppendMenuW(
+            menu,
+            if export { MF_STRING } else { MF_GRAYED },
+            EXPORT,
+            w!("Ex&port table as CSV…\tCtrl+E"),
+        );
         if frozen.is_some() {
             let label = if suspended == 0 {
                 "Resourc&e alerts…\tCtrl+Shift+A"

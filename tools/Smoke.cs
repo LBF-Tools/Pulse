@@ -1663,6 +1663,97 @@ public static class PulseSmoke {
             }
         }
     }
+    static IntPtr CsvField(IntPtr parent,string prefix){
+        for(IntPtr e=IntPtr.Zero;(e=FindWindowEx(parent,e,"Edit",null))!=IntPtr.Zero;){
+            if(SearchText(e).StartsWith(prefix))return e;
+        }
+        for(IntPtr child=IntPtr.Zero;(child=FindWindowEx(parent,child,null,null))!=IntPtr.Zero;){
+            var field=CsvField(child,prefix);
+            if(field!=IntPtr.Zero)return field;
+        }
+        return IntPtr.Zero;
+    }
+    public static void TestExport(string exe,string fixture,string folder,string image){
+        using(var child=Process.Start(new ProcessStartInfo(fixture,"leaf"){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+        }))
+        using(var app=new Meter()){
+            try{
+                Check(child.StandardOutput.ReadLine()=="ready","export fixture");
+                app.Open(exe);
+                var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                string query="pid:"+child.Id;
+                SetText(edit,12,0,"empty_export_test_12345");
+                Check(Count(list)==0&&(Options(w,127)&3)!=0,"export disabled when empty");
+                SetText(edit,12,0,query);
+                Wait(()=>Count(list)==1,"one process to export");
+                if(!String.IsNullOrEmpty(image)){
+                    Check(Post(GetDlgItem(w,12),0xf5,0,0),"open export menu");
+                    Wait(()=>ProcessMenu(w)!=IntPtr.Zero&&(GetMenuState(ProcessMenu(w),127,0)&3)==0,"export action in More");
+                    Thread.Sleep(180);
+                    using(var popup=Painted(MenuWindow(w)))popup.Save(image,System.Drawing.Imaging.ImageFormat.Png);
+                    Post(w,0x1f,0,0);
+                    Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss export menu");
+                }
+                Func<string,IntPtr> choose=label=>{
+                    Check((Options(w,127,'p')&3)==0,"export enabled");
+                    IntPtr d=IntPtr.Zero,field=IntPtr.Zero;
+                    Wait(()=>{
+                        d=OpenDialog(app.Id);
+                        if(d==IntPtr.Zero||!Caption(d).StartsWith("Export "+label))return false;
+                        field=CsvField(d,"Pulse "+label);
+                        return field!=IntPtr.Zero;
+                    },"CSV Save dialog "+label);
+                    Check(!IsWindowEnabled(w)&&Caption(d).EndsWith("1 row"),"frozen row count in Save dialog");
+                    return field;
+                };
+                Func<IntPtr,string,string[]> save=(field,label)=>{
+                    var path=System.IO.Path.Combine(folder,label+" "+(char)0x3a9);
+                    Check(!System.IO.File.Exists(path+".csv"),"fresh file required");
+                    SetText(field,12,0,path);
+                    Check(SearchText(field)==path,"explicit test destination");
+                    Post(OpenDialog(app.Id),0x111,1,0);
+                    Wait(()=>IsWindowEnabled(w)&&System.IO.File.Exists(path+".csv"),"completed Unicode CSV "+label);
+                    byte[] data=System.IO.File.ReadAllBytes(path+".csv");
+                    Check(data.Length>3&&data[0]==239&&data[1]==187&&data[2]==191,"UTF-8 BOM");
+                    var lines=System.IO.File.ReadAllLines(path+".csv");
+                    Check(lines.Length==2&&lines[1].StartsWith("\"'+Pulse,Sample.exe\","+child.Id+","),"one quoted, guarded fixture row");
+                    return lines;
+                };
+                choose("Processes");
+                Post(OpenDialog(app.Id),0x111,2,0);
+                Wait(()=>IsWindowEnabled(w)&&OpenDialog(app.Id)==IntPtr.Zero,"cancel export");
+                Check(System.IO.Directory.GetFiles(folder,"*.csv").Length==0,"cancel wrote CSV");
+                SetRate(w,3);
+                Send(w,0x111,54,0);
+                var liveField=choose("Processes");
+                SetText(edit,12,0,"pid:"+app.Id);
+                Wait(()=>SearchText(edit)=="pid:"+app.Id&&Count(list)==1,"filter changed while picker open");
+                string[] live=save(liveField,"live");
+                Check(live[0]=="Process name,PID,CPU (%),Working set (bytes),Read I/O (bytes/s),Write I/O (bytes/s)","wrong live columns: "+live[0]);
+                SetText(edit,12,0,query);
+                SetRate(w,1);
+                Wait(()=>Count(list)==1,"restore fixture search");
+                Send(w,0x111,57,0);
+                var memory=save(choose("Processes"),"memory");
+                Check(memory[0]=="Process name,PID,Working set (bytes),Working set change (bytes),Private commit (bytes),Private commit change (bytes)","memory preset order: "+memory[0]);
+                child.StandardInput.Close();
+                Check(child.WaitForExit(3000),"finish fixture");
+                Wait(()=>Count(list)==0,"record fixture exit");
+                Send(w,0x111,39,0);
+                Wait(()=>ActivePage(w,105),"recent exits");
+                SetText(edit,12,0,query);
+                Wait(()=>Count(list)==1,"match exit by PID");
+                var exit=save(choose("Recent exits"),"exit");
+                Check(exit[0]=="Process name,PID,Last seen (s ago),Working set (bytes),Last CPU (%),Peak CPU (%)","wrong exit columns: "+exit[0]);
+                Check(System.IO.Directory.GetFiles(folder,"*.tmp").Length==0,"temporary file remained");
+                Console.WriteLine("CSV passed | empty menu disabled | Cancel | Manual I/O columns | memory column order | frozen filter | Unicode path | quoted formula prefix | Recent exits | no temporary files");
+            }finally{
+                if(!child.HasExited)child.StandardInput.Close();
+                child.WaitForExit(3000);
+            }
+        }
+    }
     public static void TestEndTree(string exe,string fixture,string image){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         Func<string,Process> start=role=>Process.Start(new ProcessStartInfo(fixture,role){

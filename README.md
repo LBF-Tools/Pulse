@@ -1,6 +1,6 @@
-# Pulse 0.47
+# Pulse 0.48
 
-A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, stores no process history on disk and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
+A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
@@ -124,6 +124,7 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | Escape in the list or × in search | Clear the filter and return to search |
 | Click a column heading | Sort, click again to reverse. Sorting also releases frozen order |
 | Ctrl+1 through Ctrl+6 | Sort by the corresponding column in its original order. Ctrl+6 sorts by peak CPU |
+| Ctrl+E or … → Export table as CSV | Save the current List, Tree, Apps or Recent exits table |
 | F5 or … → Refresh now | Request a fresh table sample without changing the refresh setting |
 | … → Freeze order | Update readings in place, remove exited processes and append new arrivals |
 | … → Always on top | Keep the window above other windows while it is open |
@@ -303,6 +304,23 @@ You can also toggle individual columns. **Handles** counts open handles, **Priva
 List, Tree and Apps share the layout for this session. Recent exits uses its own columns and restores the live layout when you return.
 
 Read and write rates are changes in [Windows process I/O counters](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters) divided by actual time between scans. File, network and device activity can all contribute. Use **Every 1 s** to see short bursts. A dash means Pulse needs two valid samples for the same process, or Windows could not provide that reading. **0 B/s** means a valid interval with no measured throughput.
+
+## Saving a process table
+
+Filter the table, choose the columns you need, then press **Ctrl+E** or choose **… → Export table as CSV**. Check the row count in the Save dialog and choose a destination. Pulse suggests a timestamped filename. Cancel leaves the destination untouched.
+
+The export captures the table when you invoke the command. Even if the table refreshes while you choose a file, the saved rows and measurements stay fixed. The file includes all rows you can scroll to. Filters, sorting, pins, collapsed branches and column order determine which rows and columns appear and in what order. **Manual** exports the held readings. Press **F5** first for a fresh sample.
+
+| View | What to expect |
+| --- | --- |
+| List | One row for each process in the filtered list |
+| Tree | Includes visible ancestors for context. Depth starts at zero. Expand a branch to include its children. |
+| Apps | Row type identifies each Group or Process. Group totals include all members. Avoid summing a group together with its members. |
+| Recent exits | Last seen is the number of seconds before export that Pulse last observed the process. |
+
+The file uses UTF-8 with a byte order mark, commas and Windows line endings. Column headings specify units. CPU is expressed in percentage points, memory in bytes and I/O in bytes per second. Blank cells mean unavailable readings. **New** means the process was absent at the memory baseline.
+
+Check the file before sharing it. Process names and PIDs can identify running software. Pulse leaves out executable paths, command lines, account names, window titles, search text and visual badges. The exporter quotes process names and prefixes formula-like names with an apostrophe to reduce the risk of spreadsheet programs treating them as formulas.
 
 ## Finding applications that use a file
 
@@ -521,6 +539,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\windows.ps1 -Capture -Seconds 20
 .\tools\launch.ps1 -Capture
 .\tools\tree.ps1 -Capture
+.\tools\export.ps1
 .\tools\navigation.ps1 -Capture
 .\tools\users.ps1 -Capture
 .\tools\app-history.ps1 -Capture
@@ -557,6 +576,26 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## CSV export in 0.48
+
+[Export menu](artifacts/pulse.export-menu.png) · [Instructions](#saving-a-process-table) · [Verification log](artifacts/v0.48.0/verification.txt)
+
+Pulse builds the CSV only on request, from the existing rows and displayed column order. The Save dialog shows the captured row count. A background thread writes a temporary file in the chosen directory, flushes it and renames it into place. If the destination is locked, Pulse reports the error and removes the temporary file when possible. Closing the window immediately after Save allows a pending write to finish.
+
+### Local verification on 2026-12-22
+
+The Windows test used a disposable application with a comma and a leading plus sign in its filename. It checked the disabled menu item for an empty table, Cancel, a Unicode save path, automatic file extension, Manual I/O layout, memory comparison column order and Recent exits. Changing the search during the Save dialog did not change the exported row. Rust tests also covered collapsed branches, group totals, missing data, negative deltas, quoting, formula-like text and a locked destination.
+
+Formatting, Clippy and 159 Rust tests passed. Thirteen optional tests were skipped. The UI checks covered process-tree actions on disposable processes, process filtering and painting, all 13 main pages and 1,120 immediate resize checks.
+
+The 981.5 KiB portable executable grew by 18 KiB. Across 40 alternating warm launches per build, the median time to a populated table was 72.3 ms for 0.48 and 78.6 ms for 0.47. The 95th percentiles were 105.5 and 107.1 ms. The median first search after the table appeared took 11.8 and 13.3 ms respectively. Both loaded 31 modules. The optional libraries checked by the startup test stayed unloaded.
+
+In two 25-second Auto runs with 464–483 processes, the current build used 3.12 and 0.62 ms of CPU time per second versus 3.74 and 1.87 ms/s for 0.47. Private memory ranged from 3.98 to 4.17 MiB for 0.48 and 3.77 to 3.82 MiB for 0.47. These short measurements cover the default process list with no export in progress. They vary with system load and timer resolution.
+
+```powershell
+.\tools\export.ps1 -Exe .\dist\Pulse.exe -Capture
+```
 
 ## End process tree in 0.47
 

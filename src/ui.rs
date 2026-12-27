@@ -26,6 +26,7 @@ mod catalog;
 mod columns;
 use columns::{Columns, HEADINGS};
 mod exits;
+mod export;
 mod files;
 mod focus;
 mod icons;
@@ -70,6 +71,7 @@ const FILE_DETAILS: usize = 123;
 const FILE_SECURITY: usize = 124;
 const COPY_HASH: usize = 125;
 const END_TREE: usize = 126;
+const EXPORT: usize = 127;
 const RATES: [&str; 4] = ["Auto refresh", "Every 1 s", "Every 5 s", "Manual · F5"];
 const LIST: usize = 20;
 const TREE: usize = 21;
@@ -198,6 +200,7 @@ struct App {
     details_key: Option<Key>,
     has_path: bool,
     busy: bool,
+    export: Option<export::Job>,
     suspensions: Vec<actions::suspension::Suspension>,
     locked: bool,
     paused: bool,
@@ -372,6 +375,7 @@ impl App {
             details_key: None,
             has_path: false,
             busy: false,
+            export: None,
             suspensions: Vec::new(),
             locked: false,
             paused: false,
@@ -2040,6 +2044,15 @@ impl App {
             return true;
         }
         if ctrl {
+            if key == VK_E
+                && GetKeyState(VK_SHIFT as i32) >= 0
+                && (self.live_table() || self.review.is_some())
+            {
+                if msg.lParam & (1 << 30) == 0 {
+                    PostMessageW(self.h, WM_COMMAND, EXPORT, 0);
+                }
+                return true;
+            }
             if matches!(key, VK_R | VK_B) && GetKeyState(VK_SHIFT as i32) < 0 && self.live_table() {
                 if msg.lParam & (1 << 30) == 0 {
                     self.command(if key == VK_B {
@@ -2401,6 +2414,14 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         menu::columns_menu(h, l);
         return 0;
     }
+    if m == WM_COMMAND && w == EXPORT {
+        export::choose(h);
+        return 0;
+    }
+    if m == export::SAVED {
+        export::complete(h);
+        return 0;
+    }
     if m == WM_COMMAND && w == END_TREE {
         tree::review(h);
         return 0;
@@ -2669,5 +2690,13 @@ pub unsafe fn run() {
             DispatchMessageW(&msg);
         }
     }
-    APP.with(|slot| slot.borrow_mut().take());
+    // Finish any user-requested write even if the window closes immediately after Save.
+    let pending = APP.with(|slot| {
+        slot.borrow_mut()
+            .take()
+            .and_then(|mut app| app.export.take())
+    });
+    if let Some(job) = pending {
+        let _ = job.join();
+    }
 }

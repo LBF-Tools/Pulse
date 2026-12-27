@@ -132,7 +132,8 @@ impl App {
         }
     }
     pub(super) unsafe fn column_order(&self) -> Vec<usize> {
-        let mut order = vec![0i32; self.live_columns.count as usize];
+        let columns = self.table_columns();
+        let mut order = vec![0i32; columns.count as usize];
         if send(
             self.list,
             LVM_GETCOLUMNORDERARRAY,
@@ -144,7 +145,7 @@ impl App {
         }
         order
             .into_iter()
-            .filter_map(|i| self.live_columns.id(i as usize))
+            .filter_map(|i| columns.id(i as usize))
             .collect()
     }
     pub(super) unsafe fn install_columns(&mut self, order: &[usize]) {
