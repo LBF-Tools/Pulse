@@ -1,29 +1,25 @@
-# Pulse 0.31.0
+# Pulse 0.32.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Navigation and thread inspection in 0.31
+## Shared navigation and process details in 0.32
 
-The sidebar uses native Windows buttons with text labels and [Segoe Fluent Icons](https://learn.microsoft.com/en-us/windows/apps/design/style/segoe-fluent-icons-font). In 0.31, windows narrower than 932 device-independent pixels moved the destinations into a menu beside **Processes**. The sidebar, table and inspector share the same window and process sampler.
+The left sidebar uses 174 device-independent pixels when expanded and 56 when collapsed. Below 932 pixels of client width it switches to icons and leaves the full list of pages available through the menu. The active item stays highlighted. Performance, Disk and network and Logical processors share the main window and preserve maximization. Changing the sidebar width leaves the current page open.
 
-The thread inspector checks the process ID and creation time, enumerates threads and validates each thread's owning PID. It uses [GetThreadWaitChain](https://learn.microsoft.com/en-us/windows/win32/api/wct/nf-wct-getthreadwaitchain) on a dedicated worker created on demand. Pulse does not enable debug privileges. It ignores late results after leaving the view and uses thread IDs together with creation times to preserve selection when refreshing. The main process list does no thread inspection at startup or on a timer.
+Run `./tools/navigation.ps1 -Exe ./dist/Pulse.exe` in Windows PowerShell to check all 11 destinations. The test visits every page at three sizes, checks the active item and the absence of a Back button, then exercises keyboard focus, rapid switching, maximized charts and restoration of the process filter, selection and details. Add `-Capture` to save local screenshots in `artifacts`. They may contain process names, paths, services and user names.
 
-### Local verification on 2026-12-21
+The first process scan starts before Windows creates the main window. The UI collects any early result from the existing sample slot after attaching the window. Direct monitor launches still skip process enumeration.
 
-| Measurement | 0.30 | 0.31 |
+### Local comparison on 2026-12-21
+
+| Measurement | 0.31 | 0.32 |
 | --- | ---: | ---: |
-| Median time to populated list | 75.9 ms | 91.7 ms |
-| 95th percentile time to populated list | 100.8 ms | 163.5 ms |
-| Median launch through first search | 97.6 ms | 111.3 ms |
-| 95th percentile launch through first search | 128.6 ms | 190.6 ms |
-| Mean CPU time per second in Auto | 3.64 ms | 3.39 ms |
-| Mean private memory in Auto | 4.56 MiB | 4.43 MiB |
-| Executable size | 811 KiB | 853 KiB |
+| Median time to populated list | 96.5 ms | 102.3 ms |
+| 95th percentile time to populated list | 145.6 ms | 148.0 ms |
+| Median launch through first filtered list | 111.3 ms | 114.6 ms |
+| 95th percentile launch through first filtered list | 161.2 ms | 159.5 ms |
+| Executable size | 853 KiB | 858 KiB |
 
-Each build ran 50 alternating warm launches. The populated list took 15.8 ms longer at the median and 62.7 ms longer at the 95th percentile in this comparison. Both builds loaded 33 modules, with none of the five optional DLLs checked by the startup probe. Across 12 separate instrumented launches, creating the new navigation and inspector controls alone took about 4 ms at the median. That measurement excludes drawing and cannot explain the entire change.
+Each build ran 40 alternating warm launches. The earlier scan did not produce a measurable launch speedup on this desktop. Both builds loaded 31 modules and none of the optional libraries checked by the probe. A separate experiment installing tooltips on first mouse movement produced inconsistent results. The packaged build sets them up immediately after the first window update.
 
-The two paired 30-second Auto runs had 545–547 processes. Version 0.31 used 4.17 and 2.60 ms/s of CPU time. Version 0.30 used 4.68 and 2.60 ms/s. The launch order was reversed in the second round. Both means were below the 5 ms/s goal on this desktop. The difference is small and varies with the workload.
-
-Run `./tools/workspace.ps1 -Exe ./dist/Pulse.exe -Capture` in Windows PowerShell to check the sidebar, compact navigation, filters and wait inspector. The fixture creates a worker waiting for a mutex. The captured chain identified the mutex and owning thread and disappeared after release. The separate responsiveness test detected the stalled window in about six seconds, identified its window thread and checked recovery. Omit `-Capture` to skip screenshots containing local process information.
-
-The 0.31 checks passed 114 Rust tests, formatting and Clippy. Eleven optional tests were skipped. The resize harness compared 2,240 live control images across both themes, with and without a settling delay. It also checked sidebar visibility and table overlap. One smoke run timed out waiting for a private memory repaint. The complete rerun passed, including live private memory changes. The cause of the timeout was not isolated.
+In two paired 30-second Auto runs with 625–629 processes, 0.32 used 5.21 and 2.08 ms of CPU time per second and 4.39 and 4.18 MiB of private memory. The corresponding 0.31 results were 5.73 and 5.20 ms/s and 4.24 and 4.59 MiB. The launch order was reversed in the second round. These short measurements vary with desktop load.

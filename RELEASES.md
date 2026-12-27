@@ -45,6 +45,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.29.0 | Record | Sessions, process arguments and catalog verification | 804,864 | `53eacb3de1c265ba1368961afbdc17bf5accc48e4c12ba296f82ba29bc5e2b4b` |
 | 0.30.0 | Record | Auto refresh and App history | 830,464 | `5342b494f96a40513167daf530d354857c0ffeaa6928b26844e0582cb2e956c0` |
 | 0.31.0 | Record | Navigation and thread inspection | 873,472 | `0e56c22c8bb89eaccdd16e1e2b7f66b93e3cce42a37ad36076abce49784160e8` |
+| 0.32.0 | Record | Shared navigation and process details | 878,592 | `f0f4707be157e36acc2024290c66e1669a5f77f32d6a029b8ddc5e1602cf2aab` |
 
 ## Earliest build evidence
 
