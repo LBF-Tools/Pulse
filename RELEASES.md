@@ -31,6 +31,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.15.0 | Record | Search and Freeze order | 477,184 | `45887179550a384589e3407e7d4140ed184ddc3b583a5da44de6e9621a174f64` |
 | 0.16.0 | Record | System monitor | 489,472 | `73db3eec7abc83bc31b0a8851062a122fa5fb27f42d3385f22a2ed396b98643b` |
 | 0.17.0 | Record | Quick filters and tree navigation | 498,688 | `d8a40493dd16069a7d590ca86e89e38a735cd1593d9d4dc0f0c93b2e13c1b6e4` |
+| 0.18.0 | Record | Recent exits | 518,656 | `3f8ade76aa86731e3977e6992ad4e17dfb86622b3c8d14d80fcc7dda3300d248` |
 
 ## Earliest build evidence
 
