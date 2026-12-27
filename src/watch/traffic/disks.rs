@@ -1,5 +1,5 @@
 //! PhysicalDisk instance data and aggregate fallback in one PDH query.
-use super::{DeviceId, DeviceSample, Timer};
+use super::{DeviceId, DeviceSample, Idle, Timer};
 use std::{
     mem::{align_of, size_of},
     ptr::{null, null_mut},
@@ -9,7 +9,7 @@ use windows_sys::{core::w, Win32::System::Performance::*};
 pub(super) struct Disks {
     query: PDH_HQUERY,
     totals: [PDH_HCOUNTER; 2],
-    by_disk: [PDH_HCOUNTER; 6],
+    by_disk: [PDH_HCOUNTER; 7],
     frequencies: [u64; 2],
     buffer: Vec<u64>,
 }
@@ -100,6 +100,7 @@ struct Instance {
     name: Vec<u16>,
     values: [Option<u64>; 4],
     timers: [Option<Timer>; 2],
+    idle: Option<Idle>,
 }
 impl Instance {
     fn finish(self) -> Option<DeviceSample> {
@@ -114,6 +115,7 @@ impl Instance {
             bytes: [read?, write?],
             operations: reads.zip(writes).map(|(r, w)| [r, w]),
             timers: self.timers,
+            idle: self.idle,
             speed: [0; 2],
         })
     }
@@ -127,7 +129,7 @@ impl Disks {
         let mut disks = Self {
             query,
             totals: [null_mut(); 2],
-            by_disk: [null_mut(); 6],
+            by_disk: [null_mut(); 7],
             frequencies: [0; 2],
             buffer: Vec::new(),
         };
@@ -140,12 +142,13 @@ impl Disks {
             w!(r"\PhysicalDisk(*)\Disk Writes/sec"),
             w!(r"\PhysicalDisk(*)\Avg. Disk sec/Read"),
             w!(r"\PhysicalDisk(*)\Avg. Disk sec/Write"),
+            w!(r"\PhysicalDisk(*)\% Idle Time"),
         ]) {
             if unsafe { PdhAddEnglishCounterW(query, name, 0, handle) } != 0 {
                 *handle = null_mut();
             }
         }
-        for (freq, &handle) in disks.frequencies.iter_mut().zip(&disks.by_disk[4..]) {
+        for (freq, &handle) in disks.frequencies.iter_mut().zip(&disks.by_disk[4..6]) {
             let mut hz = 0;
             if !handle.is_null() && unsafe { PdhGetCounterTimeBase(handle, &mut hz) } == 0 && hz > 0
             {
@@ -174,6 +177,13 @@ impl Disks {
                 if let Some(row) = instances.iter_mut().find(|r| r.name == name) {
                     if index < 4 {
                         row.values[index] = Some(v);
+                    } else if index == 6 {
+                        if base > 0 {
+                            row.idle = Some(Idle {
+                                idle: v,
+                                clock: base as u64,
+                            });
+                        }
                     } else {
                         let j = index - 4;
                         let hz = self.frequencies[j];

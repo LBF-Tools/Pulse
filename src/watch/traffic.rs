@@ -22,6 +22,7 @@ struct Timer {
 }
 #[derive(Debug)]
 struct DeviceSample {
+    idle: Option<Idle>,
     timers: [Option<Timer>; 2],
     id: DeviceId,
     bytes: [u64; 2],
@@ -67,6 +68,7 @@ fn network() -> Option<Vec<DeviceSample>> {
             };
             links.push(DeviceSample {
                 id: DeviceId::Adapter(unsafe { row.InterfaceLuid.Value }),
+                idle: None,
                 timers: [None; 2],
                 operations: None,
                 bytes: [row.InOctets, row.OutOctets],
@@ -143,6 +145,41 @@ pub enum DiskMetric {
     Bytes,
     Operations,
     Response,
+    Activity,
+}
+
+// PhysicalDisk % Idle Time uses cumulative idle and elapsed 100 ns ticks.
+// The provider can report slightly more idle time than the sample span.
+#[derive(Clone, Copy, Debug)]
+struct Idle {
+    idle: u64,
+    clock: u64,
+}
+fn activity(a: &DeviceSample, b: &DeviceSample) -> Option<f64> {
+    if a.id != b.id {
+        return None;
+    }
+    let (a, b) = (a.idle?, b.idle?);
+    let elapsed = b.clock.checked_sub(a.clock)?;
+    let idle = b.idle.checked_sub(a.idle)?;
+    (elapsed != 0).then(|| 100. * elapsed.saturating_sub(idle) as f64 / elapsed as f64)
+}
+
+fn disk_activity(before: &[DeviceSample], after: &[DeviceSample]) -> Option<Pair> {
+    if before.is_empty() || before.len() != after.len() {
+        return None;
+    }
+    let (mut max, mut sum) = (0_f64, 0.);
+    for (a, b) in before.iter().zip(after) {
+        let v = activity(a, b)?;
+        max = max.max(v);
+        sum += v;
+    }
+    // A single drive needs only one trace.
+    Some([
+        Some(max),
+        (after.len() > 1).then(|| sum / after.len() as f64),
+    ])
 }
 
 // PERF_AVERAGE_TIMER uses elapsed ticks and a base count of completed
@@ -216,6 +253,7 @@ struct Tracks {
     bytes: Series,
     ops: Series,
     response: Series,
+    activity: Series,
     elapsed: [Response; 2],
 }
 impl Tracks {
@@ -224,6 +262,7 @@ impl Tracks {
             DiskMetric::Bytes => &self.bytes,
             DiskMetric::Operations => &self.ops,
             DiskMetric::Response => &self.response,
+            DiskMetric::Activity => &self.activity,
         }
     }
     fn push_disk(
@@ -293,9 +332,16 @@ impl Group {
             before.and_then(|b| combined_delta(b, after, false))
         };
         self.aggregate.bytes.push(aggregate, seconds, len);
-        if disk {
+        let average = if disk {
             self.aggregate.push_disk(before, after, seconds, len);
-        }
+            let pair = before
+                .and_then(|b| disk_activity(b, after))
+                .unwrap_or_default();
+            self.aggregate.activity.record(pair, len);
+            pair[1]
+        } else {
+            None
+        };
         for a in &mut self.devices {
             a.active = false;
         }
@@ -332,6 +378,9 @@ impl Group {
                 len,
             );
             if disk {
+                a.series
+                    .activity
+                    .record([prior.and_then(|old| activity(old, sample)), average], len);
                 a.series.push_disk(
                     prior.map(std::slice::from_ref),
                     std::slice::from_ref(sample),
@@ -345,6 +394,7 @@ impl Group {
                 a.series.bytes.push(None, seconds, len);
                 if disk {
                     a.series.push_disk(None, &[], seconds, len);
+                    a.series.activity.record([None; 2], len);
                 }
             }
             Some(&a.id) == self.chosen.as_ref()
@@ -414,6 +464,26 @@ impl History {
         g.chosen = id;
         self.project(group);
     }
+    pub fn busiest(&self) -> Option<&str> {
+        if self.metric != DiskMetric::Activity || self.device(0).is_some() {
+            return None;
+        }
+        let offset = match self.marker {
+            Some(at) => self.points.iter().rev().position(|p| p.0 == at)?,
+            None => 0,
+        };
+        let pair = self.points.iter().rev().nth(offset)?.1[0];
+        let high = pair[0]?;
+        if high == 0. || pair[1].is_none() {
+            return None;
+        }
+        // Every series ends at the newest tick, even across disconnects.
+        self.devices(0).iter().find_map(|device| {
+            let values = &device.series.activity.rates;
+            let value = values.get(values.len().checked_sub(offset + 1)?)?[0]?;
+            (value == high).then_some(device.name.as_str())
+        })
+    }
     pub fn response_mean(&self) -> Pair {
         self.groups[0].tracks().elapsed.map(Response::average)
     }
@@ -463,6 +533,7 @@ impl History {
             DiskMetric::Bytes => true,
             DiskMetric::Operations => d.operations.is_some(),
             DiskMetric::Response => d.timers.iter().any(Option::is_some),
+            DiskMetric::Activity => d.idle.is_some(),
         };
         if let Some(device) = self.device(0) {
             s.drives.iter().any(|d| d.id == device.id && supports(d))
@@ -543,6 +614,7 @@ mod tests {
         DeviceSample {
             id: DeviceId::Adapter(id),
             bytes,
+            idle: None,
             timers: [None; 2],
             operations: None,
             name: format!("Adapter {id}"),
@@ -579,6 +651,8 @@ mod tests {
                 h.selected()[0],
                 h.response_mean()
             );
+            h.set_metric(DiskMetric::Activity);
+            eprintln!("active % {:?}, busiest {:?}", h.selected()[0], h.busiest());
             h.set_metric(DiskMetric::Bytes);
             std::thread::sleep(Duration::from_millis(500));
         }
@@ -598,11 +672,83 @@ mod tests {
             id: DeviceId::Disk(number, name.clone()),
             name,
             bytes: [bytes, 2 * bytes],
+            idle: None,
             timers: [None; 2],
             operations: operations.map(|v| [v, v * 2]),
             speed: [0; 2],
         }
     }
+    fn idle_drive(number: u32, idle: u64, clock: u64) -> DeviceSample {
+        let mut d = drive(number, 1, None);
+        d.idle = Some(Idle { idle, clock });
+        d
+    }
+    #[test]
+    fn idle_clock_is_independent_of_sample_cadence_and_handles_overrun() {
+        let old = idle_drive(0, 100, 1000);
+        let result = |idle, clock| activity(&old, &idle_drive(0, idle, clock));
+        assert_eq!(result(100, 1200), Some(100.));
+        assert_eq!(result(150, 1200), Some(75.));
+        assert_eq!(result(301, 1200), Some(0.));
+        assert_eq!(result(99, 1200), None);
+        assert_eq!(result(150, 1000), None);
+        assert_eq!(result(150, 999), None);
+        assert_eq!(activity(&old, &drive(0, 2, None)), None);
+        assert_eq!(activity(&old, &idle_drive(1, 200, 1200)), None);
+    }
+    #[test]
+    fn busiest_disk_follows_the_marker_across_device_and_metric_changes() {
+        let mut h = History::default();
+        let start = Instant::now();
+        for (t, a, b) in [(0, 0, 0), (1, 20, 90), (2, 110, 100), (3, 210, 200)] {
+            let mut s = sample(start, t, vec![link(0, [t, t * 2])]);
+            s.drives = vec![idle_drive(0, a, t * 100), idle_drive(1, b, t * 100)];
+            h.push(s);
+        }
+        h.set_metric(DiskMetric::Activity);
+        assert_eq!(h.selected()[0], [Some(0.), Some(0.)]);
+        assert_eq!(h.busiest(), None);
+        h.marker = h.peak(0, 0).map(|p| p.0);
+        assert_eq!(h.busiest(), Some("1"));
+        assert_eq!(h.selected()[0], [Some(90.), Some(50.)]);
+        h.seek(false);
+        assert_eq!(h.busiest(), Some("0"));
+        assert_eq!(h.selected(), [[Some(80.), Some(45.)], [Some(1.), Some(2.)]]);
+        h.choose(0, Some(DeviceId::Disk(1, "1".into())));
+        assert_eq!(h.busiest(), None);
+        assert_eq!(h.selected()[0], [Some(10.), Some(45.)]);
+        h.set_metric(DiskMetric::Bytes);
+        h.choose(0, None);
+        h.set_metric(DiskMetric::Activity);
+        assert_eq!(h.busiest(), Some("0"));
+        h.reset();
+        assert_eq!(h.metric, DiskMetric::Activity);
+        assert_eq!(h.busiest(), None);
+    }
+    #[test]
+    fn activity_survives_drive_changes_without_false_system_peaks() {
+        let mut h = History::default();
+        let start = Instant::now();
+        h.set_metric(DiskMetric::Activity);
+        for t in 0..5 {
+            let mut s = sample(start, t, vec![]);
+            s.drives = vec![idle_drive(0, t * 25, t * 100)];
+            if t == 2 || t == 3 {
+                s.drives.push(idle_drive(1, 10, t * 100));
+            }
+            h.push(s);
+        }
+        assert_eq!(h.points[1].1[0], [Some(75.), None]);
+        assert_eq!(h.points[2].1[0], [None; 2]);
+        assert_eq!(h.points[3].1[0], [Some(100.), Some(87.5)]);
+        assert_eq!(h.points[4].1[0], [None; 2]);
+        h.marker = Some(h.points[3].0);
+        assert_eq!(h.busiest(), Some("1"));
+        h.choose(0, Some(DeviceId::Disk(0, "0".into())));
+        assert_eq!(h.points[2].1[0], [Some(75.), None]);
+        assert_eq!(h.points[4].1[0], [Some(75.), None]);
+    }
+
     fn timed_drive(id: u32, ticks: [u64; 2], counts: [u64; 2]) -> DeviceSample {
         let mut d = drive(id, 1, None);
         d.timers = std::array::from_fn(|j| {

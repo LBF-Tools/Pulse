@@ -2876,6 +2876,7 @@ public static class PulseSmoke {
                 bool operations=(State(diskMenu,2125)&3)==0;
                 Check(State(diskMenu,2126)!=uint.MaxValue&&(State(diskMenu,2126)&8)==0,"response time menu entry");
                 bool response;
+                Check(State(diskMenu,2127)!=uint.MaxValue&&(State(diskMenu,2127)&8)==0,"active time menu entry");
                 Check(State(diskMenu,2125)!=uint.MaxValue&&(State(diskMenu,2121)&8)!=0&&(State(diskMenu,2122)&8)!=0,"default physical disk and byte view");
                 if(!String.IsNullOrEmpty(image)){
                     Thread.Sleep(180);
@@ -2898,6 +2899,14 @@ public static class PulseSmoke {
                     Post(back,0x100,0x44,1);
                     diskMenu=picker();
                     Check(State(diskMenu,2126)!=uint.MaxValue&&(State(diskMenu,2126)&8)!=0&&(State(diskMenu,2125)&8)==0&&(State(diskMenu,2122)&8)==0,"exclusive response mode");
+                }
+                if((State(picker(),2127)&3)==0){
+                    pick('t');
+                    shot("activity");
+                    Check(TrafficStatus(w,dpi)!=live,"active time preserves pinned mode");
+                    Post(back,0x100,0x44,1);
+                    diskMenu=picker();
+                    Check((State(diskMenu,2127)&11)==8&&(State(diskMenu,2126)&8)==0&&(State(diskMenu,2125)&8)==0&&(State(diskMenu,2122)&8)==0,"exclusive active time mode");
                 }
                 pick(operations?'o':'b');
                 var diskPoint=new Point(x,step/2+95*dpi/96);
@@ -2958,6 +2967,12 @@ public static class PulseSmoke {
                     Post(back,0x100,0x44,1);
                     Check((State(picker(),2126)&11)==8,"all disks response at minimum size");
                 }
+                if((State(picker(),2127)&3)==0){
+                    pick('t');
+                    shot("small-activity");
+                    Post(back,0x100,0x44,1);
+                    Check((State(picker(),2127)&11)==8,"all disks active time at minimum size");
+                }
                 pick('b');
                 Post(back,0x100,0x41,1);
                 picker();pick('a');
@@ -3013,6 +3028,21 @@ public static class PulseSmoke {
                 response=(State(picker(),2126)&3)==0;
                 pick(response?'r':(operations?'o':'b'));
                 if(response)shot("page-response");
+                Post(w,0x100,0x44,1);
+                bool activity=(State(picker(),2127)&3)==0;
+                if(activity){
+                    pick('t');
+                    Post(w,0x100,0x44,1);
+                    picker();pick('a');
+                    Post(w,0x100,0x23,1);
+                    Wait(()=>TrafficStatus(w,dpi)==live,"live active time");
+                    Post(w,0x100,0x31,1);
+                    Wait(()=>TrafficStatus(w,dpi)!=live,"jump to busiest interval");
+                    shot("page-activity");
+                    Post(w,0x100,0x44,1);
+                    picker();pick(diskPresent?'1':'a');
+                    shot("page-drive");
+                }else{pick(response?'r':(operations?'o':'b'));}
                 Post(w,0x100,0x74,1);
                 Wait(()=>TrafficStatus(w,dpi)==live,"F5 clears inspection and recovers live rates");
                 Post(w,0x100,0x41,1);
@@ -3021,9 +3051,9 @@ public static class PulseSmoke {
                 pick('a');
                 Post(w,0x100,0x44,1);
                 diskMenu=picker();
-                Check((State(diskMenu,response?2126u:(operations?2125u:2122u))&11)==8&&(State(diskMenu,diskPresent?2130u:2121u)&8)!=0,"F5 preserves disk and rate mode");
+                Check((State(diskMenu,activity?2127u:(response?2126u:(operations?2125u:2122u)))&11)==8&&(State(diskMenu,diskPresent?2130u:2121u)&8)!=0,"F5 preserves disk and rate mode");
                 pick('a');
-                Console.WriteLine("PASS disk picker, right click, D, aggregate restore and F5. Physical disk = "+diskPresent+", second disk = "+multiple+", IOPS = "+operations+", response time = "+response);
+                Console.WriteLine("PASS disk picker, right click, D, aggregate restore and F5. Physical disk = "+diskPresent+", second disk = "+multiple+", IOPS = "+operations+", response time = "+response+", active time = "+activity);
                 Console.WriteLine("PASS adapter picker, right click, keyboard, units, aggregate restore, F5. Live hardware adapter selected = "+hardware);
                 Console.WriteLine("PASS throughput, shared marker, live link, stepping, peaks, End, F5, themes, resize, minimize, CPU charts, return and sidebar navigation");
             }

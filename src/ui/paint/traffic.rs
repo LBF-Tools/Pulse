@@ -1,6 +1,18 @@
 use super::*;
 use crate::watch::traffic::{DiskMetric, History};
 
+fn active_time(value: f64) -> String {
+    if value == 0. || value == 100. {
+        format!("{value:.0}%")
+    } else if value < 0.1 {
+        "<0.1%".into()
+    } else if value > 99.9 {
+        ">99.9%".into()
+    } else {
+        format!("{value:.1}%")
+    }
+}
+
 fn latency(ms: f64) -> String {
     if ms == 0. {
         "0 ms".into()
@@ -118,6 +130,7 @@ struct Tile {
     plot: RECT,
     row: i32,
     stride: i32,
+    rows: i32,
     details: bool,
     totals: bool,
 }
@@ -136,7 +149,13 @@ impl App {
         } else {
             24
         });
-        let row = (y + bottom) / 2 - stride + p(12);
+        let single = i == 0
+            && self
+                .system_history()
+                .and_then(|s| s.traffic.as_ref())
+                .is_some_and(|h| h.metric == DiskMetric::Activity && h.devices(0).len() < 2);
+        let rows = if single { 1 } else { 2 };
+        let row = (y + bottom - stride * rows) / 2 + p(12);
         let plot = rect(
             p(218),
             y + p(25),
@@ -149,6 +168,7 @@ impl App {
             plot,
             row,
             stride,
+            rows,
             details,
             totals,
         }
@@ -210,7 +230,7 @@ impl App {
                     .map(Some);
             }
             if (p(28)..r.left - p(8)).contains(&pt.x)
-                && (tile.row..tile.row + 2 * tile.stride).contains(&pt.y)
+                && (tile.row..tile.row + tile.rows * tile.stride).contains(&pt.y)
             {
                 let j = ((pt.y - tile.row) / tile.stride) as usize;
                 if pt.y - tile.row - j as i32 * tile.stride < p(if tile.details { 46 } else { 24 })
@@ -338,8 +358,23 @@ impl Canvas<'_> {
             let bits = i == 1 && history.bits;
             let iops = i == 0 && history.metric == DiskMetric::Operations;
             let response = i == 0 && history.metric == DiskMetric::Response;
+            let activity = i == 0 && history.metric == DiskMetric::Activity;
+            let labels = if activity {
+                [
+                    if history.device(0).is_none() && tile.rows == 2 {
+                        "Busiest"
+                    } else {
+                        "Active"
+                    },
+                    "All avg",
+                ]
+            } else {
+                labels
+            };
             let display = |bytes: f64| {
-                if response {
+                if activity {
+                    active_time(bytes)
+                } else if response {
                     latency(bytes)
                 } else if iops {
                     operations(bytes, true)
@@ -390,30 +425,36 @@ impl Canvas<'_> {
                     DT_LEFT,
                 );
             }
-            let title =
-                if response && !history.points.is_empty() && !history.has_metric(history.metric) {
-                    "Timing unavailable"
-                } else if iops && !history.points.is_empty() && !history.has_metric(history.metric)
-                {
-                    "IOPS unavailable"
-                } else if available[i]
-                    || history.points.is_empty()
-                    || selected[i].iter().any(Option::is_some)
-                {
-                    if response {
-                        "Response time"
-                    } else if iops {
-                        "Disk operations"
-                    } else {
-                        name
-                    }
-                } else if i == 0 {
-                    "Disk unavailable"
-                } else if history.device(1).is_some() {
-                    "Network offline"
+            let title = if activity
+                && !history.points.is_empty()
+                && !history.has_metric(history.metric)
+            {
+                "Activity unavailable"
+            } else if response && !history.points.is_empty() && !history.has_metric(history.metric)
+            {
+                "Timing unavailable"
+            } else if iops && !history.points.is_empty() && !history.has_metric(history.metric) {
+                "IOPS unavailable"
+            } else if available[i]
+                || history.points.is_empty()
+                || selected[i].iter().any(Option::is_some)
+            {
+                if activity {
+                    "Disk active time"
+                } else if response {
+                    "Response time"
+                } else if iops {
+                    "Disk operations"
                 } else {
-                    "No active interface"
-                };
+                    name
+                }
+            } else if i == 0 {
+                "Disk unavailable"
+            } else if history.device(1).is_some() {
+                "Network offline"
+            } else {
+                "No active interface"
+            };
             text(
                 title,
                 p(32),
@@ -426,7 +467,9 @@ impl Canvas<'_> {
             );
             let peaks = [history.peak(i, 0), history.peak(i, 1)];
             let peak = peaks.iter().flatten().map(|p| p.1).fold(0., f64::max);
-            let scale = if response {
+            let scale = if activity {
+                100.
+            } else if response {
                 decimal_scale(peak, 0.1)
             } else if iops {
                 decimal_scale(peak, 1.)
@@ -436,7 +479,7 @@ impl Canvas<'_> {
                 2f64.powf(peak.max(1024.).log2().ceil())
             };
             chart_grid(dc, tile.plot, t.line);
-            if peak > 0. {
+            if activity || peak > 0. {
                 text(
                     &display(scale),
                     left,
@@ -482,7 +525,7 @@ impl Canvas<'_> {
             if let Some(at) = history.marker {
                 self.fill(xpos(at), top, 1, base - top, t.text);
             }
-            for (j, label) in labels.iter().enumerate() {
+            for (j, label) in labels.iter().take(tile.rows as usize).enumerate() {
                 let color = if j == 0 { t.teal } else { t.blue };
                 let row = tile.row + j as i32 * tile.stride;
                 self.fill(p(32), row + p(10), p(9), p(3), color);
@@ -526,7 +569,10 @@ impl Canvas<'_> {
                     );
                 }
                 if tile.totals {
-                    let total = if response {
+                    let total = if activity {
+                        peaks[j]
+                            .map_or_else(|| "—".into(), |(at, _)| crate::timing::sample_time(at))
+                    } else if response {
                         history.response_mean()[j].map_or_else(|| "—".into(), latency)
                     } else {
                         history.observed[i].map_or_else(
@@ -541,7 +587,13 @@ impl Canvas<'_> {
                         )
                     };
                     text(
-                        if response { "Mean" } else { "Observed" },
+                        if activity {
+                            "Peak at"
+                        } else if response {
+                            "Mean"
+                        } else {
+                            "Observed"
+                        },
                         p(47),
                         p(121),
                         row + p(44),
@@ -606,7 +658,10 @@ impl Canvas<'_> {
         }
         let count = history.links();
         let suffix = if count == 1 { "adapter" } else { "adapters" };
-        let disk = history.device(0).map_or("All disks", |d| d.name.as_str());
+        let busiest = history.busiest().map(|name| format!("Busiest  {name}"));
+        let disk = busiest
+            .as_deref()
+            .unwrap_or_else(|| history.device(0).map_or("All disks", |d| d.name.as_str()));
         let scope = if let Some(dev) = history.device(1) {
             let status = if dev.active {
                 link_speed(dev.speed)
@@ -631,6 +686,14 @@ impl Canvas<'_> {
         };
         text(&footer, edge, w - p(19), h - p(34), h, 0, t.muted, DT_RIGHT);
     }
+}
+#[test]
+fn active_time_preserves_the_scale_endpoints() {
+    assert_eq!(active_time(0.), "0%");
+    assert_eq!(active_time(0.01), "<0.1%");
+    assert_eq!(active_time(23.66), "23.7%");
+    assert_eq!(active_time(99.98), ">99.9%");
+    assert_eq!(active_time(100.), "100%");
 }
 #[test]
 fn response_units_keep_fast_and_slow_io_distinct() {

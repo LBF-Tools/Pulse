@@ -16,6 +16,7 @@ const BITS: usize = 2123;
 const FIRST: usize = 2130;
 const IOPS: usize = 2125;
 const RESPONSE: usize = 2126;
+const ACTIVITY: usize = 2127;
 
 fn label(name: &str) -> String {
     let mut chars = name.chars();
@@ -104,25 +105,31 @@ pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>, group: usize) {
                 "&Bytes per second\tMiB/s",
                 history.metric == DiskMetric::Bytes,
             );
-            if history.metric == DiskMetric::Operations
-                || history.has_metric(DiskMetric::Operations)
-            {
-                item(
+            for (id, metric, name, unavailable) in [
+                (
                     IOPS,
+                    DiskMetric::Operations,
                     "&Operations per second\tIOPS",
-                    history.metric == DiskMetric::Operations,
-                );
-            } else {
-                action_item(menu, IOPS, w!("Operations unavailable"), false);
-            }
-            if history.metric == DiskMetric::Response || history.has_metric(DiskMetric::Response) {
-                item(
+                    w!("Operations unavailable"),
+                ),
+                (
                     RESPONSE,
+                    DiskMetric::Response,
                     "&Response time\tms",
-                    history.metric == DiskMetric::Response,
-                );
-            } else {
-                action_item(menu, RESPONSE, w!("Response time unavailable"), false);
+                    w!("Response time unavailable"),
+                ),
+                (
+                    ACTIVITY,
+                    DiskMetric::Activity,
+                    "Active &time\t%",
+                    w!("Active time unavailable"),
+                ),
+            ] {
+                if history.metric == metric || history.has_metric(metric) {
+                    item(id, name, history.metric == metric);
+                } else {
+                    action_item(menu, id, unavailable, false);
+                }
             }
         } else {
             item(BYTES, "&Bytes per second\tKiB/s", !history.bits);
@@ -148,6 +155,7 @@ pub(in crate::ui) unsafe fn show(h: HWND, point: Option<POINT>, group: usize) {
             BYTES if group == 0 => history.set_metric(DiskMetric::Bytes),
             IOPS => history.set_metric(DiskMetric::Operations),
             RESPONSE => history.set_metric(DiskMetric::Response),
+            ACTIVITY => history.set_metric(DiskMetric::Activity),
             BYTES => history.bits = false,
             BITS => history.bits = true,
             id => history.choose(group, Some(keys.get(id.checked_sub(FIRST)?)?.clone())),
