@@ -16,6 +16,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | --- | --- | --- | ---: | --- |
 | 0.1.0 | Record | Process table and window actions | 357,376 | `1f3313eecc1c88d88c1a7d151ec90b9efc7037d6c2f01ef64af362ef5d3893c8` |
 | 0.2.0 | Record | Peak CPU column | 364,032 | `ffe7352bc5d2daa9aeea6db363d2e5237c017e13bf1e31d352cd2ebbffaffeed` |
+| 0.3.0 | Record | Warm launch and refresh baseline | 392,704 | `dc6d89ea9eb3ae462a4946b08cae6dc711dba2e0c8458a200591327eb4a37abe` |
 
 ## Earliest build evidence
 
@@ -26,3 +27,7 @@ The saved executable contains labels for process name, PID, CPU, working set and
 ### 0.2.0
 
 The saved executable includes the column label "Peak CPU (60 s)" alongside the process name, PID, CPU, working set and thread count.
+
+### 0.3.0
+
+The 2026-12-15 comparison measured 50 warm launches with a median of 93.1 ms and a p95 of 149.8 ms to the first nonempty list query. A short one-second refresh test measured 9.37 CPU ms/s and 3.93 MiB of private memory.
