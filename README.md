@@ -1,25 +1,23 @@
-# Pulse 0.32.0
+# Pulse 0.33.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## Shared navigation and process details in 0.32
+## Pinned processes and keyboard navigation in 0.33
 
-The left sidebar uses 174 device-independent pixels when expanded and 56 when collapsed. Below 932 pixels of client width it switches to icons and leaves the full list of pages available through the menu. The active item stays highlighted. Performance, Disk and network and Logical processors share the main window and preserve maximization. Changing the sidebar width leaves the current page open.
+Pinning uses the existing snapshots and adds no worker, timer, process handle or disk storage. With no pins the sampler skips the membership check. The List view keeps pinned rows together after applying the normal sort. The sidebar updates its count on pin, unpin and exit.
 
-Run `./tools/navigation.ps1 -Exe ./dist/Pulse.exe` in Windows PowerShell to check all 11 destinations. The test visits every page at three sizes, checks the active item and the absence of a Back button, then exercises keyboard focus, rapid switching, maximized charts and restoration of the process filter, selection and details. Add `-Capture` to save local screenshots in `artifacts`. They may contain process names, paths, services and user names.
-
-The first process scan starts before Windows creates the main window. The UI collects any early result from the existing sample slot after attaching the window. Direct monitor launches still skip process enumeration.
+Run `./tools/workspace.ps1 -Exe ./dist/Pulse.exe -Capture` to check pinning a disposable process, clearing search, unpinning, restoring the selection after inspection and finding the exited process in Recent exits. The navigation test in 0.33 covered all 12 pages and checked that moving keyboard focus leaves the active page unchanged until Enter.
 
 ### Local comparison on 2026-12-21
 
-| Measurement | 0.31 | 0.32 |
+| Measurement | 0.32 | 0.33 |
 | --- | ---: | ---: |
-| Median time to populated list | 96.5 ms | 102.3 ms |
-| 95th percentile time to populated list | 145.6 ms | 148.0 ms |
-| Median launch through first filtered list | 111.3 ms | 114.6 ms |
-| 95th percentile launch through first filtered list | 161.2 ms | 159.5 ms |
-| Executable size | 853 KiB | 858 KiB |
+| Median time to populated list | 93.2 ms | 90.9 ms |
+| 95th percentile time to populated list | 114.6 ms | 139.1 ms |
+| Median launch through first filtered list | 112.7 ms | 112.1 ms |
+| 95th percentile launch through first filtered list | 132.1 ms | 152.3 ms |
+| Executable size | 858 KiB | 867.5 KiB |
 
-Each build ran 40 alternating warm launches. The earlier scan did not produce a measurable launch speedup on this desktop. Both builds loaded 31 modules and none of the optional libraries checked by the probe. A separate experiment installing tooltips on first mouse movement produced inconsistent results. The packaged build sets them up immediately after the first window update.
+Across 40 alternating warm launches per build, the median changed little and the slowest launches were less consistent. Neither build loaded any optional libraries checked by the startup probe. With no pins and 557–567 processes, two paired 20-second Auto runs averaged 4.30 ms of CPU time per second and 4.38 MiB private memory for 0.33, compared with 3.90 ms/s and 4.49 MiB for 0.32. The CPU result changed direction between rounds.
 
-In two paired 30-second Auto runs with 625–629 processes, 0.32 used 5.21 and 2.08 ms of CPU time per second and 4.39 and 4.18 MiB of private memory. The corresponding 0.31 results were 5.73 and 5.20 ms/s and 4.24 and 4.59 MiB. The launch order was reversed in the second round. These short measurements vary with desktop load.
+The Rust suite passed 118 tests with 11 optional tests ignored. Windows denied TCP connections to IPv6 loopback on this host. The test verified both connected endpoints on IPv4 and checked IPv6 listening and UDP sockets. The network UI test passed using a separate IPv4 fixture. Both resize runs passed all 1,120 control comparisons per run.
