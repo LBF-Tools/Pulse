@@ -1,4 +1,4 @@
-# Pulse 0.49
+# Pulse 0.50
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -10,7 +10,7 @@ The sidebar stays visible on all 13 main pages. Select **Windows** to find a doc
 
 Choose another page directly from the sidebar. Page shortcuts also work across the main views. For example, press **Ctrl+I** in Performance to inspect a CPU spike or **Ctrl+S** in Users to jump directly to Services. **Esc** returns to the previous process list and restores its search and selection when available. On a page with a search field, **Esc** clears that field first. Contextual inspectors and standalone compact monitors retain a return button.
 
-Choose **List**, **Tree** or **Apps** above the table. The **…** menu beside the refresh rate holds theme and window settings. Right-click a row or select it and open **Actions** in the status bar. Double-click a process to see details. Choose **Inspect threads** for a snapshot of its activity and dependencies.
+Choose **List**, **Tree** or **Apps** above the table. The **…** menu beside the refresh rate holds theme and window settings. Right-click a row or select it and open **Actions** in the status bar. Double-click a process to see details. Choose **Inspect → Threads and waits** from the process menu for a snapshot of activity and dependencies.
 
 To flag high CPU or working set, press **Ctrl+Shift+A** on the process table. Choose a limit and click the bell beside the process count to see the matches. [How resource alerts work](#resource-alerts-in-044)
 
@@ -35,7 +35,7 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | F5 in Threads and waits | Take a fresh snapshot of the same process |
 | Esc or Ctrl+W in Threads and waits | Return to the live process list |
 | Ctrl+D | Switch between light and dark for this session |
-| Alt+Enter or right-click a live process → File information | Check the digital signature and read the executable’s version, company, path, size, architecture and timestamps |
+| Alt+Enter or right-click a live process → File and copy → File information | Check the digital signature and read the executable’s version, company, path, size, architecture and timestamps |
 | Ctrl+1 / Ctrl+2 in File information | Switch between File details and Security |
 | Ctrl+Shift+C in Security | Copy the SHA-256 hash when available |
 | Ctrl+C, Ctrl+L or F5 in File information | Copy path, open the containing folder or refresh file information |
@@ -45,35 +45,35 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | F5 in Windows | Refresh titles and request a new process snapshot |
 | Ctrl+J in File information | Reveal the process command line or return to the previous tab |
 | Ctrl+A / Ctrl+C in the command text | Select all / copy the selection |
-| Ctrl+Shift+H or … → App history | Start or revisit in-memory usage totals by executable |
+| Ctrl+Shift+H or … → Go to → App history | Start or revisit in-memory usage totals by executable |
 | Enter in App history | Show running processes with the selected executable name |
-| Ctrl+U or … → Users | Show Windows sessions, resource totals and top processes |
+| Ctrl+U or … → Go to → Users | Show Windows sessions, resource totals and top processes |
 | ↑ / ↓, Home / End, Page Up / Page Down or mouse wheel in Users | Select a session |
 | Enter or › in Users | Show processes in the chosen session |
 | F5 in Users | Refresh the process snapshot and session names |
-| Right-click a live process → GPU activity | Inspect just that process on the selected adapter |
-| Right-click → Suspend process | Confirm a temporary suspension |
-| Right-click → Resume process or … → Resume all suspended | Release one or all suspensions held by this instance of Pulse |
-| Ctrl+Shift+G or … → GPU monitor | Show graphics engines and memory |
+| Right-click a live process → Inspect → GPU activity | Inspect just that process on the selected adapter |
+| Right-click → Manage → Suspend process | Confirm a temporary suspension |
+| Right-click → Manage → Resume process or … → Resume all suspended | Release one or all suspensions held by this instance of Pulse |
+| Ctrl+Shift+G or … → Go to → GPU monitor | Show graphics engines and memory |
 | Left / Right, Page Up / Page Down in GPU monitor | Switch adapters or page through engines |
 | Space or F5 in GPU monitor | Pause or resume sampling, or rescan adapters |
-| Ctrl+Shift+M or … → Disk and network | Monitor disk and network transfer rates, or return to the overview |
+| Ctrl+Shift+M or … → Go to → Disk and network | Monitor disk and network transfer rates, or return to the overview |
 | F5 in Disk and network | Reopen counters and start a fresh measurement |
-| Ctrl+Shift+P or right-click a live process → CPU scheduling | Inspect and edit priority, efficiency mode and CPU affinity |
+| Ctrl+Shift+P or right-click a live process → Manage → CPU scheduling | Inspect and edit priority, efficiency mode and CPU affinity |
 | E in CPU scheduling | Stage an efficiency mode change |
 | 1–5, arrow keys and Space in CPU scheduling | Pick a priority class, move between logical processors and toggle a processor |
 | Ctrl+Enter in CPU scheduling | Review changes, then press again to apply |
 | F5 in CPU scheduling | Discard edits and reload the current settings |
 | Esc in either panel | Return to the table |
-| Ctrl+N or right-click a live process → Network | Inspect the process’s TCP connections, listeners and UDP endpoints |
+| Ctrl+N or right-click a live process → Inspect → Network | Inspect the process’s TCP connections, listeners and UDP endpoints |
 | Left, Right or 1–4 in Network | Switch between All, Connections, Listening and UDP |
 | Up, Down, Page Up, Page Down, Home, End or mouse wheel in Network | Select an endpoint |
 | Space or F5 in Network | Pause or resume automatic checks, or take one fresh snapshot with F5 |
 | Ctrl+C in Network | Copy the selected protocol, local address, peer and state, separated by tabs |
 | Esc or Ctrl+N in Network | Return to the live list |
-| Ctrl+S or … → Services | Inspect running, stopped and transitional Windows services |
-| Right-click a live process → Services for this PID | Open Services filtered to the selected PID |
-| Ctrl+B or … → Startup apps | Inspect classic sign-in entries for your account and all users |
+| Ctrl+S or … → Go to → Services | Inspect running, stopped and transitional Windows services |
+| Right-click a live process → Inspect → Hosted services | Open Services filtered to the selected PID |
+| Ctrl+B or … → Go to → Startup apps | Inspect classic sign-in entries for your account and all users |
 | Ctrl+F in Services or Startup apps | Search this view without changing the live process search |
 | Down, Up, Home, End, Page Up or Page Down | Navigate the results. Down moves from search into the results |
 | Left or Right in the results | Change the status or account filter |
@@ -92,7 +92,7 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | Enter or click a live result | Show that process in Tree |
 | Esc in File users | Restore the previous view, selection and search |
 | Click the CPU trace above the live list | Inspect that moment in CPU history |
-| Ctrl+I, History or … → CPU history | Open the highest recent CPU reading |
+| Ctrl+I, History or … → Go to → CPU history | Open the highest recent CPU reading |
 | Left and Right in CPU history | Step through readings |
 | Home or End in CPU history | Jump to the peak or follow the latest reading |
 | 1–5 or Show in tree | Reveal a ranked process in Tree if it is still running |
@@ -103,7 +103,7 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | Click a CPU chart or use Left and Right in the grid | Follow a particular logical processor |
 | Home or click the selected chart again | Follow the busiest processor |
 | Ctrl+M or Esc in System monitor | Return to the process list |
-| Ctrl+H or … → Recent exits | Review processes that disappeared during the last minute |
+| Ctrl+H or … → Go to → Recent exits | Review processes that disappeared during the last minute |
 | Ctrl+C or Ctrl+Shift+C in Recent exits | Copy the selected exit summary or its PID |
 | Ctrl+H or Esc in Recent exits | Restore the live view, search, selection and details |
 | … → Use system theme | Resume following Windows theme changes |
@@ -135,7 +135,7 @@ For a still view, open **Auto refresh** and choose **Manual · F5**. Search and 
 | Delete on a selected row | Confirm ending only that process. No is the default |
 | Right-click a parent → End process tree… | Review the parent and its descendants. Cancel is the default |
 
-**Manage windows** opens the Windows page filtered to the selected process. Right-click a window and choose **Close window** or press **Ctrl+W**. Check the title, executable and PID in the confirmation. **Cancel** is the default. Save your work first. Pulse sends a normal close request to the selected window. The application can prompt, refuse, close other documents or exit. Pulse never escalates a failed request to termination.
+**Manage → Windows** opens the Windows page filtered to the selected process. Right-click a window and choose **Close window** or press **Ctrl+W**. Check the title, executable and PID in the confirmation. **Cancel** is the default. Save your work first. Pulse sends a normal close request to the selected window. The application can prompt, refuse, close other documents or exit. Pulse never escalates a failed request to termination.
 
 **End process** can discard unsaved work. Pulse checks the selected PID and creation time, rejects itself and critical or unverifiable targets, and uses the verified handle for termination. Pulse may lack access to elevated or protected processes. It does not request administrator rights.
 
@@ -157,7 +157,7 @@ Press **Enter** or choose **Run**. Pulse starts the program with its current per
 
 Open **Windows** in the sidebar or press **Ctrl+J**. Type part of a document title, an executable name or a PID. Combine words to narrow the results. For example, `budget excel` looks for both words across the window title, executable and PID. Each titled window gets its own row, even when several share a process. Select **Minimized** to find a hidden document or **Not responding** to isolate a stalled window.
 
-To start from a process, right-click an individual process and choose **Manage windows** or press **Ctrl+Shift+W**. The filter uses its PID and creation time, so a restarted app cannot inherit it. Click the process label at the top or choose **… → Clear process filter** to see all windows again. The selected row’s CPU and working set belong to the entire process and can be shared by several windows.
+To start from a process, right-click an individual process and choose **Manage → Windows** or press **Ctrl+Shift+W**. The filter uses its PID and creation time, so a restarted app cannot inherit it. Click the process label at the top or choose **… → Clear process filter** to see all windows again. The selected row’s CPU and working set belong to the entire process and can be shared by several windows.
 
 Double-click a row or press **Enter** to switch to it. Windows can deny a focus request. If that happens, check the taskbar. For a stalled window, use **Show in tree** or **Ctrl+T** to select the owning process, then **Ctrl+W** to inspect its threads. Closing or ending the process can affect all its windows.
 
@@ -168,7 +168,7 @@ Pulse checks visible, titled top-level windows about every three seconds while t
 ## Investigating a frozen window
 
 1. Choose **Not responding**. Pulse checks visible windows at the process refresh interval. Windows can take several seconds to classify a stalled window.
-2. Select the affected process and choose **Inspect threads** in the status bar. The same command is available from the process context menu and **Ctrl+W**. In Apps or Tree, select an individual process.
+2. Select the affected process and choose **Inspect threads** in the status bar. You can also use **Inspect → Threads and waits** or press **Ctrl+W**. In Apps or Tree, select an individual process.
 3. Check the first few rows. Pulse puts detected cycles and unresponsive window threads first, then prioritizes waits with a known dependency. The table shows thread IDs, names or resources when available, base priorities, lifetime CPU times and wait states.
 4. Select a row to read the chain below the table. For example, **Thread 42 → Mutex → Thread 57** means thread 42 is waiting for a lock owned by thread 57. A thread in another process includes the PID. **Space** filters to waiting threads. Use **Left** and **Right** for longer chains.
 5. Press **F5** to check again. A brief wait is normal. If a cycle or the same dependency persists, investigate the owning application before considering any action that could lose work.
@@ -177,15 +177,15 @@ This view is a read-only snapshot. **No wait found** means Windows did not repor
 
 ## Reading GPU activity
 
-Open **… → GPU monitor**. The chart tracks the busiest engine at each reading over the last minute. For example, 40% on 3D and 25% on Copy gives a headline of 40%. Engines can work in parallel. The two memory bars compare resident bytes with the dedicated and shared capacities reported by the driver. Shared memory comes from system RAM.
+Open **… → Go to → GPU monitor**. The chart tracks the busiest engine at each reading over the last minute. For example, 40% on 3D and 25% on Copy gives a headline of 40%. Engines can work in parallel. The two memory bars compare resident bytes with the dedicated and shared capacities reported by the driver. Shared memory comes from system RAM.
 
-The engine numbers are local to the selected adapter. A generic **Engine** label means the driver did not supply a more specific name. A dash means Pulse has no valid reading, including during the first sample after resuming. Use **F5** after a driver change or attaching an external GPU. For a single process, right-click its row and choose **GPU activity**. The header shows the PID and name. The chart and engine bars now represent that process on the selected adapter. Use Left and Right to switch adapters, or **F5** to rescan. Per-process memory is the committed amount compared with the adapter’s capacity. The adapter overview reports resident memory. Allocations can be shared, so the two views need not add up.
+The engine numbers are local to the selected adapter. A generic **Engine** label means the driver did not supply a more specific name. A dash means Pulse has no valid reading, including during the first sample after resuming. Use **F5** after a driver change or attaching an external GPU. For a single process, right-click its row and choose **Inspect → GPU activity**. The header shows the PID and name. The chart and engine bars now represent that process on the selected adapter. Use Left and Right to switch adapters, or **F5** to rescan. Per-process memory is the committed amount compared with the adapter’s capacity. The adapter overview reports resident memory. Allocations can be shared, so the two views need not add up.
 
 Windows may have no counters for apps without a graphics context. Permission failures and exited processes stop sampling. A refresh checks the original PID and start time again. Returning to the table stops GPU queries.
 
 ## Comparing app usage over time
 
-Open **… → App history** or press **Ctrl+Shift+H** in the process list. To investigate memory growth, choose **Reset**, repeat the action you suspect, then select **Private Δ**. The detail strip shows the first and latest private memory readings. A larger value can reflect additional processes in the group. It doesn't establish a leak.
+Open **… → Go to → App history** or press **Ctrl+Shift+H** in the process list. To investigate memory growth, choose **Reset**, repeat the action you suspect, then select **Private Δ**. The detail strip shows the first and latest private memory readings. A larger value can reflect additional processes in the group. It doesn't establish a leak.
 
 | Column | What it measures |
 | --- | --- |
@@ -202,7 +202,7 @@ Recording is off at launch. Switching pages keeps the recording active. **Esc** 
 
 ## Comparing Windows sessions
 
-Press **Ctrl+U** or select **… → Users**. The table shows each session's account, connection state, process count, CPU and total working set. The same account can appear more than once. Windows groups processes by session ID. This can include processes running under a different account in that session. Session 0 contains system services.
+Press **Ctrl+U** or select **… → Go to → Users**. The table shows each session's account, connection state, process count, CPU and total working set. The same account can appear more than once. Windows groups processes by session ID. This can include processes running under a different account in that session. Session 0 contains system services.
 
 Select a session to see the processes with the highest measured CPU usage and largest working set. Click either process to locate it in Tree. **Enter** or the arrow at the right of a session opens List with a `session:` filter. **Esc** returns to the previous table, selection and search.
 
@@ -226,15 +226,15 @@ Choose **Command line** or press **Ctrl+J** to read the selected process's argum
 
 ## Temporarily suspending a process
 
-Right-click a process and choose **Suspend process**. Check the name and PID before confirming. A suspended process stops doing work but can still hold locks, files and memory. Other apps may stop responding while they wait for it.
+Right-click a process and choose **Manage → Suspend process**. Check the name and PID before confirming. A suspended process stops doing work but can still hold locks, files and memory. Other apps may stop responding while they wait for it.
 
-Pulse marks processes it suspended with an amber pause symbol. Right-click the row to resume it. If the row is filtered out, open **… → Resume all suspended**. Closing this instance of Pulse releases its suspensions. A suspension held by a different tool or Pulse instance remains in effect.
+Pulse marks processes it suspended with an amber pause symbol. Right-click the row and choose **Manage → Resume process**. If the row is filtered out, open **… → Resume all suspended**. Closing this instance of Pulse releases its suspensions. A suspension held by a different tool or Pulse instance remains in effect.
 
 Pulse restricts suspension to the current sign-in session. It checks creation time and critical status and refuses to suspend itself. The action requires Windows 11 process state change support and can fail if Windows denies access.
 
 ## Changing CPU scheduling
 
-Right-click a process and choose **CPU scheduling**. Priority determines how Windows schedules competing work. Affinity limits which logical processors a process can use. Selecting fewer CPUs can slow an app down. High priority can make other apps less responsive.
+Right-click a process and choose **Manage → CPU scheduling**. Priority determines how Windows schedules competing work. Affinity limits which logical processors a process can use. Selecting fewer CPUs can slow an app down. High priority can make other apps less responsive.
 
 Choose **Efficiency mode** or press **E** to stage Low priority and EcoQoS together. This can help background work use less power and can make that process slower. Turning off an applied efficiency mode stages Normal priority and returns execution speed to Windows. If you want another priority, select it before applying. **EcoQoS · Custom** means the process uses EcoQoS with a priority other than Low. Pulse preserves the separate timer-resolution policy.
 
@@ -244,7 +244,7 @@ Pulse checks process identity, critical status and existing settings again befor
 
 ## Checking a process’s network activity
 
-Right-click a process and choose **Network**, or select it and press **Ctrl+N**. In Apps, expand a group and choose an individual process first. Click a row to see the full local and remote addresses below the table. Use **Listening** to see which TCP ports are accepting connections. **Connections** includes established and transitional TCP states. **UDP** shows local bindings. Windows does not provide a UDP peer in this table.
+Right-click a process and choose **Inspect → Network**, or select it and press **Ctrl+N**. In Apps, expand a group and choose an individual process first. Click a row to see the full local and remote addresses below the table. Use **Listening** to see which TCP ports are accepting connections. **Connections** includes established and transitional TCP states. **UDP** shows local bindings. Windows does not provide a UDP peer in this table.
 
 Pulse reads numeric IPv4 and IPv6 endpoints from Windows. It sends no probes, performs no DNS lookups, and stores no connection history. The view reports socket state. It cannot tell you how many bytes crossed a connection. A listener bound to all interfaces can still be blocked by a firewall. Short-lived connections can disappear between checks.
 
@@ -254,15 +254,15 @@ While Network is open, the hidden process list samples every five seconds. Retur
 
 ## Finding a service and its host
 
-Press **Ctrl+S** or choose **… → Services**. Search by display name, internal service name, state, or an exact PID. For example, enter `RpcSs` to find Remote Procedure Call. Choose **Running**, **Stopped** or **Other** to narrow the results. The counts reflect the current search. Other includes paused services and state transitions.
+Press **Ctrl+S** or choose **… → Go to → Services**. Search by display name, internal service name, state, or an exact PID. For example, enter `RpcSs` to find Remote Procedure Call. Choose **Running**, **Stopped** or **Other** to narrow the results. The counts reflect the current search. Other includes paused services and state transitions.
 
-Select a running service and press **Enter** or click **Show process**. Pulse checks the service's current PID and verifies that the same process instance survives a fresh process scan. A successful jump clears the live filter and selects the host in Tree. To see which services share that process, right-click the host and choose **Services for this PID**. This command applies an editable PID filter.
+Select a running service and press **Enter** or click **Show process**. Pulse checks the service's current PID and verifies that the same process instance survives a fresh process scan. A successful jump clears the live filter and selects the host in Tree. To see which services share that process, right-click the host and choose **Inspect → Hosted services**. This command applies an editable PID filter.
 
 The list refreshes about every five seconds while open. Pause it for inspection or press **F5** for an immediate snapshot. Windows can omit services the current account cannot query. The list excludes drivers. Monitoring is read-only and requires no elevation. Shared hosts can run several services, so their CPU and memory figures belong to the entire process.
 
 ## Managing startup apps
 
-Press **Ctrl+B** or choose **… → Startup apps**. Filter by **My account** or **All users**. Search by name, source, or part of the command or path. The selected row shows the stored command or Startup folder path. **Copy** includes its full value, which can contain private arguments. Pulse never executes these command strings.
+Press **Ctrl+B** or choose **… → Go to → Startup apps**. Filter by **My account** or **All users**. Search by name, source, or part of the command or path. The selected row shows the stored command or Startup folder path. **Copy** includes its full value, which can contain private arguments. Pulse never executes these command strings.
 
 Click **Settings ↗** to check or change [Windows startup switches](https://support.microsoft.com/en-gb/windows/experience/startup-boot/configure-startup-applications-in-windows). For a Startup folder item, choose **Show in folder** to select it in Explorer. Press **F5** after making changes. The list shows registrations. A disabled entry can remain registered. Pulse leaves the switches, files and registry values untouched.
 
@@ -354,7 +354,7 @@ The timeline stays in memory for up to 60 seconds. Choose **… → Clear chart 
 
 ## Investigating a process that disappeared
 
-Press **Ctrl+H** or choose **… → Recent exits**. The table shows up to 256 recently departed processes, newest observation first. **Last seen** is the age of the final sample that contained the process. The exact exit time and reason are unknown. Working set and CPU are the last sampled values. Peak CPU is the highest measured CPU share in the minute ending at that last observation. A process seen only once may have no CPU reading.
+Press **Ctrl+H** or choose **… → Go to → Recent exits**. The table shows up to 256 recently departed processes, newest observation first. **Last seen** is the age of the final sample that contained the process. The exact exit time and reason are unknown. Working set and CPU are the last sampled values. Peak CPU is the highest measured CPU share in the minute ending at that last observation. A process seen only once may have no CPU reading.
 
 Select an exit to see its **Age at last sighting** in the status bar. This age stays fixed while **Last seen** advances. Choose **Ctrl+K → Age under 30 sec** to find processes that were young when last sampled. They may have kept running until the next scan. Pulse can miss a process that starts and exits entirely between scans.
 
@@ -424,7 +424,7 @@ Pulse follows the original PID and creation time. It includes a child only when 
 
 ## Inspecting a process
 
-Choose **Details**, **Manage windows** or **End process** from the process menu. Close the details panel with its × or press Enter again on the selected process. A menu command is canceled if the selected process changes or disappears while the menu is open. An application group offers only expand or collapse. Select an individual member to inspect its file or manage its window.
+Choose **Details**, **Manage → Windows** or **End process** from the process menu. Close the details panel with its × or press Enter again on the selected process. A menu command is canceled if the selected process changes or disappears while the menu is open. An application group offers only expand or collapse. Select an individual member to inspect its file or manage its window.
 
 **Details** shows the executable name, PID, reported parent PID, local start time and executable path. Five readouts show cumulative CPU time, private memory, handle count, session ID and age. **Open location** asks File Explorer to select that file. Path lookup runs on a worker and checks the process creation time. Windows can deny access to protected processes. If a file has moved or been replaced, Explorer shows what is currently at the reported path.
 
@@ -439,7 +439,7 @@ These readings come from the existing process snapshot. A dash indicates a missi
 
 ## System monitor
 
-Click the CPU value or memory graph above the process list, press **Ctrl+M** or choose **… → System monitor**. The **Performance** page shows CPU load, memory usage and the peak of each reading over the displayed interval. The window keeps its size and position. Choose **… → Always on top** to keep it visible while you work.
+Click the CPU value or memory graph above the process list, press **Ctrl+M** or choose **… → Go to → Performance**. The **Performance** page shows CPU load, memory usage and the peak of each reading over the displayed interval. The window keeps its size and position. Choose **… → Always on top** to keep it visible while you work.
 
 To open directly in System monitor and skip the initial process scan, run `./dist/Pulse.exe --monitor` in PowerShell. A Windows shortcut can also pass `--monitor` after the executable path.
 
@@ -447,7 +447,7 @@ The monitor reads aggregate Windows counters every second, even in the backgroun
 
 ### Disk and network
 
-Press **Ctrl+Shift+M**, choose **… → Disk and network**, or click **Disk + net** in the monitor overview. Run `./dist/Pulse.exe --throughput` to skip process enumeration and start directly in this view. Click **Overview** or press **Ctrl+Shift+M** again to return to CPU and memory.
+Press **Ctrl+Shift+M**, choose **… → Go to → Disk and network**, or click **Disk + net** in the monitor overview. Run `./dist/Pulse.exe --throughput` to skip process enumeration and start directly in this view. Click **Overview** or press **Ctrl+Shift+M** again to return to CPU and memory.
 
 The two charts show the last 60 seconds of read and write throughput across physical disks, and receive and send throughput across active hardware network adapters. The labels are bytes per second in binary units. Each chart has its own scale, shown at the upper right. A read or receive trace is teal. A write or send trace is blue.
 
@@ -469,7 +469,7 @@ The in-window charts update every second. Pulse samples processes every five sec
 
 ## Watching one process
 
-Select a process and press **Ctrl+Enter**, or right-click it and choose **Watch process**. Pulse switches to a compact view and pauses full process enumeration. You can use **… → Always on top** to keep the monitor visible. Press **Esc** or choose **← Processes** to restore the previous view, search and window placement. The list then refreshes from a new snapshot. Its system graphs and per-process peaks restart after the pause.
+Select a process and press **Ctrl+Enter**, or right-click it and choose **Inspect → Watch process**. Pulse switches to a compact view and pauses full process enumeration. You can use **… → Always on top** to keep the monitor visible. Press **Esc** or choose **← Processes** to restore the previous view, search and window placement. The list then refreshes from a new snapshot. Its system graphs and per-process peaks restart after the pause.
 
 Watch reads CPU time, working set, private memory and handles once per second, including when another window is active. It ignores the list refresh interval. The CPU and working set graphs show up to one minute of samples. Each graph scales independently, starting at zero. CPU uses the same share of total processor capacity as the table and needs two samples. The time below the charts is cumulative process CPU time.
 
@@ -562,6 +562,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\launch.ps1 -Capture
 .\tools\tree.ps1 -Capture
 .\tools\family.ps1 -Capture
+.\tools\menus.ps1 -Capture
 .\tools\export.ps1
 .\tools\navigation.ps1 -Capture
 .\tools\users.ps1 -Capture
@@ -599,6 +600,49 @@ Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refr
 With `-Adaptive` alone, the profiler compares Auto against fixed one-second refresh and checks whether a keystroke wakes Auto. With both `-Adaptive` and `-Baseline`, it runs the foreground Auto policy on both builds and swaps launch order for the second round. Windows can still change activation during the comparison.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Process menus and list refresh in 0.50
+
+[Process menu](artifacts/pulse.menu.process.png) · [Light theme](artifacts/pulse.menu.light.png) · [More](artifacts/pulse.menu.more.png) · [Verification log](artifacts/v0.50.0/verification.txt)
+
+Right-click a process or press **Shift+F10**. The first menu has nine actions, or ten when Pulse finds a child process. Details, pinning, family usage, tree navigation and ending a process stay on the first level.
+
+| Menu | Commands |
+| --- | --- |
+| [Inspect](artifacts/pulse.menu.inspect.png) | Watch a process, inspect threads and waits, check network or GPU activity, or see hosted services |
+| [File and copy](artifacts/pulse.menu.files.png) | Check file information, open the file location, or copy the path or PID |
+| [Manage](artifacts/pulse.menu.manage.png) | Show windows, change CPU scheduling, or suspend or resume a process |
+| [… → Go to](artifacts/pulse.menu.pages.png) | Open another page from the process list |
+
+Use the arrow keys to enter a submenu and **Esc** to return one level. Existing keyboard shortcuts still work from the table. Pulse cancels a menu command if the selection changes while you have the menu open.
+
+### Local verification on 2026-12-23
+
+List now checks the previous order against the latest readings when the row count is unchanged. It moves a limited number of entries before falling back to a full sort. Filtering still runs on the complete list. Tree, Apps and Freeze order keep their existing behavior.
+
+The table shows median time in microseconds per synthetic List rebuild sorted by memory. Light changes adjust 1% of the working sets. The last case rotates the entire input by one row before each rebuild. These timings exclude Windows process sampling and painting.
+
+| Rows | Unchanged, 0.49 → 0.50 | Light changes, 0.49 → 0.50 | Rotated, 0.49 → 0.50 |
+| ---: | ---: | ---: | ---: |
+| 500 | 17.53 → 1.45 | 16.97 → 1.56 | 18.78 → 21.88 |
+| 1,000 | 37.82 → 2.98 | 38.69 → 3.50 | 39.72 → 43.13 |
+| 5,000 | 226.78 → 16.27 | 227.86 → 31.54 | 240.99 → 233.55 |
+
+The extra order check costs about 3 µs in the two smaller rotated cases. A regression test compares the result with a full sort over 180 updates that include process exits, PID reuse, filters, pins and changes in sort order.
+
+The executable is 1,009.5 KiB, up 1.5 KiB. Across 40 alternating warm launches per build, the median time to a populated table was 77.3 ms for 0.50 and 77.6 ms for 0.49. The 95th percentiles were 103.6 and 89.2 ms. Both builds used 3.68 MiB of private memory on the startup check and loaded 32 modules. The optional libraries checked by the script stayed unloaded.
+
+Formatting, Clippy and 165 Rust tests passed. Fourteen optional tests were skipped in the regular run. The separate release benchmark used the same workload on both versions. The Windows checks covered mouse and keyboard interaction, nested menu dismissal, selection changes, both themes, all 13 sidebar pages, 1,120 immediate resize checks and returning from GPU inspection before managing a process. Suspend and resume checks used a temporary worker.
+
+Across two 25-second and two 35-second Auto runs per version, Pulse averaged about 2.22 ms of CPU time per second in 0.50 and 2.47 in 0.49. The relative ordering changed between runs. This comparison does not establish a consistent overall speedup. The table held 435–439 processes and private memory ranged from 3.72 to 4.06 MiB in 0.50.
+
+A separate collection test with 434 processes measured 5.41 ms of wall time for the Windows query alone and 5.07 ms for collecting and sorting. These phases run in separate loops and vary with system load. The Windows query remains much more expensive than rebuilding the list.
+
+```powershell
+.\tools\menus.ps1 -Exe .\dist\Pulse.exe -Capture
+cargo test --release --locked --offline profile_list_refresh -- --ignored --nocapture
+cargo test --release --locked --offline profile_collection -- --ignored --nocapture
+```
 
 ## Family usage in 0.49
 

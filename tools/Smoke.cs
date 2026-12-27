@@ -60,13 +60,37 @@ public static class PulseSmoke {
         Post(list,0x100,13,0);
         Wait(()=>IsWindowVisible(GetDlgItem(w,14)),"open details via Enter");
     }
+    [DllImport("user32")] static extern IntPtr GetSubMenu(IntPtr menu,int pos);
+    [DllImport("user32")] static extern uint GetMenuItemID(IntPtr menu,int pos);
+    static IntPtr ContainingMenu(IntPtr menu,uint command){
+        for(int i=0;i<GetMenuItemCount(menu);i++){
+            if(GetMenuItemID(menu,i)==command)return menu;
+            var child=GetSubMenu(menu,i);
+            if(child!=IntPtr.Zero&&GetMenuState(child,command,0)!=uint.MaxValue)return child;
+        }
+        return IntPtr.Zero;
+    }
+    static uint State(IntPtr menu,uint command){
+        var owner=ContainingMenu(menu,command);
+        return owner==IntPtr.Zero?uint.MaxValue:GetMenuState(owner,command,0);
+    }
+    static void ChooseItem(IntPtr w,IntPtr menu,uint command,char key){
+        var owner=ContainingMenu(menu,command);
+        Check(owner!=IntPtr.Zero&&(GetMenuState(owner,command,0)&3)==0,"missing or disabled command "+command);
+        if(owner!=menu){
+            char group=GetMenuState(owner,34,0)!=uint.MaxValue?'i':GetMenuState(owner,91,0)!=uint.MaxValue?'f':GetMenuState(owner,84,0)!=uint.MaxValue?'m':'g';
+            Post(w,0x102,group,1);
+            Wait(()=>ProcessMenu(w)==owner,"open submenu "+group+" for command "+command);
+        }
+        Post(w,0x102,key,1);
+    }
     static uint Options(IntPtr w,uint item,char key=' '){
         Check(Post(GetDlgItem(w,12),0xf5,0,0),"post More");
         IntPtr menu=IntPtr.Zero;
         Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"More menu missing for command "+item+" ("+key+")");
-        uint state=GetMenuState(menu,item,0);
+        uint state=State(menu,item);
         if(key==' ')Post(w,0x1f,0,0);
-        else Post(w,0x102,key,1);
+        else ChooseItem(w,menu,item,key);
         Wait(()=>ProcessMenu(w)==IntPtr.Zero,"More menu dismissal "+item+" ("+key+")");
         Check(state!=uint.MaxValue,"missing option "+item);
         Send(w,0,0,0);
@@ -97,11 +121,11 @@ public static class PulseSmoke {
                 Check(GetMenuItemCount(menu)==1 && (GetMenuState(menu,26,0)&3)==0,"group menu actions");
             }else{
                 uint treeState=GetMenuState(menu,126,0);
-                Check(GetMenuItemCount(menu)==(treeState==uint.MaxValue?19:20),"process menu actions");
+                Check(GetMenuItemCount(menu)==(treeState==uint.MaxValue?12:13),"process menu actions");
                 if(treeState!=uint.MaxValue&&!actionable)Check((treeState&3)!=0,"tree enabled on a protected row");
-                foreach(uint id in new uint[]{17,24,25,34,37,71,82,87,91,113,114,128})Check((GetMenuState(menu,id,0)&3)==0,"file or copy action missing");
+                foreach(uint id in new uint[]{17,24,25,34,37,71,82,87,91,113,114,128})Check((State(menu,id)&3)==0,"file or copy action missing");
                 foreach(uint id in new uint[]{15,16,84,88}){
-                    var state=GetMenuState(menu,id,0);
+                    var state=State(menu,id);
                     Check(state!=uint.MaxValue && ((state&3)==0)==actionable,"incorrect process action availability");
                 }
             }
@@ -608,7 +632,7 @@ public static class PulseSmoke {
     static void StartWatch(IntPtr w,IntPtr list){
         Check(PostContext(list,0x7b,list,-1),"open watch menu");
         Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"watch menu");
-        Post(w,0x102,'w',1);
+        ChooseItem(w,ProcessMenu(w),34,'w');
         Wait(()=>IsWindowVisible(GetDlgItem(w,33))&&!IsWindowVisible(list),"compact watch view");
     }
     static int WatchValue(IntPtr w,bool memory){
@@ -1754,6 +1778,92 @@ public static class PulseSmoke {
             }
         }
     }
+    public static void TestMenus(string exe,string fixture,string image){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var child=Process.Start(new ProcessStartInfo(fixture,"root"){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+            }))
+            using(var app=new Meter()){
+                try{
+                    Check(child.StandardOutput.ReadLine().Split(' ').Length==2,"fixture descendants");
+                    app.Open(exe);
+                    var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                    var query="pid:"+child.Id;
+                    Action select=()=>{
+                        SetText(edit,12,0,query);
+                        Wait(()=>Count(list)==1,"filtered parent");
+                        Post(edit,0x100,0x28,1);
+                        Wait(()=>Selected(list)==0,"parent selected");
+                    };
+                    Func<IntPtr> open=()=>{
+                        PostContext(list,0x7b,list,-1);
+                        IntPtr m=IntPtr.Zero;
+                        Wait(()=>(m=ProcessMenu(w))!=IntPtr.Zero,"process popup");
+                        return m;
+                    };
+                    Action cancel=()=>{
+                        Post(w,0x1f,0,0);
+                        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss popup tree");
+                    };
+                    Action<string> shot=label=>{
+                        if(String.IsNullOrEmpty(image))return;
+                        Thread.Sleep(180);
+                        using(var b=Painted(MenuWindow(w)))b.Save(System.IO.Path.ChangeExtension(image,label+".png"),System.Drawing.Imaging.ImageFormat.Png);
+                    };
+                    Action<IntPtr,char,uint> branch=(m,key,id)=>{
+                        var expected=ContainingMenu(m,id);
+                        Check(expected!=IntPtr.Zero&&expected!=m,"nested command "+id);
+                        Post(w,0x102,key,1);
+                        Wait(()=>ProcessMenu(w)==expected,"open branch "+key);
+                    };
+                    select();
+                    var menu=open();
+                    Check(GetMenuItemCount(menu)==13,"ten root actions plus three separators");
+                    foreach(uint id in new uint[]{14,114,128,37,38,16,126})Check(ContainingMenu(menu,id)==menu,"missing root command "+id);
+                    shot("process");
+                    foreach(var pair in new[]{Tuple.Create('i',34u,"inspect"),Tuple.Create('f',91u,"files"),Tuple.Create('m',84u,"manage")}){
+                        branch(menu,pair.Item1,pair.Item2);
+                        shot(pair.Item3);
+                        Post(w,0x100,27,1);
+                        Wait(()=>ProcessMenu(w)==menu,"Escape returns to parent");
+                    }
+                    branch(menu,'i',71);
+                    SetText(edit,12,0,"pulse_menu_no_match_9983");
+                    Check(Count(list)==0,"deselect during submenu");
+                    Post(w,0x102,'n',1);
+                    Wait(()=>ProcessMenu(w)==IntPtr.Zero,"nested dismissal after changed selection");
+                    Send(w,0,0,0);
+                    Check(IsWindowVisible(list)&&!IsWindowVisible(GetDlgItem(w,33)),"nested action followed a different selection");
+                    select();
+                    Post(GetDlgItem(w,12),0xf5,0,0);
+                    Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"More");
+                    shot("more");
+                    branch(menu,'g',39);
+                    shot("pages");
+                    Post(w,0x102,'x',1);
+                    Wait(()=>ActivePage(w,105),"Go to Recent exits");
+                    Post(w,0x100,27,1);
+                    Wait(()=>IsWindowVisible(list)&&ActivePage(w,100)&&SearchText(edit)==query&&Selected(list)==0,"restore selection from Recent exits");
+                    if((Options(w,29)&3)==0){
+                        SwitchTheme(w);
+                        menu=open();shot("light");
+                        branch(menu,'f',91);shot("light-files");
+                        cancel();
+                    }
+                    ChooseRowCommand(w,list,91,'f');
+                    Wait(()=>!IsWindowVisible(list)&&Caption(w).Contains("File information"),"File information via submenu");
+                    Post(w,0x100,27,1);
+                    Wait(()=>IsWindowVisible(list)&&Selected(list)==0,"return from file information");
+                    Check(!child.HasExited,"fixture must remain running");
+                    Console.WriteLine("Menus passed | 10 top-level actions | Inspect, File and copy, Manage, Go to | Escape | stale selection canceled | theme | File information | Recent exits");
+                }finally{
+                    if(!child.HasExited)child.StandardInput.Close();
+                    child.WaitForExit(3000);
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
+    }
     public static void TestFamily(string exe,string fixture,string image,int seconds,bool auto){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
@@ -2026,10 +2136,13 @@ public static class PulseSmoke {
                             Wait(()=>Selected(list)==0,"select fixture");
                         };
                         Action<char> menu=(key)=>{
+                            // A long GPU inspection pauses the list sampler. Wait for
+                            // Pulse to validate a new sample before opening a popup.
+                            Wait(()=>IsWindowEnabled(GetDlgItem(w,113)),"fresh fixture actions before "+key);
                             Check(Count(list)==1&&Selected(list)==0&&SearchText(edit)==filter&&!child.HasExited,"fixture selection");
                             PostContext(list,0x7b,list,-1);
                             Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"open process menu");
-                            Post(w,0x102,key,1);
+                            ChooseItem(w,ProcessMenu(w),key=='f'?91u:key=='g'?87u:key=='r'?89u:88u,key);
                             Wait(()=>ProcessMenu(w)==IntPtr.Zero,"process menu dismissal");
                         };
                         Action leave=()=>{
@@ -2193,7 +2306,7 @@ public static class PulseSmoke {
                     Wait(()=>Selected(list)==0,"select fixture");
                     PostContext(list,0x7b,list,-1);
                     Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"process menu");
-                    Post(w,0x102,'s',1);
+                    ChooseItem(w,ProcessMenu(w),84,'s');
                     Wait(()=>IsWindowVisible(back)&&!IsWindowVisible(list)&&ProcessMenu(w)==IntPtr.Zero,"open CPU scheduling");
                     int dpi=(int)GetDpiForWindow(w);
                     Rectangle r;Check(GetClientRect(w,out r),"initial bounds");
@@ -2328,7 +2441,7 @@ public static class PulseSmoke {
                 Thread.Sleep(1200);
                 PostContext(list,0x7b,list,-1);
                 Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"process services context menu");
-                Post(w,0x102,'v',1);
+                ChooseItem(w,ProcessMenu(w),82,'v');
                 Wait(()=>!IsWindowVisible(list)&&SearchText(edit)==original,"process services filter");
                 Thread.Sleep(200);
                 Check(!hasEntry(),"test app should host no services");
@@ -2363,7 +2476,7 @@ public static class PulseSmoke {
                     Wait(()=>Selected(list)==0,"select network fixture");
                     PostContext(list,0x7b,list,-1);
                     Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"open process menu");
-                    Post(w,0x102,'n',1);
+                    ChooseItem(w,ProcessMenu(w),71,'n');
                     Wait(()=>IsWindowVisible(back)&&!IsWindowVisible(list)&&ProcessMenu(w)==IntPtr.Zero,"network panel");
                     Func<bool> hasEndpoint=()=>{Thread.Sleep(85);return (Options(w,74)&3)==0;};
                     Wait(hasEndpoint,"network endpoints missing");
@@ -2551,11 +2664,11 @@ public static class PulseSmoke {
                         IntPtr menu=IntPtr.Zero;
                         Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"stale menu missing");
                         try{
-                            foreach(uint id in new uint[]{15,16,17,24,34,84,88,113}){
-                                uint state=GetMenuState(menu,id,0);
+                            foreach(uint id in new uint[]{15,16,17,24,34,71,82,84,87,88,91,113,114,128}){
+                                uint state=State(menu,id);
                                 Check(state!=uint.MaxValue&&(state&3)!=0,"stale action enabled "+id);
                             }
-                            Check((GetMenuState(menu,25,0)&3)==0,"copy PID unavailable");
+                            Check((State(menu,25)&3)==0,"copy PID unavailable");
                         }finally{Post(w,0x1f,0,0);}
                         Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss stale menu");
                         refresh();
@@ -3192,8 +3305,7 @@ public static class PulseSmoke {
         PostContext(list,0x7b,list,-1);
         IntPtr menu=IntPtr.Zero;
         Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"navigation menu");
-        Check((GetMenuState(menu,command,0)&3)==0,"navigation command disabled");
-        Post(w,0x102,key,1);
+        ChooseItem(w,menu,command,key);
         Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss navigation menu");
     }
     // Compare the live heading and footer against the same window forced

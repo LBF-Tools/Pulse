@@ -1003,7 +1003,13 @@ impl Canvas<'_> {
     }
 }
 impl App {
-    pub(super) unsafe fn draw_menu_item(&self, item: &DRAWITEMSTRUCT, label: &str) {
+    pub(super) unsafe fn draw_menu_item(
+        &self,
+        item: &DRAWITEMSTRUCT,
+        name: &[u16],
+        keys: &[u16],
+        submenu: bool,
+    ) {
         let dc = item.hDC;
         let saved = SaveDC(dc);
         let t = self.theme;
@@ -1020,7 +1026,7 @@ impl App {
             t.text
         };
         fill(dc, r, t.panel);
-        if label.is_empty() {
+        if name.is_empty() {
             fill(
                 dc,
                 rect(r.left + p(10), mid, r.right - p(10), mid + 1),
@@ -1055,7 +1061,16 @@ impl App {
                     ],
                 );
             }
-            let (name, keys) = label.split_once('\t').unwrap_or((label, ""));
+            // Windows paints its own black arrow after WM_DRAWITEM.
+            if submenu && t.dark {
+                let base = if selected {
+                    t.teal
+                } else {
+                    mix(t.panel, t.muted, 78)
+                };
+                let tile = rect(r.right - p(16), mid - p(8), r.right - p(1), mid + p(7));
+                rounded(dc, tile, p(6), base, base);
+            }
             r.left += p(33);
             r.right -= p(15);
             let font = if item.itemID as usize == DETAILS {
@@ -1072,19 +1087,20 @@ impl App {
             };
             DrawTextW(
                 dc,
-                wide(name).as_ptr(),
-                -1,
+                name.as_ptr(),
+                name.len() as i32,
                 &mut r,
                 DT_SINGLELINE | DT_VCENTER | prefix,
             );
             if !keys.is_empty() {
-                draw(
+                SelectObject(dc, self.fonts[0]);
+                SetTextColor(dc, if disabled { ink } else { t.muted });
+                DrawTextW(
                     dc,
-                    keys,
-                    r,
-                    self.fonts[0],
-                    if disabled { ink } else { t.muted },
-                    DT_RIGHT,
+                    keys.as_ptr(),
+                    keys.len() as i32,
+                    &mut r,
+                    DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_RIGHT,
                 );
             }
         }

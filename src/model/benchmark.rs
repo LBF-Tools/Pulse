@@ -151,3 +151,59 @@ fn profile_view() {
         );
     }
 }
+
+#[test]
+#[ignore = "release benchmark, see README"]
+fn profile_list_refresh() {
+    for n in [500usize, 1_000, 5_000] {
+        let rows = (0..n)
+            .map(|i| Row {
+                key: Key {
+                    pid: (i + 1) as u32,
+                    born: 1,
+                },
+                name: "host.exe".into(),
+                search: "host.exe".into(),
+                memory: Some(((i * 7919) % 10007) as u64 * 4096),
+                ..Default::default()
+            })
+            .collect();
+        let mut v = View {
+            snap: Some(Snapshot {
+                rows,
+                at: Instant::now(),
+                cpu: None,
+                ram: None,
+                fallback: false,
+            }),
+            ..Default::default()
+        };
+        v.rebuild();
+        let mut step = 0;
+        for kind in ["steady", "light churn", "reindexed"] {
+            let time = median_us(500_000 / n, || {
+                let rows = &mut v.snap.as_mut().unwrap().rows;
+                match kind {
+                    "steady" => {}
+                    "light churn" => {
+                        // Move one percent of working sets by 16 pages.
+                        for i in (step % 100..n).step_by(100) {
+                            rows[i].memory = rows[i].memory.map(|m| m ^ (16 * 4096));
+                        }
+                    }
+                    _ => rows.rotate_left(1),
+                }
+                step += 1;
+                v.rebuild();
+                black_box(&v.order);
+            });
+            assert_eq!(v.order.len(), n);
+            let rows = &v.snap.as_ref().unwrap().rows;
+            assert!(v
+                .order
+                .windows(2)
+                .all(|p| rows[p[0]].memory >= rows[p[1]].memory));
+            eprintln!("{n:4} rows {kind:12} {time:.2} us per List rebuild");
+        }
+    }
+}

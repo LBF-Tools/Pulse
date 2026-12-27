@@ -408,7 +408,6 @@ impl View {
                 &groups[i - rows.len()]
             }
         };
-        self.sorted.clear();
         let compare_rows = |&i: &usize, &j: &usize| {
             let (a, b) = (display(i), display(j));
             match self.sort {
@@ -453,6 +452,7 @@ impl View {
         if self.frozen {
             // The previous preorder assigned dense ranks, even to hidden rows.
             // Leave holes for exits and append newcomers in the active sort order.
+            self.sorted.clear();
             let slots = self.ranks.len() + self.hierarchy.group_ranks.len();
             self.sorted.resize(slots, usize::MAX);
             for i in indices {
@@ -471,7 +471,30 @@ impl View {
             }
             self.sorted[slots..].sort_unstable_by(compare_rows);
             self.sorted.retain(|&i| i != usize::MAX);
+        } else if self.mode == Mode::List && self.sorted.len() == rows.len() {
+            // sorted is always a permutation of all indices, even after filtering.
+            // Revalidate against this snapshot, never reuse identities or metrics.
+            // Limit shifts to a linear budget when Windows has renumbered rows.
+            let mut budget = rows.len() / 4 + 8;
+            for i in 1..self.sorted.len() {
+                let current = self.sorted[i];
+                if compare_rows(&self.sorted[i - 1], &current) != Ordering::Greater {
+                    continue;
+                }
+                let pos = self.sorted[..i - 1]
+                    .partition_point(|prev| compare_rows(prev, &current) != Ordering::Greater);
+                let Some(left) = budget.checked_sub(i - pos) else {
+                    self.sorted.clear();
+                    self.sorted.extend(indices);
+                    self.sorted.sort_unstable_by(compare_rows);
+                    break;
+                };
+                budget = left;
+                self.sorted.copy_within(pos..i, pos + 1);
+                self.sorted[pos] = current;
+            }
         } else {
+            self.sorted.clear();
             self.sorted.extend(indices);
             self.sorted.sort_unstable_by(compare_rows);
         }
@@ -581,6 +604,79 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn incremental_list_order_matches_fresh_sort_after_churn() {
+        let rows = (0..257u32)
+            .map(|i| Row {
+                key: Key {
+                    pid: i + 1,
+                    born: i as u64 + 1,
+                },
+                parent: i,
+                search: format!("worker{}.exe", i % 7),
+                memory: (!i.is_multiple_of(9)).then_some((i % 31) as u64),
+                cpu: (!i.is_multiple_of(8)).then_some((i % 13) as f64),
+                threads: i % 17,
+                ..Default::default()
+            })
+            .collect();
+        let mut v = View {
+            snap: Some(Snapshot {
+                rows,
+                at: Instant::now(),
+                cpu: None,
+                ram: None,
+                fallback: false,
+            }),
+            ..Default::default()
+        };
+        v.rebuild();
+        for step in 0..180 {
+            v.sort = [3, 2, 1, 0, 4][step / 12 % 5];
+            v.desc = step % 24 < 12;
+            let rows = &mut v.snap.as_mut().unwrap().rows;
+            match step % 12 {
+                1 => rows[5].memory = Some(17),
+                2 => rows.rotate_right(1),
+                3 => rows.reverse(),
+                4 => rows[42].key.born += 1,
+                5 => {
+                    rows.remove(7);
+                }
+                6 => rows.push(Row {
+                    key: Key {
+                        pid: 1000 + step as u32,
+                        born: 17,
+                    },
+                    ..Default::default()
+                }),
+                7 => v.filter = "worker3".into(),
+                8 => v.filter.clear(),
+                9 => {
+                    v.toggle_pin(0);
+                }
+                10 => {
+                    v.mode = Mode::Tree;
+                    v.rebuild();
+                    v.mode = Mode::List;
+                }
+                11 => {
+                    v.set_frozen(true);
+                    v.rebuild();
+                    v.set_frozen(false);
+                }
+                _ => {}
+            }
+            v.rebuild();
+            let fast = v.order.clone();
+            let all = v.sorted.clone();
+            v.sorted.clear();
+            v.rebuild();
+            assert_eq!(fast, v.order, "visible order at {step}");
+            assert_eq!(all, v.sorted, "full order at {step}");
+        }
+    }
+
     #[test]
     fn cpu_time_keeps_days_and_distinguishes_missing_from_zero() {
         let mut r = Row::default();

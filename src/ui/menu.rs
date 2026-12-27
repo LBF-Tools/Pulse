@@ -29,9 +29,84 @@ unsafe fn copy_text(owner: HWND, value: &str) -> bool {
 // Keep the native HMENU, captions, check states, keyboard navigation and
 // dismissal behavior. Only the item surfaces need custom colors.
 pub(super) struct Appearance {
-    handle: HMENU,
-    labels: Vec<(u32, String)>,
+    items: Vec<Caption>,
 }
+
+// Keep UTF-16 captions in the form GDI consumes. A menu position is local to
+// its HMENU. Owner-draw itemData indexes this single, short-lived caption list.
+struct Caption {
+    menu: HMENU,
+    child: HMENU,
+    pos: u32,
+    text: [u16; 96],
+    len: usize,
+    split: usize,
+    key: Option<char>,
+    width: i32,
+}
+impl Appearance {
+    unsafe fn prepare(&mut self, menu: HMENU) {
+        let start = self.items.len();
+        let count = GetMenuItemCount(menu).max(0) as u32;
+        let mut width = if GetMenuItemID(menu, 0) as usize == FIRST_PRESET {
+            278
+        } else {
+            178
+        };
+        self.items.reserve(count as usize);
+        for pos in 0..count {
+            let mut text = [0u16; 96];
+            let mut info = MENUITEMINFOW {
+                cbSize: size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_FTYPE | MIIM_STRING | MIIM_SUBMENU,
+                dwTypeData: text.as_mut_ptr(),
+                cch: text.len() as u32,
+                ..Default::default()
+            };
+            if GetMenuItemInfoW(menu, pos, 1, &mut info) == 0 {
+                continue;
+            }
+            let len = if info.fType & MFT_SEPARATOR != 0 {
+                0
+            } else {
+                (info.cch as usize).min(text.len() - 1)
+            };
+            let name = &text[..len];
+            let split = name.iter().position(|&c| c == 9).unwrap_or(len);
+            if split < len {
+                width = width.max(246);
+            }
+            let key = name
+                .windows(2)
+                .find(|p| p[0] == b'&' as u16)
+                .and_then(|p| char::from_u32(p[1] as u32));
+            info.fMask = MIIM_FTYPE | MIIM_DATA;
+            info.fType |= MFT_OWNERDRAW;
+            info.dwItemData = self.items.len() + 1;
+            if SetMenuItemInfoW(menu, pos, 1, &info) != 0 {
+                self.items.push(Caption {
+                    menu,
+                    child: info.hSubMenu,
+                    pos,
+                    text,
+                    len,
+                    split,
+                    key,
+                    width,
+                });
+            }
+        }
+        let end = self.items.len();
+        for index in start..end {
+            self.items[index].width = width;
+            let child = self.items[index].child;
+            if !child.is_null() {
+                self.prepare(child);
+            }
+        }
+    }
+}
+
 unsafe fn track(h: HWND, menu: HMENU, at: POINT, align: u32) -> usize {
     let mut brush = null_mut();
     APP.with(|slot| {
@@ -46,33 +121,14 @@ unsafe fn track(h: HWND, menu: HMENU, at: POINT, align: u32) -> usize {
         }
         let info = MENUINFO {
             cbSize: size_of::<MENUINFO>() as u32,
-            fMask: MIM_BACKGROUND,
+            fMask: MIM_BACKGROUND | MIM_APPLYTOSUBMENUS,
             hbrBack: brush,
             ..Default::default()
         };
         SetMenuInfo(menu, &info);
-        let mut labels = Vec::new();
-        for i in 0..GetMenuItemCount(menu).max(0) as u32 {
-            let mut buf = [0u16; 96];
-            let len = GetMenuStringW(menu, i, buf.as_mut_ptr(), buf.len() as i32, MF_BYPOSITION);
-            labels.push((
-                GetMenuItemID(menu, i as i32),
-                String::from_utf16_lossy(&buf[..len as usize]),
-            ));
-            let mut item = MENUITEMINFOW {
-                cbSize: size_of::<MENUITEMINFOW>() as u32,
-                fMask: MIIM_FTYPE,
-                ..Default::default()
-            };
-            if GetMenuItemInfoW(menu, i, 1, &mut item) != 0 {
-                item.fType |= MFT_OWNERDRAW;
-                SetMenuItemInfoW(menu, i, 1, &item);
-            }
-        }
-        app.active_menu = Some(Appearance {
-            handle: menu,
-            labels,
-        });
+        let mut appearance = Appearance { items: Vec::new() };
+        appearance.prepare(menu);
+        app.active_menu = Some(appearance);
     });
     let cmd = TrackPopupMenuEx(
         menu,
@@ -90,7 +146,7 @@ unsafe fn track(h: HWND, menu: HMENU, at: POINT, align: u32) -> usize {
         });
         let info = MENUINFO {
             cbSize: size_of::<MENUINFO>() as u32,
-            fMask: MIM_BACKGROUND,
+            fMask: MIM_BACKGROUND | MIM_APPLYTOSUBMENUS,
             ..Default::default()
         };
         SetMenuInfo(menu, &info);
@@ -102,57 +158,59 @@ unsafe fn track(h: HWND, menu: HMENU, at: POINT, align: u32) -> usize {
 impl App {
     pub(super) unsafe fn menu_message(&self, msg: u32, w: usize, l: isize) -> Option<isize> {
         let menu = self.active_menu.as_ref()?;
-        let find = |id| {
-            menu.labels
-                .iter()
-                .find(|(key, _)| *key == id)
-                .map(|(_, s)| s.as_str())
-        };
+        let find = |data: usize| menu.items.get(data.wrapping_sub(1));
         match msg {
             WM_MEASUREITEM if l != 0 => {
                 let item = &mut *(l as *mut MEASUREITEMSTRUCT);
                 if item.CtlType != ODT_MENU {
                     return None;
                 }
-                let label = find(item.itemID)?;
-                let wide = menu.labels.iter().any(|(_, s)| s.contains('\t'));
-                let width = if menu
-                    .labels
-                    .first()
-                    .is_some_and(|(id, _)| *id as usize == FIRST_PRESET)
-                {
-                    278
-                } else if wide {
-                    246
-                } else {
-                    178
-                };
-                item.itemWidth = self.px(width) as u32;
-                item.itemHeight = self.px(if label.is_empty() { 9 } else { 32 }) as u32;
+                let caption = find(item.itemData)?;
+                item.itemWidth = self.px(caption.width) as u32;
+                item.itemHeight = self.px(if caption.len == 0 { 9 } else { 32 }) as u32;
                 Some(1)
             }
             WM_DRAWITEM if l != 0 => {
                 let item = &*(l as *const DRAWITEMSTRUCT);
-                if item.CtlType != ODT_MENU || item.hwndItem != menu.handle {
+                if item.CtlType != ODT_MENU {
                     return None;
                 }
-                self.draw_menu_item(item, find(item.itemID)?);
+                let c = find(item.itemData)?;
+                if item.hwndItem != c.menu {
+                    return None;
+                }
+                let keys = c.text.get(c.split + 1..c.len).unwrap_or_default();
+                self.draw_menu_item(item, &c.text[..c.split], keys, !c.child.is_null());
                 Some(1)
             }
-            WM_MENUCHAR if l as HMENU == menu.handle => {
+            WM_MENUCHAR => {
+                let handle = l as HMENU;
                 let key = char::from_u32(w as u16 as u32)?;
-                let index = menu.labels.iter().position(|(id, s)| {
-                    s.split_once('&')
-                        .and_then(|(_, tail)| tail.chars().next())
-                        .is_some_and(|ch| ch.eq_ignore_ascii_case(&key))
-                        && GetMenuState(menu.handle, *id, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED)
+                let c = menu.items.iter().find(|c| {
+                    c.menu == handle
+                        && c.key.is_some_and(|k| k.eq_ignore_ascii_case(&key))
+                        && GetMenuState(handle, c.pos, MF_BYPOSITION) & (MF_GRAYED | MF_DISABLED)
                             == 0
                 })?;
-                Some(((MNC_EXECUTE << 16) | index as u32) as isize)
+                Some(((MNC_EXECUTE << 16) | c.pos) as isize)
             }
             _ => None,
         }
     }
+}
+
+// The parent owns attached popups. On allocation failure keep the actions
+// available in the parent and let DestroyMenu free the whole tree once.
+unsafe fn submenu(menu: HMENU, title: *const u16) -> HMENU {
+    let child = CreatePopupMenu();
+    if child.is_null() {
+        return menu;
+    }
+    if AppendMenuW(menu, MF_POPUP, child as usize, title) == 0 {
+        DestroyMenu(child);
+        return menu;
+    }
+    child
 }
 
 struct Popup {
@@ -168,11 +226,8 @@ impl Drop for Popup {
         }
     }
 }
-impl Popup {
-    unsafe fn add(&self, id: usize, label: &str, enabled: bool) {
-        let flags = if enabled { MF_STRING } else { MF_GRAYED };
-        AppendMenuW(self.menu, flags, id, wide(label).as_ptr());
-    }
+unsafe fn action_item(menu: HMENU, id: usize, label: *const u16, enabled: bool) {
+    AppendMenuW(menu, if enabled { MF_STRING } else { MF_GRAYED }, id, label);
 }
 
 impl App {
@@ -237,66 +292,91 @@ impl App {
         if let Some(row) = self.view.row(index) {
             let file = row.key.born != 0 && !self.stale() && !self.busy;
             let action = file && row.actionable();
-            popup.add(
+            action_item(
+                menu,
                 DETAILS,
                 if self.expanded {
-                    "&Hide details\tEnter"
+                    w!("&Hide details\tEnter")
                 } else {
-                    "&Details\tEnter"
+                    w!("&Details\tEnter")
                 },
                 true,
             );
             SetMenuDefaultItem(menu, DETAILS as u32, 0);
-            popup.add(
+            action_item(
+                menu,
                 PIN,
                 if row.pinned {
-                    "Remove pin\tCtrl+P"
+                    w!("Un&pin process\tCtrl+P")
                 } else {
-                    "Pin process\tCtrl+P"
+                    w!("&Pin process\tCtrl+P")
                 },
                 file,
             );
-            popup.add(THREADS, "Inspect t&hreads and waits…\tCtrl+W", file);
-            popup.add(IMAGE_INFO, "&File information…\tAlt+Enter", file);
-            popup.add(PROCESS_GPU, "&GPU activity", file);
-            popup.add(HOSTED_SERVICES, "Ser&vices for this PID", file);
-            popup.add(SCHEDULING, "CPU &scheduling…\tCtrl+Shift+P", action);
-            popup.add(NETWORK, "&Network\tCtrl+N", file);
-            popup.add(WATCH, "&Watch process\tCtrl+Enter", file);
-            popup.add(FAMILY, "Famil&y usage\tCtrl+Shift+T", file);
-            popup.add(SHOW_TREE, "Show in &tree\tCtrl+T", !self.stale());
-            popup.add(
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            action_item(menu, FAMILY, w!("Famil&y usage\tCtrl+Shift+T"), file);
+            action_item(menu, SHOW_TREE, w!("Show in &tree\tCtrl+T"), !self.stale());
+            action_item(
+                menu,
                 PARENT,
-                "Go to p&arent\tCtrl+Up",
+                w!("Go to p&arent\tCtrl+Up"),
                 popup.parent.is_some() && !self.stale(),
             );
-            popup.add(LOCATION, "Open file &location\tCtrl+L", file);
-            popup.add(COPY, "Copy &path\tCtrl+C", file);
-            popup.add(COPY_PID, "Copy process &ID\tCtrl+Shift+C", true);
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            let inspect = submenu(menu, w!("&Inspect"));
+            action_item(inspect, WATCH, w!("&Watch process\tCtrl+Enter"), file);
+            action_item(inspect, THREADS, w!("T&hreads and waits\tCtrl+W"), file);
+            action_item(inspect, NETWORK, w!("&Network\tCtrl+N"), file);
+            action_item(inspect, PROCESS_GPU, w!("&GPU activity"), file);
+            action_item(inspect, HOSTED_SERVICES, w!("Hosted ser&vices"), file);
+            let files = submenu(menu, w!("&File and copy"));
+            action_item(files, IMAGE_INFO, w!("&File information…\tAlt+Enter"), file);
+            action_item(files, LOCATION, w!("Open file &location\tCtrl+L"), file);
+            AppendMenuW(files, MF_SEPARATOR, 0, null());
+            action_item(files, COPY, w!("Copy &path\tCtrl+C"), file);
+            action_item(files, COPY_PID, w!("Copy process &ID\tCtrl+Shift+C"), true);
+            let manage = submenu(menu, w!("&Manage"));
+            action_item(
+                manage,
+                MANAGE_WINDOWS,
+                w!("&Windows…\tCtrl+Shift+W"),
+                action,
+            );
+            action_item(
+                manage,
+                SCHEDULING,
+                w!("CPU &scheduling…\tCtrl+Shift+P"),
+                action,
+            );
             if self.suspended(row.key) {
-                popup.add(RESUME, "&Resume process", true);
+                action_item(manage, RESUME, w!("&Resume process"), true);
             } else {
-                popup.add(SUSPEND, "S&uspend process…", action);
+                action_item(manage, SUSPEND, w!("S&uspend process…"), action);
             }
-            popup.add(MANAGE_WINDOWS, "Manage windows…\tCtrl+Shift+W", action);
-            popup.add(END, "&End process…\tDel", action);
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            action_item(menu, END, w!("&End process…\tDel"), action);
             // Only offer the family action when the unfiltered snapshot has a child.
             if let Some(snap) = self.view.snap.as_ref().filter(|s| {
                 s.rows
                     .iter()
                     .any(|child| crate::model::is_parent(row.key, child))
             }) {
-                popup.add(END_TREE, "End pro&cess tree…", action && !snap.fallback);
+                action_item(
+                    menu,
+                    END_TREE,
+                    w!("End pro&cess tree…"),
+                    action && !snap.fallback,
+                );
             }
         } else {
             let open = self.view.branch(index)?;
-            popup.add(
+            action_item(
+                menu,
                 EXPAND,
                 if open {
-                    "&Collapse group\tEnter"
+                    w!("&Collapse group\tEnter")
                 } else {
-                    "E&xpand group\tEnter"
+                    w!("E&xpand group\tEnter")
                 },
                 true,
             );
@@ -1073,70 +1153,28 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
         AppendMenuW(
             menu,
             MF_STRING,
-            WINDOWS,
-            wide("Find a &window…\tCtrl+J").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
             columns::CHOOSE,
-            wide("Choose &columns…\tCtrl+Shift+L").as_ptr(),
+            w!("Choose &columns…\tCtrl+Shift+L"),
         );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            FILE_PICK,
-            wide("Find file &users…\tCtrl+O").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            SPIKES,
-            wide("CPU h&istory\tCtrl+I").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            APP_HISTORY,
-            wide("App &history\tCtrl+Shift+H").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            RECENT,
-            wide("Recent e&xits\tCtrl+H").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            MONITOR,
-            wide("System &monitor\tCtrl+M").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            TRAFFIC,
-            wide("Disk and &network\tCtrl+Shift+M").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            GPU,
-            wide("&GPU monitor\tCtrl+Shift+G").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            STARTUP_APPS,
-            wide("Startup &apps\tCtrl+B").as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            SERVICES,
-            wide("Ser&vices\tCtrl+S").as_ptr(),
-        );
-        AppendMenuW(menu, MF_STRING, USERS, wide("Use&rs\tCtrl+U").as_ptr());
+        AppendMenuW(menu, MF_STRING, FILE_PICK, w!("Find file &users…\tCtrl+O"));
+        let pages = submenu(menu, w!("&Go to"));
+        for (id, label) in [
+            (WINDOWS, w!("&Windows\tCtrl+J")),
+            (APP_HISTORY, w!("App &history\tCtrl+Shift+H")),
+            (RECENT, w!("Recent e&xits\tCtrl+H")),
+            (MONITOR, w!("Perfor&mance\tCtrl+M")),
+            (SPIKES, w!("CPU h&istory\tCtrl+I")),
+            (TRAFFIC, w!("Disk and &network\tCtrl+Shift+M")),
+            (GPU, w!("&GPU monitor\tCtrl+Shift+G")),
+            (STARTUP_APPS, w!("Startup &apps\tCtrl+B")),
+            (SERVICES, w!("Ser&vices\tCtrl+S")),
+            (USERS, w!("Use&rs\tCtrl+U")),
+        ] {
+            if matches!(id, MONITOR | STARTUP_APPS) {
+                AppendMenuW(pages, MF_SEPARATOR, 0, null());
+            }
+            AppendMenuW(pages, MF_STRING, id, label);
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     }
     if let Some((grid, kernel, traffic)) = system {
