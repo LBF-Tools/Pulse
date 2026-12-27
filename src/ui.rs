@@ -78,6 +78,7 @@ const FAMILY: usize = 128;
 const MINIMIZE_TRAY: usize = 129;
 const MEMORY_VIEW: usize = 2110;
 const GROUP_CORES: usize = 2111;
+const EXPAND_CPU: usize = 2112;
 const RATES: [&str; 5] = [
     "Auto refresh",
     "Every 1 s",
@@ -1322,6 +1323,7 @@ impl App {
                     | TRAFFIC
                     | KERNEL
                     | GROUP_CORES
+                    | EXPAND_CPU
                     | TOP
                     | THEME
                     | SYSTEM_THEME
@@ -1374,6 +1376,11 @@ impl App {
             SPIKES => self.show_spikes(spikes::Hit::Peak),
             RECENT => self.show_exits(),
             MONITOR | PROCESSORS | TRAFFIC | MEMORY_VIEW => self.system_page(id),
+            EXPAND_CPU => {
+                if let Some(charts) = self.processor_charts_mut() {
+                    charts.toggle_expanded();
+                }
+            }
             GROUP_CORES => {
                 if let Some(charts) = self.processor_charts_mut().filter(|g| g.can_group()) {
                     charts.grouped = !charts.grouped;
@@ -1755,6 +1762,8 @@ impl App {
                         || self.over_traffic(pt)
                         || self.over_processors(pt)
                         || self.processor_switch(pt)
+                        || self.processor_marker(pt).is_some()
+                        || self.processor_step(pt).is_some()
                         || self.processor_at(pt).is_some())
                 {
                     SetCursor(LoadCursorW(null_mut(), IDC_HAND));
@@ -1811,13 +1820,39 @@ impl App {
                 } else if self.over_traffic(pt) {
                     self.command(TRAFFIC);
                 } else if self.over_processors(pt) {
-                    self.command(PROCESSORS);
+                    self.command(
+                        if self
+                            .system_history()
+                            .and_then(|h| h.processors.as_ref())
+                            .is_some_and(|g| g.expanded)
+                        {
+                            EXPAND_CPU
+                        } else {
+                            PROCESSORS
+                        },
+                    );
+                } else if let Some(marker) = self.processor_marker(pt) {
+                    if let Some(charts) = self.processor_charts_mut() {
+                        charts.marker = marker;
+                        InvalidateRect(self.h, null(), 0);
+                    }
+                } else if let Some(forward) = self.processor_step(pt) {
+                    if let Some(charts) = self.processor_charts_mut() {
+                        charts.step(forward);
+                        InvalidateRect(self.h, null(), 0);
+                    }
                 } else if self.processor_switch(pt) {
                     self.command(GROUP_CORES);
                 } else if let Some(index) = self.processor_at(pt) {
                     if let Some(charts) = self.processor_charts_mut() {
-                        charts
-                            .select_tile((charts.selected_tile() != Some(index)).then_some(index));
+                        if m == WM_LBUTTONDBLCLK {
+                            charts.select_tile(Some(index));
+                            charts.toggle_expanded();
+                        } else {
+                            charts.select_tile(
+                                (charts.selected_tile() != Some(index)).then_some(index),
+                            );
+                        }
                         InvalidateRect(self.h, null(), 0);
                     }
                 } else if self.watch.is_none() && PtInRect(&self.search_box(), pt) != 0 {
@@ -2477,7 +2512,17 @@ impl App {
             }
         } else if let Some(monitor) = &self.watch {
             let toggle = ctrl && key == VK_M && matches!(monitor.target, focus::Target::System(_));
-            if key == VK_ESCAPE || toggle {
+            let grid = self.system_history().and_then(|s| s.processors.as_ref());
+            if (key == VK_ESCAPE && grid.is_some_and(|g| g.expanded))
+                || (key == VK_RETURN
+                    && !ctrl
+                    && grid.is_some()
+                    && (focus == self.h || focus == self.c(BACK)))
+            {
+                if msg.lParam & (1 << 30) == 0 {
+                    self.command(EXPAND_CPU);
+                }
+            } else if key == VK_ESCAPE || toggle {
                 self.leave_watch();
             } else if key == VK_F5 {
                 if msg.lParam & (1 << 30) == 0 {
@@ -2493,19 +2538,25 @@ impl App {
                 if msg.lParam & (1 << 30) == 0 {
                     self.command(GROUP_CORES);
                 }
+            } else if matches!(key, VK_UP | VK_DOWN | VK_END) && grid.is_some_and(|g| g.expanded) {
+                if let Some(charts) = self.processor_charts_mut() {
+                    if key == VK_END {
+                        charts.marker = None;
+                    } else {
+                        charts.seek(key == VK_DOWN);
+                    }
+                    InvalidateRect(self.h, null(), 0);
+                }
             } else if matches!(key, VK_LEFT | VK_RIGHT | VK_HOME) {
                 let Some(charts) = self.processor_charts_mut() else {
                     return false;
                 };
-                let n = charts.count();
-                if n > 0 {
-                    charts.select_tile(match key {
-                        VK_LEFT => Some((charts.selected_tile().unwrap_or(0) + n - 1) % n),
-                        VK_RIGHT => Some((charts.selected_tile().unwrap_or(n - 1) + 1) % n),
-                        _ => None,
-                    });
-                    InvalidateRect(self.h, null(), 0);
+                if key == VK_HOME {
+                    charts.select_tile(None);
+                } else {
+                    charts.step(key == VK_RIGHT);
                 }
+                InvalidateRect(self.h, null(), 0);
             } else {
                 return false;
             }
@@ -2732,13 +2783,24 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 .is_ok_and(|state| state.as_ref().is_some_and(|a| a.system_history().is_some()))
         })
     {
-        menu::options(
-            h,
-            Some(POINT {
-                x: l as i16 as i32,
-                y: (l >> 16) as i16 as i32,
-            }),
-        );
+        let point = POINT {
+            x: l as i16 as i32,
+            y: (l >> 16) as i16 as i32,
+        };
+        let mut pt = point;
+        if ScreenToClient(h, &mut pt) != 0 {
+            APP.with(|slot| {
+                let mut state = slot.borrow_mut();
+                let a = state.as_mut()?;
+                if a.page_point(&mut pt) {
+                    let i = a.processor_at(pt)?;
+                    a.processor_charts_mut()?.select_tile(Some(i));
+                    InvalidateRect(h, null(), 0);
+                }
+                Some(())
+            });
+        }
+        menu::options(h, Some(point));
         return 0;
     }
     if m == WM_CONTEXTMENU && w as HWND == h {

@@ -289,7 +289,15 @@ impl Canvas<'_> {
             focus::Target::Process { key, history } => {
                 (format!("PID {}", key.pid), !history.points.is_empty())
             }
-            focus::Target::System(_) if grid => ("‹  Overview".into(), true),
+            focus::Target::System(h) if grid => (
+                if h.processors.as_ref().is_some_and(|g| g.expanded) {
+                    "‹  All charts"
+                } else {
+                    "‹  Overview"
+                }
+                .into(),
+                true,
+            ),
             focus::Target::System(history) => (
                 history
                     .latest

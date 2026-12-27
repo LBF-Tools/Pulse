@@ -751,6 +751,15 @@ public static class PulseSmoke {
         }
         return hash;
     }
+    static int ProcessorTimeLabel(IntPtr w,int dpi) {
+        using(var b=Painted(w)){
+            int hash=17;
+            for(int y=b.Height-96*dpi/96;y<b.Height-72*dpi/96;y++)
+                for(int x=b.Width-91*dpi/96;x<b.Width-31*dpi/96;x++)
+                    hash=unchecked(hash*31+b.GetPixel(x,y).ToArgb());
+            return hash;
+        }
+    }
     static int TileEdge(IntPtr w,int dpi) {
         using(var b=Painted(w)){
             int hash=17;
@@ -758,6 +767,53 @@ public static class PulseSmoke {
                 hash=unchecked(hash*31+b.GetPixel(30*dpi/96,y).ToArgb());
             return hash;
         }
+    }
+    // Compare the same live grid modes in two standalone processes. Force
+    // equally many full repaints on both UI threads, alternating order.
+    public static void GridCost(string exe,string baseline,int frames,int seconds){
+        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            using(var current=new Meter())
+            using(var prior=new Meter()){
+                var apps=new[]{current,prior};
+                foreach(var a in apps){
+                    a.Open(a==current?exe:baseline,true,true);
+                    Options(a.Window,48,'k');
+                    Check((Options(a.Window,48)&8)!=0,"enable kernel traces");
+                }
+                Thread.Sleep(2600);
+                foreach(bool physical in new[]{false,true}){
+                    string mode=physical?"Physical":"Logical";
+                    if(physical && System.Array.Exists(apps,a=>(Options(a.Window,2111)&3)!=0))break;
+                    foreach(var a in apps){
+                        if(physical)Options(a.Window,2111,'c');
+                        Check(((Options(a.Window,2111)&8)!=0)==physical,"chart mode");
+                    }
+                    if(seconds>0){
+                        foreach(var a in apps)a.Begin();
+                        Thread.Sleep(seconds*1000);
+                        current.End(mode+" current");
+                        prior.End(mode+" baseline");
+                    }
+                    var costs=new[]{new double[frames],new double[frames]};
+                    for(int i=0;i<frames+4;i++){
+                        for(int k=0;k<2;k++){
+                            int j=(i+k)%2;
+                            var a=apps[j];
+                            ulong t=a.UiCycles();
+                            Check(RedrawWindow(a.Window,IntPtr.Zero,IntPtr.Zero,0x141),"redraw grid");
+                            Send(a.Window,0,0,0);
+                            if(i>=4)costs[j][i-4]=(a.UiCycles()-t)/1000000.0;
+                        }
+                    }
+                    for(int j=0;j<2;j++){
+                        Array.Sort(costs[j]);
+                        Console.WriteLine("{0} {1} | {2} forced frames | UI Mcycles/frame median {3:F3}, p95 {4:F3}",
+                            mode,j==0?"current":"baseline",frames,costs[j][frames/2],costs[j][(int)Math.Ceiling(.95*frames)-1]);
+                    }
+                }
+            }
+        }finally{SetThreadDpiAwarenessContext(context);}
     }
     public static void TestProcessors(string exe,int seconds,string image){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
@@ -795,6 +851,28 @@ public static class PulseSmoke {
                     Send(w,0x201,1,(106*dpi/96<<16)|(31*dpi/96));
                     shot("core");
                     int highlight=TileEdge(w,dpi);
+                    Post(back,0x100,0x0d,1);
+                    Wait(()=>TileEdge(w,dpi)!=highlight,"Enter expands core");
+                    shot("detail");
+                    Rectangle chart;GetClientRect(w,out chart);
+                    Action<bool> step=next=>Send(w,0x201,1,((chart.Height-84*dpi/96)<<16)|(chart.Width/2+(next?69:-21)*dpi/96));
+                    int live=ProcessorTimeLabel(w,dpi);
+                    Send(w,0x201,1,((chart.Height/2)<<16)|(chart.Width/2));
+                    Wait(()=>ProcessorTimeLabel(w,dpi)!=live,"click to inspect sample");
+                    shot("marker");
+                    step(true);
+                    shot("detail-next");
+                    Check(ProcessorTimeLabel(w,dpi)!=live,"marker follows CPU changes");
+                    step(false);
+                    Post(back,0x100,0x23,1);
+                    Wait(()=>ProcessorTimeLabel(w,dpi)==live,"End restores live sample");
+                    Post(back,0x100,0x26,1);
+                    Wait(()=>ProcessorTimeLabel(w,dpi)!=live,"Up selects previous sample");
+                    Send(w,0x201,1,((chart.Height-84*dpi/96)<<16)|(chart.Width-46*dpi/96));
+                    Wait(()=>ProcessorTimeLabel(w,dpi)==live,"click Live");
+                    Post(back,0x100,0x1b,1);
+                    Wait(()=>TileEdge(w,dpi)==highlight,"Esc restores the same core");
+                    Check((Options(w,2111)&8)!=0,"Esc kept core grid");
                     segment(66);
                     Check((Options(w,2111)&8)==0&&TileEdge(w,dpi)==highlight,"CPU 0 follows core selection");
                     Post(back,0x100,0x20,1);
@@ -821,6 +899,27 @@ public static class PulseSmoke {
                         segment(195);
                         Check((Options(w,2111)&8)!=0,"group in minimum-size grid");
                         shot("core-small");
+                        int tile=(106*dpi/96<<16)|(31*dpi/96);
+                        Send(w,0x201,1,tile);
+                        Send(w,0x203,1,tile);
+                        Wait(()=>TileEdge(w,dpi)!=selected,"double-click to expand");
+                        shot("detail-small");
+                        Post(back,0x100,0x26,1);
+                        shot("marker-small");
+                        Post(back,0x100,0x23,1);
+                        Options(w,48,'k');
+                        Check((Options(w,48)&8)==0,"hide kernel trace in detail");
+                        shot("detail-total");
+                        Options(w,48,'k');
+                        Send(w,0x201,1,(72*dpi/96<<16)|(r.Width-65*dpi/96));
+                        Wait(()=>TileEdge(w,dpi)==selected,"All charts restores selection");
+                        var where=new Point(31*dpi/96,106*dpi/96);
+                        Check(ClientToScreen(w,ref where)&&PostContext(w,0x7b,w,(where.X&65535)|(where.Y<<16)),"tile context");
+                        Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"chart menu for expansion");
+                        ChooseItem(w,ProcessMenu(w),2112,'x');
+                        Wait(()=>ProcessMenu(w)==IntPtr.Zero&&TileEdge(w,dpi)!=selected,"context expand");
+                        Options(w,2112,'g');
+                        Wait(()=>TileEdge(w,dpi)==selected,"context return to grid");
                         if(GetActiveProcessorCount(0xffff)>2){
                             // Move through grouped tiles in both directions. The last
                             // tile also exercises multi-digit labels in the narrow footer.
@@ -874,7 +973,7 @@ public static class PulseSmoke {
                 Wait(()=>IsWindowVisible(list)&&Count(list)>0,"return to live processes");
                 Send(w,0x111,47,0);
                 Check(!IsWindowVisible(list)&&(Options(w,47)&8)!=0,"processor command from list");
-                Console.WriteLine("Processor charts, modes, theme, resize, minimize and return passed. Physical core tests run = "+hasMap);
+                Console.WriteLine("Processor charts, modes, theme, resize, minimize and return passed. Physical core, expanded view and time marker tests run = "+hasMap);
             }
         }finally{SetThreadDpiAwarenessContext(context);}
     }

@@ -1,4 +1,4 @@
-# Pulse 0.58
+# Pulse 0.59
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -108,7 +108,12 @@ For a small background meter, enable **… → Minimize to tray** and minimize P
 | Space in the processor grid or right-click → Group by physical core | Switch between logical CPU and physical core charts without restarting the history |
 | Right-click inside System monitor | Change chart mode or toggle kernel time in the processor view |
 | Click a CPU chart or use Left and Right in the grid | Follow a particular logical CPU or physical core |
-| Home or click the selected chart again | Follow the busiest processor |
+| Home or click the selected grid tile again | Follow the busiest processor |
+| Double-click a CPU tile, Enter or right-click → Expand chart | Open a larger chart for one logical CPU or physical core |
+| Click a point or use Up / Down in an expanded chart | Inspect an earlier / later reading |
+| Left / Right or Previous / Next in an expanded chart | Compare another CPU or core at the same time |
+| End or Live in an expanded chart | Resume showing the latest values |
+| Esc, Enter or All charts in an expanded chart | Return to the grid with the same selection |
 | Ctrl+M or Esc in System monitor | Return to the process list |
 | Ctrl+H or … → Go to → Recent exits | Review processes that disappeared during the last minute |
 | Ctrl+C or Ctrl+Shift+C in Recent exits | Copy the selected exit summary or its PID |
@@ -497,6 +502,14 @@ Pulse numbers cores from zero in order of their first logical CPU. It reads [pro
 
 Right-click and choose **Show kernel times** to see how much of each CPU's load comes from active kernel work. The amber line is included in the teal total. For example, 75% total and 20% kernel means 55% spent on user-mode work. Choose **Overview** or press **Ctrl+G** to return to CPU and memory. This discards the individual charts and stops the extra counter query.
 
+### Inspecting one CPU or core
+
+From the grid, double-click a tile or right-click it and choose **Expand chart**. **Enter** opens your selection. With no selection, it follows the busiest CPU at that moment and stays on it when the ranking changes. Use **Previous** and **Next** or the arrow keys to move between charts. **Space** switches between logical and physical views. **All charts**, **Enter** or **Esc** returns to the grid. **Home** clears your selection and returns to tracking the busiest tile.
+
+Click the plot to mark a sample. The blue line and time identify the reading used by **Total** and **Kernel**. Use **Up** for an earlier reading and **Down** for a later one. Move between CPUs to compare the same instant across them. **Live** or **End** clears the marker. Monitoring continues while you inspect a reading and the marker expires as it leaves the one-minute history.
+
+**Average** uses the duration of each complete, valid interval in the chart. **Peak** is the highest recorded total in the visible history. **Peak at** gives the local time of the latest matching peak. These summaries continue updating even when a time is marked. Gaps are omitted. The CPU percentage above the chart is always the current system reading.
+
 ### Returning to processes
 
 The in-window charts update every second, except for the two-second Memory usage view. Pulse samples processes every five seconds in the background to keep CPU history, recent exits and active App history recordings current. Short-lived processes between samples can be missed. **Esc** or **Ctrl+M** restores the list and its filter. Direct launches with `--monitor`, `--processors`, `--memory` or `--throughput` open a standalone compact view and skip process enumeration until you switch to the list. Minimizing or locking Windows pauses monitoring and clears the history.
@@ -599,6 +612,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\watch.ps1 -Seconds 30
 .\tools\watch.ps1 -System -Seconds 40
 .\tools\processors.ps1 -Seconds 20 -Capture
+.\tools\grid-cost.ps1 -Baseline .\artifacts\v0.58.0\Pulse.exe -Seconds 20 -Frames 80
 .\tools\spikes.ps1 -Seconds 20 -Capture
 .\tools\columns.ps1 -Seconds 15 -Capture
 .\tools\age.ps1 -Capture
@@ -666,6 +680,29 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Expanded CPU charts and faster grid drawing in 0.59
+
+[Windows x64 build](artifacts/v0.59.0/Pulse.exe) · [Expanded chart](artifacts/v0.59.0/detail.png) · [Marked sample](artifacts/v0.59.0/marker.png) · [Same time on another core](artifacts/v0.59.0/detail-next.png) · [Minimum size](artifacts/v0.59.0/marker-small.png) · [Verification log](artifacts/v0.59.0/verification.txt) · [Source archive](artifacts/v0.59.0/source.zip)
+
+Press **Ctrl+G**, double-click a chart and click a point on the plot. **Next** shows what another CPU was doing at the same time. Choose **Live** to follow new readings or **All charts** to restore the grid. See [Inspecting one CPU or core](#inspecting-one-cpu-or-core) for keyboard controls and how Pulse calculates the average and peak.
+
+The grid now calculates both traces in one pass through each tile’s samples, groups fills and lines by color, and draws numeric labels with one font per column. Gaps still separate samples. Logical and physical modes continue to share the same one-second readings. The expanded chart runs from this history without another Windows query.
+
+### Measurements on this PC
+
+The comparison opened 0.58 and 0.59 together in standalone mode with kernel time enabled. Both windows kept the process table empty. The live test measured 20 seconds per mode. The separate redraw test alternated which build painted first and recorded UI thread cycles over 80 forced frames per window and mode.
+
+| Processor view | Live CPU, 0.58 → 0.59 (ms/s) | Median redraw, 0.58 → 0.59 (million UI cycles) |
+| --- | ---: | ---: |
+| 32 logical CPUs | 3.90 → 2.34 | 12.491 → 5.947 |
+| 24 physical cores | 9.37 → 3.12 | 10.492 → 9.479 |
+
+Private memory in the paired chart comparison was 2.31–2.32 MiB. A separate six-second run of 0.59 measured 5.20 ms/s for both modes. The 5 ms/s target remains open. Workload, clock frequency, history length and CPU accounting granularity affect these numbers.
+
+Across 40 alternating warm launches per build, the first populated list took a median 102.3 ms in 0.59 versus 108.4 ms in 0.58. The 95th percentiles were 198.9 and 183.9 ms, respectively. The 95th percentile for first opening Details also rose from 41.6 to 118.9 ms. These measurements do not show a consistent startup improvement. Both builds loaded 31 modules. The new unsigned executable is 938.5 KiB, up 13 KiB.
+
+All 196 regular Rust tests passed, with 15 optional tests and fixtures skipped. The Windows checks covered marker selection and release, chart navigation, both themes, minimum size, kernel traces, switching chart modes, 13 sidebar pages, and 1,120 live resize comparisons. The marker expiry test advances synthetic timestamps past the 60-second history limit.
 
 ## Physical core charts in 0.58
 

@@ -85,10 +85,121 @@ pub struct History {
     pub selected: Option<usize>,
     pub topology: Option<Box<Topology>>,
     pub grouped: bool,
+    pub expanded: bool,
+    pub marker: Option<Instant>,
     pub reload: bool,
     pub frames: VecDeque<(Instant, Vec<Option<Load>>)>,
 }
 impl History {
+    pub fn span(&self) -> f64 {
+        match (self.frames.front(), self.frames.back()) {
+            (Some((first, _)), Some((last, _))) => last
+                .saturating_duration_since(*first)
+                .as_secs_f64()
+                .clamp(5., 60.),
+            _ => 5.,
+        }
+    }
+    pub fn near(&self, fraction: f64) -> Option<Instant> {
+        let now = self.frames.back()?.0;
+        let age = (1. - fraction.clamp(0., 1.)) * self.span();
+        self.frames
+            .iter()
+            .map(|(at, _)| {
+                (
+                    *at,
+                    (now.saturating_duration_since(*at).as_secs_f64() - age).abs(),
+                )
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|(_, diff)| *diff < 1.5)
+            .map(|p| p.0)
+    }
+    pub fn seek(&mut self, newer: bool) {
+        let Some((now, _)) = self.frames.back() else {
+            return;
+        };
+        let at = self.marker.unwrap_or(*now);
+        self.marker = if newer {
+            self.frames
+                .iter()
+                .find(|f| f.0 > at)
+                .map(|f| f.0)
+                .filter(|t| t < now)
+        } else {
+            self.frames
+                .iter()
+                .rev()
+                .find(|f| f.0 < at)
+                .map(|f| f.0)
+                .or(self.marker)
+        };
+    }
+    pub fn busiest(&self) -> Option<(usize, f32)> {
+        let (_, values) = self.frames.back()?;
+        (0..self.count())
+            .filter_map(|i| self.load(i, values).map(|v| (i, v.busy)))
+            .reduce(|a, b| if a.1 >= b.1 { a } else { b })
+    }
+    pub fn step(&mut self, forward: bool) {
+        let n = self.count();
+        if n > 0 {
+            self.select_tile(Some(if forward {
+                (self.selected_tile().unwrap_or(n - 1) + 1) % n
+            } else {
+                (self.selected_tile().unwrap_or(0) + n - 1) % n
+            }));
+        }
+    }
+    pub fn toggle_expanded(&mut self) {
+        if self.expanded {
+            self.marker = None;
+            self.expanded = false;
+            return;
+        }
+        if self.selected.is_none() {
+            self.select_tile(self.busiest().map(|p| p.0).or(Some(0)));
+        }
+        self.expanded = self.selected.is_some();
+    }
+    pub fn description(&self, i: usize) -> String {
+        let mut s = format!("{} {i}", if self.physical() { "Core" } else { "CPU" });
+        if let Some(map) = self.topology.as_ref().filter(|_| self.can_group()) {
+            if self.physical() {
+                let members = map.members(i);
+                let label = if members.contains(',') { "CPUs" } else { "CPU" };
+                s.push_str(&format!("  ·  {label} {members}"));
+            } else if let Some(core) = map.core_for(i) {
+                s.push_str(&format!("  ·  Core {core}"));
+            }
+        }
+        s
+    }
+    // A load is the average over the preceding interval. Ignore gaps and
+    // skip intervals whose start is outside the visible history.
+    pub fn summary(&self, index: usize) -> (Option<f64>, Option<(Instant, f32)>) {
+        let mut peak = None;
+        let (mut sum, mut seconds) = (0., 0.);
+        let mut previous = None;
+        for (at, values) in &self.frames {
+            let last = previous.replace(*at);
+            let Some(v) = self.load(index, values) else {
+                continue;
+            };
+            if peak.is_none_or(|(_, busy)| v.busy >= busy) {
+                peak = Some((*at, v.busy));
+            }
+            if let Some(start) = last {
+                let elapsed = at.saturating_duration_since(start).as_secs_f64();
+                if (0.05..3.).contains(&elapsed) {
+                    sum += f64::from(v.busy) * elapsed;
+                    seconds += elapsed;
+                }
+            }
+        }
+        ((seconds > 0.).then(|| sum / seconds), peak)
+    }
+
     pub fn cached_count(&self) -> u32 {
         if self.reload {
             0
@@ -105,7 +216,7 @@ impl History {
                     .is_some_and(|t| t.cores != topology.cores)
                 {
                     self.frames.clear();
-                    self.selected = None;
+                    self.select_tile(None);
                 }
                 self.topology = Some(topology);
                 self.reload = false;
@@ -143,6 +254,10 @@ impl History {
                 (i < self.previous.len()).then_some(i)
             }
         });
+        if self.selected.is_none() {
+            self.marker = None;
+            self.expanded = false;
+        }
     }
     pub fn load(&self, index: usize, values: &[Option<Load>]) -> Option<Load> {
         if self.physical() {
@@ -164,7 +279,7 @@ impl History {
         };
         if sample.len() != self.previous.len() {
             self.frames.clear();
-            self.selected = None;
+            self.select_tile(None);
         }
         let valid = self.frames.back().is_some_and(|(last, _)| {
             (Duration::from_millis(50)..Duration::from_secs(3))
@@ -187,6 +302,9 @@ impl History {
             vec![None; sample.len()]
         };
         self.frames.push_back((at, loads));
+        if self.marker.is_some_and(|t| t < self.frames[0].0) {
+            self.marker = None;
+        }
         self.previous = sample;
     }
 }
@@ -234,6 +352,82 @@ mod tests {
         h.reset();
         assert_eq!(h.count(), 0);
         assert!(h.grouped && !h.physical());
+    }
+    #[test]
+    fn expansion_locks_the_busiest_cpu_until_the_user_moves() {
+        let mut h = History::default();
+        h.toggle_expanded();
+        assert!(!h.expanded);
+        let t = Instant::now();
+        h.push(t, Some(vec![Times::default(); 2]));
+        h.push(
+            t + Duration::from_secs(1),
+            Some(vec![at(10, 10, 0), at(0, 10, 0)]),
+        );
+        h.toggle_expanded();
+        assert!(h.expanded);
+        assert_eq!(h.selected_tile(), Some(1));
+        h.push(
+            t + Duration::from_secs(2),
+            Some(vec![at(10, 20, 0), at(10, 20, 0)]),
+        );
+        assert_eq!(h.busiest().unwrap().0, 0);
+        assert_eq!(h.selected_tile(), Some(1));
+        h.toggle_expanded();
+        assert_eq!(h.selected_tile(), Some(1));
+        h.toggle_expanded();
+        h.push(t + Duration::from_secs(3), Some(vec![Times::default()]));
+        assert!(!h.expanded && h.selected.is_none());
+    }
+    #[test]
+    fn summary_weights_time_skips_gaps_and_keeps_latest_equal_peak() {
+        let t = Instant::now();
+        let mut h = History::default();
+        for (secs, load) in [
+            (0, None),
+            (1, Some(90.)),
+            (3, Some(30.)),
+            (8, None),
+            (9, Some(90.)),
+        ] {
+            h.frames.push_back((
+                t + Duration::from_secs(secs),
+                vec![load.map(|busy| Load { busy, kernel: 0. })],
+            ));
+        }
+        assert_eq!(
+            h.summary(0),
+            (Some(60.), Some((t + Duration::from_secs(9), 90.)))
+        );
+        assert_eq!(h.summary(1), (None, None));
+    }
+    #[test]
+    fn marker_tracks_time_across_cpu_changes_but_expires_with_the_sample() {
+        let now = Instant::now();
+        let mut h = History::default();
+        for n in 0..=5 {
+            h.push(
+                now + Duration::from_secs(n),
+                Some(vec![Times::default(); 2]),
+            );
+        }
+        h.toggle_expanded();
+        h.marker = h.near(0.39);
+        assert_eq!(h.marker, Some(now + Duration::from_secs(2)));
+        h.step(true);
+        assert_eq!(h.marker, Some(now + Duration::from_secs(2)));
+        h.seek(false);
+        assert_eq!(h.marker, Some(now + Duration::from_secs(1)));
+        h.seek(true);
+        h.push(
+            now + Duration::from_secs(62),
+            Some(vec![Times::default(); 2]),
+        );
+        assert!(h.marker.is_none());
+        assert_eq!(h.near(0.5), None);
+        h.seek(false);
+        h.seek(true);
+        assert_eq!(h.marker, None);
     }
     #[test]
     fn idle_is_excluded_from_both_traces() {

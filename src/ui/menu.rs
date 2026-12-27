@@ -870,6 +870,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
                     h.kernel,
                     h.traffic.is_some(),
                     h.memory.is_some(),
+                    h.processors.as_ref().map(|g| (g.expanded, g.count() > 0)),
                     h.processors
                         .as_ref()
                         .filter(|g| g.can_group())
@@ -1215,7 +1216,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     }
-    if let Some((grid, kernel, traffic, memory, grouped)) = system {
+    if let Some((grid, kernel, traffic, memory, detail, grouped)) = system {
         AppendMenuW(
             menu,
             if memory { MF_CHECKED } else { MF_STRING },
@@ -1235,6 +1236,18 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
             w!("&Processor charts\tCtrl+G"),
         );
         if grid {
+            if let Some((expanded, ready)) = detail {
+                AppendMenuW(
+                    menu,
+                    if ready { MF_STRING } else { MF_GRAYED },
+                    EXPAND_CPU,
+                    if expanded {
+                        w!("Show all &graphs\tEnter")
+                    } else {
+                        w!("E&xpand chart\tEnter")
+                    },
+                );
+            }
             AppendMenuW(
                 menu,
                 match grouped {

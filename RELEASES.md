@@ -72,6 +72,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.56.0 | Source | Top processes and Auto refresh | 923,136 | `8452779525d6c91e3dd51da4e9883410cbfa278169dee1716113462ff6a42ef1` |
 | 0.57.0 | Source | Memory usage | 934,400 | `b85eabbde06337eef47842a40217824283293048312c6d7a51d5800a4737a3f6` |
 | 0.58.0 | Source | Physical core charts | 947,712 | `5a47588f713cd71233fa7cbea1a8721723b8912840f7f933f7a25ad6f3eacffd` |
+| 0.59.0 | Source | Expanded CPU charts and faster grid drawing | 961,024 | `39de7ae65d5957f53c9914f294cd9d4e31f7ae1a66fcea4e1c930d1b8cb183f8` |
 
 ## Earliest build evidence
 

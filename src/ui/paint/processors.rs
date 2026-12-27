@@ -1,5 +1,60 @@
 use super::*;
 use crate::watch::cpus::History;
+mod detail;
+mod traces;
+
+// The grid uses one font and at most three digits plus a percent sign.
+// Draw both columns as batches, retaining native font metrics and clipping.
+unsafe fn tile_labels(
+    dc: HDC,
+    font: HFONT,
+    labels: &[(RECT, Option<u32>, bool)],
+    t: theme::Palette,
+    right: bool,
+) {
+    if labels.is_empty() {
+        return;
+    }
+    SelectObject(dc, font);
+    let mut metrics = TEXTMETRICW::default();
+    if GetTextMetricsW(dc, &mut metrics) == 0 {
+        return;
+    }
+    let old = SetTextAlign(dc, if right { TA_RIGHT } else { TA_LEFT });
+    for &(r, number, percent) in labels {
+        let mut text = [0u16; 4];
+        let mut start = text.len();
+        if let Some(mut n) = number {
+            if percent {
+                start -= 1;
+                text[start] = b'%' as u16;
+            }
+            loop {
+                start -= 1;
+                text[start] = b'0' as u16 + (n % 10) as u16;
+                n /= 10;
+                if n == 0 {
+                    break;
+                }
+            }
+        } else {
+            start -= 1;
+            text[start] = '—' as u16;
+        }
+        SetTextColor(dc, if percent { t.text } else { t.muted });
+        ExtTextOutW(
+            dc,
+            if right { r.right } else { r.left },
+            r.top + (r.bottom - r.top - metrics.tmHeight) / 2,
+            ETO_CLIPPED,
+            &r,
+            text[start..].as_ptr(),
+            (text.len() - start) as u32,
+            null(),
+        );
+    }
+    SetTextAlign(dc, old);
+}
 
 // Prefer wide charts and complete rows, while adapting to the window's aspect ratio.
 fn columns(count: usize, width: i32, height: i32) -> usize {
@@ -60,6 +115,9 @@ impl App {
 
     pub(in crate::ui) fn processor_at(&self, pt: POINT) -> Option<usize> {
         let charts = self.system_history()?.processors.as_ref()?;
+        if charts.expanded {
+            return None;
+        }
         let count = charts.count();
         self.tiles(count)
             .position(|r| (r.left..r.right).contains(&pt.x) && (r.top..r.bottom).contains(&pt.y))
@@ -150,17 +208,25 @@ impl Canvas<'_> {
             );
             return;
         };
-        let span = now
-            .saturating_duration_since(graphs.frames[0].0)
-            .as_secs_f64()
-            .clamp(5., 60.);
+        let span = graphs.span();
         let count = graphs.count();
         let selection = graphs.selected_tile();
-        let peak = (0..count)
-            .filter_map(|i| graphs.load(i, loads).map(|v| (i, v.busy)))
-            .reduce(|a, b| if a.1 >= b.1 { a } else { b });
-        let mut points = Vec::with_capacity(graphs.frames.len() + 2);
-        let mut value = String::with_capacity(12);
+        if let Some(i) = selection.filter(|_| graphs.expanded) {
+            self.processor_detail(graphs, i, kernel, *now, span);
+            return;
+        }
+        let peak = graphs.busiest();
+        let mut traces = traces::Traces::new(count, graphs.frames.len(), kernel, !t.contrast);
+        let mut left_labels = Vec::with_capacity(count);
+        let mut right_labels = Vec::with_capacity(count);
+        let ages: Vec<_> = graphs
+            .frames
+            .iter()
+            .map(|(at, _)| now.saturating_duration_since(*at).as_secs_f64() / span)
+            .collect();
+        SelectObject(dc, GetStockObject(DC_BRUSH));
+        SelectObject(dc, GetStockObject(DC_PEN));
+        SetDCBrushColor(dc, t.panel);
         for (i, tile) in a.tiles(count).enumerate() {
             let load = graphs.load(i, loads);
             let (l, r, u, b) = (tile.left, tile.right, tile.top, tile.bottom);
@@ -170,7 +236,8 @@ impl Canvas<'_> {
                 None if hot => t.teal,
                 _ => t.line,
             };
-            rounded(dc, rect(l, u, r, b), p(8), t.panel, border);
+            SetDCPenColor(dc, border);
+            RoundRect(dc, l, u, r, b, p(8), p(8));
             let tall = b - u >= p(37);
             let wide = r - l >= p(77);
             let top = if tall { u + p(21) } else { u + p(3) };
@@ -181,88 +248,34 @@ impl Canvas<'_> {
                 continue;
             }
             if tall {
-                use std::fmt::Write;
-                value.clear();
-                if wide {
-                    let _ = write!(value, "{i}");
-                } else if let Some(v) = load {
-                    let _ = write!(value, "{:.0}%", v.busy);
-                } else {
-                    value.push('—');
-                }
-                draw(
-                    dc,
-                    &value,
+                let percent = load.map(|v| v.busy.round_ties_even().clamp(0., 100.) as u32);
+                left_labels.push((
                     rect(l + p(6), u + p(1), r - p(6), top),
-                    a.fonts[2],
-                    if wide { t.muted } else { t.text },
-                    DT_LEFT,
-                );
+                    if wide { Some(i as u32) } else { percent },
+                    !wide,
+                ));
                 if wide {
-                    value.clear();
-                    if let Some(v) = load {
-                        let _ = write!(value, "{:.0}%", v.busy);
-                    } else {
-                        value.push('—');
-                    }
-                    draw(
-                        dc,
-                        &value,
-                        rect(l + p(25), u + p(1), r - p(6), top),
-                        a.fonts[2],
-                        t.text,
-                        DT_RIGHT,
-                    );
+                    right_labels.push((rect(l + p(25), u + p(1), r - p(6), top), percent, true));
                 }
             }
             if base - top >= p(40) {
-                self.fill(left, (top + base) / 2, right - left, 1, t.line);
+                let mid = (top + base) / 2;
+                row_fill(dc, rect(left, mid, right, mid + 1), t.line);
             }
-            for overlay in [false, true] {
-                if overlay && !kernel {
-                    break;
+            let y = |v: f32| base - (v * (base - top) as f32 / 100.).round() as i32;
+            for ((_, values), age) in graphs.frames.iter().zip(&ages) {
+                if let Some(v) = graphs.load(i, values) {
+                    let x = right - (age * (right - left) as f64).round() as i32;
+                    traces.point(x, y(v.busy), kernel.then(|| y(v.kernel)));
+                } else {
+                    traces.finish(base, !t.contrast);
                 }
-                let color = if overlay { t.amber } else { t.teal };
-                let flush = |points: &mut Vec<POINT>| {
-                    let n = points.len();
-                    if n == 0 {
-                        return;
-                    }
-                    let end = points[n - 1];
-                    if n > 1 {
-                        if !overlay && !t.contrast {
-                            points.push(POINT { x: end.x, y: base });
-                            points.push(POINT {
-                                x: points[0].x,
-                                y: base,
-                            });
-                            SelectObject(dc, GetStockObject(NULL_PEN));
-                            SelectObject(dc, GetStockObject(DC_BRUSH));
-                            SetDCBrushColor(dc, mix(t.panel, color, 22));
-                            Polygon(dc, points.as_ptr(), points.len() as i32);
-                        }
-                        SelectObject(dc, GetStockObject(DC_PEN));
-                        SetDCPenColor(dc, color);
-                        Polyline(dc, points.as_ptr(), n as i32);
-                    }
-                    fill(dc, rect(end.x - 1, end.y - 1, end.x + 1, end.y + 1), color);
-                    points.clear();
-                };
-                for (at, values) in &graphs.frames {
-                    let Some(v) = graphs.load(i, values) else {
-                        flush(&mut points);
-                        continue;
-                    };
-                    let age = now.saturating_duration_since(*at).as_secs_f64();
-                    let percent = if overlay { v.kernel } else { v.busy };
-                    points.push(POINT {
-                        x: right - (age * (right - left) as f64 / span).round() as i32,
-                        y: base - (percent * (base - top) as f32 / 100.).round() as i32,
-                    });
-                }
-                flush(&mut points);
             }
+            traces.finish(base, !t.contrast);
         }
+        traces.draw(dc, t);
+        tile_labels(dc, a.fonts[2], &left_labels, t, false);
+        tile_labels(dc, a.fonts[2], &right_labels, t, true);
         let footer = |s: &str, x: i32, end: i32, color, align| {
             draw(
                 dc,
@@ -288,16 +301,7 @@ impl Canvas<'_> {
             }
             let x = if kernel { 238 } else { 122 };
             footer(&format!("{span:.0} s"), p(x), p(x + 40), t.muted, DT_LEFT);
-            let mut s = format!("{unit} {i}");
-            if let Some(map) = graphs.topology.as_ref().filter(|_| graphs.can_group()) {
-                if graphs.physical() {
-                    let members = map.members(i);
-                    let label = if members.contains(',') { "CPUs" } else { "CPU" };
-                    s.push_str(&format!("  ·  {label} {members}"));
-                } else if let Some(core) = map.core_for(i) {
-                    s.push_str(&format!("  ·  Core {core}"));
-                }
-            }
+            let s = graphs.description(i);
             footer(&s, p(x + 43), w - p(19), t.blue, DT_RIGHT);
         } else {
             footer("Total", p(19), p(59), t.teal, DT_LEFT);
