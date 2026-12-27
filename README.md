@@ -1,4 +1,4 @@
-# Pulse 0.54
+# Pulse 0.55
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
@@ -15,6 +15,8 @@ Choose **List**, **Tree** or **Apps** above the table. The **…** menu beside t
 To flag high CPU or working set, press **Ctrl+Shift+A** on the process table. Choose a limit and click the bell beside the process count to see the matches. [How resource alerts work](#resource-alerts-in-044)
 
 Press **Pause** or choose **Auto refresh → Pause list** to hold the process rows while the CPU and memory graphs keep moving. Press **F5** for one new snapshot or **Pause** again to restore the previous setting. Choose **Manual · F5** to hold the graphs as well. **Freeze order** keeps readings live and holds the row order.
+
+For a small background meter, enable **… → Minimize to tray** and minimize Pulse. The left bar shows CPU usage and the right bar shows memory usage. Click the icon to restore the window. [More about the tray meter](#monitoring-from-the-windows-tray)
 
 | Input | Action |
 | --- | --- |
@@ -133,6 +135,9 @@ Press **Pause** or choose **Auto refresh → Pause list** to hold the process ro
 | F5 or … → Refresh now | Request a fresh table sample without changing the refresh setting |
 | … → Freeze order | Update readings in place, remove exited processes and append new arrivals |
 | … → Always on top | Keep the window above other windows while it is open |
+| … → Minimize to tray | Show the CPU and memory meter when minimized for this session |
+| Click the tray icon or press Enter with it selected | Restore Pulse |
+| Right-click the tray icon | Restore Pulse or exit |
 | Delete on a selected row | Confirm ending only that process. No is the default |
 | Right-click a parent → End process tree… | Review the parent and its descendants. Cancel is the default |
 
@@ -544,9 +549,19 @@ After seven seconds Pulse pauses actions that need current process data. Press *
 
 Other pages keep their own update schedules and can update the underlying snapshot. Returning to the table restores the selected refresh setting with the latest available snapshot. Explicit operations such as launching a new task can also request a reading. Choose **Auto refresh**, **Every 1 s** or **Every 5 s** to resume periodic sampling.
 
-Minimizing or locking the session pauses collection. After restoring the window in Pause list, the graphs restart. Press **F5** in either held mode to refresh the process data. The first sample after resume begins a new CPU interval. Processes that exit between samples can be missed. System idle PID 0 is excluded. The system CPU summary is unavailable above 64 logical processors in this version.
+Minimizing or locking the session pauses process collection. After restoring the window in Pause list, the graphs restart. Press **F5** in either held mode to refresh the process data. The first sample after resume begins a new CPU interval. Processes that exit between samples can be missed. System idle PID 0 is excluded. The system CPU summary is unavailable above 64 logical processors in this version.
 
 Native collection validates the Windows x64 record layout and checks Pulse's own PID and creation time. If a query fails, Pulse switches to Tool Help and per-process queries, where some readings may be unavailable. It tries the native query again on the first scheduled scan after 30 seconds. If a returned batch fails layout or identity validation, Pulse discards it and stays in compatibility mode for the rest of the session.
+
+## Monitoring from the Windows tray
+
+Choose **… → Minimize to tray**, then minimize the window as usual. Pulse removes its taskbar button once Windows registers the meter. Look under the hidden icons arrow if the meter is missing from the taskbar corner. This option starts off every time Pulse launches. The Close button still exits.
+
+The teal bar on the left shows total CPU usage. The blue bar on the right shows physical memory in use. Hover over the meter for percentages. A dash means the reading is unavailable. CPU needs a second reading, so the first value normally appears after about two seconds.
+
+The meter updates every two seconds using only system counters. Full process scans and page monitoring stay paused. No process names or activity history appear in the tray. Locking Windows stops the meter too. After unlock, Pulse takes a fresh CPU baseline.
+
+Click the icon or use **Restore Pulse** in its right-click menu to return to the same window. In either held refresh mode, press **F5** for fresh process data. **Exit Pulse** closes the app. If the icon disappears, Pulse tries to register it again at the next reading. If registration fails, the minimized window stays accessible from the taskbar.
 
 ## Build and verify
 
@@ -594,6 +609,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\manual.ps1 -Capture -Seconds 15
 .\tools\manual.ps1 -LiveGraphs -Capture -Seconds 15
 .\tools\filtered.ps1 -ComparePaused -Seconds 20
+.\tools\tray.ps1 -Capture -Seconds 24
 ```
 
 The portable output is `target\release\pulse.exe`. The tests include a live snapshot cross-check and a force-end check against a disposable child of the test binary. The ignored sleeper is the child fixture. The optional collector microbenchmark runs with `cargo test --release --locked profile_collection -- --ignored --nocapture`.
@@ -624,6 +640,22 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Notification area meter in 0.55
+
+[Windows x64 build](artifacts/v0.55.0/Pulse.exe) · [Options](artifacts/v0.55.0/options.png) · [Tray menu](artifacts/v0.55.0/tray.png) · [Verification log](artifacts/v0.55.0/verification.txt) · [Source archive](artifacts/v0.55.0/source.zip)
+
+The portable unsigned build is 896.5 KiB, up 4.5 KiB from 0.54. The tray option uses the existing UI thread with a timer only while the meter is active. Pulse reuses the native icon until a bar changes height or becomes unavailable. Ordinary minimize keeps the taskbar button and leaves sampling asleep.
+
+The tray test registers an actual notification icon, checks that Windows can locate it, removes just the test instance's entry and verifies automatic recovery. It simulates mouse, keyboard and session callbacks on the test window. It checks selection and maximized placement after restore, menu dismissal, opt-out, exit and removal of the icon. It leaves Explorer running and Windows unlocked. A separate native drawing test checks both bar colors, fill levels and transparent corners.
+
+On December 23, 2026, formatting, Clippy and 174 active Rust tests passed. Fifteen optional tests were skipped. Desktop checks covered the two themes, menu navigation, all 13 sidebar pages, and 1,120 live resize comparisons.
+
+In 40 alternating warm launches per build, the median time to the first populated list was 69.3 ms for 0.55 and 69.5 ms for 0.54. The 95th percentiles were 100.5 and 96.0 ms. Both builds loaded 33 modules, with none of the optional libraries detected by the startup script. The meter uses [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw) with version 4 callbacks and [Shell_NotifyIconGetRect](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyicongetrect) for menu placement.
+
+During a 24-second tray run, the packaged build used 4.12 MiB of private memory. The UI thread averaged 0.36 million cycles per second and the worker threads averaged 0.00 million at the test's precision. CPU time rounded to 0.00 ms/s despite measurable UI work. GDI object counts went from 66 to 64 and USER object counts from 62 to 61. This short run did not show a buildup of handles.
+
+With the tray feature off, two paired 20-second Auto tests with company search and Details open measured 7.81 and 4.69 ms/s of CPU time in 0.55 versus 5.46 and 4.68 in 0.54. The 35-second pairs measured 4.91 and 2.68 ms/s versus 6.69 and 3.57. The results varied across runs. They do not establish an overall Auto speedup, and the 5 ms/s target remains open.
 
 ## Pause list in 0.54
 

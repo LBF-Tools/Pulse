@@ -43,6 +43,7 @@ mod refresh;
 mod spikes;
 mod theme;
 mod threads;
+mod tray;
 mod tree;
 mod users;
 mod window_list;
@@ -74,6 +75,7 @@ const COPY_HASH: usize = 125;
 const END_TREE: usize = 126;
 const EXPORT: usize = 127;
 const FAMILY: usize = 128;
+const MINIMIZE_TRAY: usize = 129;
 const RATES: [&str; 5] = [
     "Auto refresh",
     "Every 1 s",
@@ -187,6 +189,8 @@ struct App {
     theme: Palette,
     override_dark: Option<bool>,
     active_menu: Option<menu::Appearance>,
+    tray_enabled: bool,
+    tray: Option<tray::Meter>,
     watch: Option<focus::Monitor>,
     watch_token: u64,
     icons: icons::Icons,
@@ -366,6 +370,8 @@ impl App {
             theme: theme::preference(None),
             override_dark: None,
             active_menu: None,
+            tray_enabled: false,
+            tray: None,
             watch: None,
             watch_token: 0,
             icons: icons::Icons::new(h),
@@ -1202,6 +1208,20 @@ impl App {
                 return self.navigate(id);
             }
         }
+        if id == MINIMIZE_TRAY {
+            if !self.paused {
+                self.tray_enabled = !self.tray_enabled;
+                if self.live_table() {
+                    self.note(if self.tray_enabled {
+                        "Minimize to see CPU and memory in the tray."
+                    } else {
+                        "Pulse will minimize to the taskbar."
+                    });
+                    self.invalidate_status();
+                }
+            }
+            return;
+        }
         if id == RESUME_ALL {
             return self.release_suspensions(None);
         }
@@ -1855,7 +1875,15 @@ impl App {
             WM_SIZE => {
                 let was_paused = self.paused;
                 self.toggle_pause();
-                if w != SIZE_MINIMIZED as usize {
+                if w == SIZE_MINIMIZED as usize {
+                    if !was_paused && self.tray_enabled && !self.locked {
+                        PostMessageW(self.h, tray::HIDE, 0, 0);
+                    }
+                } else {
+                    if self.tray.is_some() && IsIconic(self.h) != 0 {
+                        return Some(0);
+                    }
+                    self.tray = None;
                     // The first ShowWindow can repeat the size laid out in new().
                     // Restores and real resizes still need the full repaint.
                     if !was_paused
@@ -1874,6 +1902,7 @@ impl App {
                     _ => {}
                 }
                 self.toggle_pause();
+                self.tray_tick(true);
             }
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
                 let contrast = self.theme.contrast;
@@ -1884,6 +1913,8 @@ impl App {
                 return None;
             }
             icons::READY => self.refresh_icons(),
+            WM_TIMER if w == tray::TIMER => self.tray_tick(false),
+            WM_TIMER if self.paused => {}
             WM_TIMER if self.watch.is_some() => self.poll_watch(),
             WM_TIMER => {
                 self.poll_gpu();
@@ -2655,7 +2686,18 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
     if m == WM_CONTEXTMENU && menu::show(h, w as HWND, l) {
         return 0;
     }
+    if matches!(m, tray::EVENT | tray::HIDE | tray::FALLBACK) {
+        tray::handle(h, m, l);
+        return 0;
+    }
     if m == WM_DESTROY {
+        APP.with(|slot| {
+            if let Ok(mut state) = slot.try_borrow_mut() {
+                if let Some(app) = state.as_mut() {
+                    app.tray = None;
+                }
+            }
+        });
         WTSUnRegisterSessionNotification(h);
         PostQuitMessage(0);
         return 0;

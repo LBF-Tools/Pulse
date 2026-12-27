@@ -107,7 +107,7 @@ impl Appearance {
     }
 }
 
-unsafe fn track(h: HWND, menu: HMENU, at: POINT, align: u32) -> usize {
+pub(super) unsafe fn track(h: HWND, menu: HMENU, at: POINT, align: u32) -> usize {
     let mut brush = null_mut();
     APP.with(|slot| {
         let mut state = slot.borrow_mut();
@@ -826,6 +826,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
         export,
         frozen,
         pinned,
+        tray_enabled,
         suspended,
         reviewing,
         system,
@@ -859,6 +860,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
             (app.watch.is_none() && app.review.is_none() && app.panel.is_none())
                 .then_some(app.view.frozen),
             app.is_topmost(),
+            app.tray_enabled,
             app.suspensions.len(),
             app.review.is_some(),
             app.system_history()
@@ -1247,6 +1249,7 @@ pub(super) unsafe fn options(h: HWND, at: Option<POINT>) {
         for (id, label, checked) in [
             (FREEZE, "&Freeze order", frozen),
             (TOP, "Always on &top", Some(pinned)),
+            (MINIMIZE_TRAY, "Minimi&ze to tray", Some(tray_enabled)),
         ] {
             let Some(checked) = checked else { continue };
             AppendMenuW(

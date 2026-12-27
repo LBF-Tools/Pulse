@@ -188,7 +188,7 @@ public static class PulseSmoke {
             Check(QueryProcessCycleTime(p.Handle,out total),"process cycles");
             Check(QueryThreadCycleTime(ui,out draw),"UI cycles");
         }
-        public void End(string label){
+        public void End(string label,bool inTray=false){
             p.Refresh();
             double elapsed=(Stopwatch.GetTimestamp()-start)/(double)Stopwatch.Frequency;
             long created,exited,kernel,user;
@@ -198,7 +198,7 @@ public static class PulseSmoke {
             ulong all,window;
             Check(QueryProcessCycleTime(p.Handle,out all),"process cycles");
             Check(QueryThreadCycleTime(ui,out window),"UI cycles");
-            Check(!IsIconic(w)&&(direct ? Count(list)==0 && !IsWindowVisible(list) : Count(list)>0),"unexpected window or list state");
+            Check(inTray?IsIconic(w)&&!IsWindowVisible(w):!IsIconic(w)&&(direct ? Count(list)==0 && !IsWindowVisible(list) : Count(list)>0),"unexpected window or list state");
             Console.WriteLine("{0} | {1} rows | {2:F1} s | CPU {3:F2} ms/s | UI {4:F2} Mcycles/s | workers {5:F2} Mcycles/s | private {6:F2} MiB | kernel {7:F2} ms/s | user {8:F2} ms/s",
                 label,Count(list),elapsed,used/elapsed,(window-draw)/1e6/elapsed,
                 ((double)(all-total)-(window-draw))/1e6/elapsed,p.PrivateMemorySize64/1048576.0,
@@ -327,6 +327,15 @@ public static class PulseSmoke {
                         Wait(()=>IsWindowEnabled(GetDlgItem(w,17)),"Details path");
                         string path=SearchText(GetDlgItem(w,18));
                         if(target==null)target=path;
+                        // Working set order can change between snapshots. Before timing,
+                        // allow the second window to find the first window's exact path.
+                        // A missing match still invalidates the run.
+                        for(int i=0;i<12&&!String.Equals(target,path,StringComparison.OrdinalIgnoreCase);i++){
+                            if(Selected(list)+1>=Count(list))break;
+                            Check(Post(list,0x100,0x28,1),"advance Details target");
+                            Thread.Sleep(100);
+                            path=IsWindowEnabled(GetDlgItem(w,17))?SearchText(GetDlgItem(w,18)):null;
+                        }
                         Check(String.Equals(target,path,StringComparison.OrdinalIgnoreCase),"different Details executables");
                         if(p==other&&!both)SetText(edit,12,0,"");
                         Send(w,6,1,0);SetRate(w,pauseList&&p==app?4:fixedRate?1:0);
@@ -2899,6 +2908,122 @@ public static class PulseSmoke {
         }finally{SetThreadDpiAwarenessContext(context);}
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct TrayId { public int size; public IntPtr window; public uint id; public Guid guid; }
+    [DllImport("shell32")] static extern int Shell_NotifyIconGetRect(ref TrayId icon,out Rectangle bounds);
+    // NOTIFYICONDATAW for the x64 test host. Only the identity fields are
+    // consumed by NIM_DELETE. The padding keeps the complete structure size.
+    [StructLayout(LayoutKind.Sequential,Size=976)]
+    struct TrayEntry { public int size; public IntPtr window; public uint id; }
+    [DllImport("shell32",EntryPoint="Shell_NotifyIconW")] static extern bool NotifyIcon(uint op,ref TrayEntry entry);
+    [DllImport("user32")] static extern uint GetGuiResources(IntPtr process,uint kind);
+    static bool HasMeter(IntPtr w){
+        var icon=new TrayId{size=Marshal.SizeOf(typeof(TrayId)),window=w,id=1};
+        Rectangle bounds;
+        return Shell_NotifyIconGetRect(ref icon,out bounds)>=0;
+    }
+    public static void Tray(string exe,int seconds,string image){
+        using(var app=new Meter()){
+            app.Open(exe);
+            var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+            string filter="pid:"+app.Id;
+            SetText(edit,12,0,filter);
+            Wait(()=>Count(list)==1,"filtered tray fixture");
+            Post(edit,0x100,0x28,1);
+            Wait(()=>Selected(list)==0,"selected row");
+            Action minimize=()=>Check(Post(w,0x112,0xf020,0),"minimize");
+            Action hidden=()=>Wait(()=>IsIconic(w)&&!IsWindowVisible(w)&&HasMeter(w),"hidden window and registered tray meter");
+            Action restored=()=>{
+                Wait(()=>!IsIconic(w)&&IsWindowVisible(w)&&!HasMeter(w),"restored window and removed meter");
+                Wait(()=>Count(list)==1&&Selected(list)==0&&SearchText(edit)==filter&&IsWindowEnabled(GetDlgItem(w,113)),"restored selection and fresh actions");
+            };
+            Action<int> notify=code=>Check(Post(w,0x8007,80|(80<<16),(1<<16)|code),"post icon event");
+            Action openMenu=()=>{
+                notify(0x7b);
+                Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"notification area menu");
+                var m=ProcessMenu(w);
+                Check(GetMenuItemCount(m)==3&&State(m,1)!=uint.MaxValue&&State(m,2)!=uint.MaxValue,"restore and exit commands");
+            };
+            Check((Options(w,129)&8)==0,"tray should be opt-in");
+            minimize();
+            Wait(()=>IsIconic(w),"ordinary minimize");
+            Thread.Sleep(250);
+            Check(IsWindowVisible(w)&&!HasMeter(w),"ordinary minimize unexpectedly hidden");
+            Post(w,0x112,0xf120,0);restored();
+            Options(w,129,'z');
+            Check((Options(w,129)&8)!=0,"tray switch");
+            if(!String.IsNullOrEmpty(image)){
+                Post(GetDlgItem(w,12),0xf5,0,0);
+                Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"open More for tray capture");
+                Thread.Sleep(180);
+                using(var b=Painted(MenuWindow(w)))b.Save(System.IO.Path.ChangeExtension(image,"options.png"),System.Drawing.Imaging.ImageFormat.Png);
+                Post(w,0x1f,0,0);
+                Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss More after capture");
+            }
+            minimize();hidden();
+            Thread.Sleep(2200);
+            using(var target=Process.GetProcessById(app.Id)){
+                var gdi=GetGuiResources(target.Handle,0);var user=GetGuiResources(target.Handle,1);
+                app.Begin();
+                Thread.Sleep(seconds*1000);
+                app.End("Tray meter",true);
+                Check(HasMeter(w),"meter disappeared");
+                var endGdi=GetGuiResources(target.Handle,0);var endUser=GetGuiResources(target.Handle,1);
+                Check(endGdi<=gdi+2&&endUser<=user+2,"growing GDI or USER objects");
+                Console.WriteLine("GDI {0} -> {1}, USER {2} -> {3}",gdi,endGdi,user,endUser);
+                // Emulate loss of this fixture's notification entry only.
+                // Keep the user's Explorer and all other icons running.
+                uint pid;GetWindowThreadProcessId(w,out pid);
+                Check(!target.HasExited&&pid==target.Id,"wrong tray fixture");
+                var entry=new TrayEntry{size=Marshal.SizeOf(typeof(TrayEntry)),window=w,id=1};
+                Check(NotifyIcon(2,ref entry)&&!HasMeter(w),"could not remove fixture icon");
+                hidden();
+                Console.WriteLine("Missing notification icon re-registered on the next tick.");
+                // Exercise lock/unlock handling only in our fixture, leaving Windows unlocked.
+                Send(w,0x2b1,7,0);
+                Thread.Sleep(100);
+                ulong before=app.UiCycles();
+                Thread.Sleep(2250);
+                Check(HasMeter(w),"locked tray lost icon");
+                ulong locked=app.UiCycles()-before;
+                Send(w,0x2b1,8,0);
+                Thread.Sleep(100);
+                before=app.UiCycles();
+                Thread.Sleep(2250);
+                ulong resumed=app.UiCycles()-before;
+                Check(resumed>0&&HasMeter(w),"tray did not resume");
+                Console.WriteLine("Simulated lock and unlock | UI cycles during lock {0}, after unlock {1}",locked,resumed);
+                notify(0x401);restored();
+                minimize();hidden();
+                notify(0x202);restored();
+                Post(w,0x112,0xf030,0);
+                Wait(()=>IsZoomed(w),"maximize");
+                minimize();hidden();
+                openMenu();
+                if(!String.IsNullOrEmpty(image)){
+                    Thread.Sleep(180);
+                    using(var b=Painted(MenuWindow(w)))b.Save(image,System.Drawing.Imaging.ImageFormat.Png);
+                }
+                Post(w,0x1f,0,0);
+                Wait(()=>ProcessMenu(w)==IntPtr.Zero,"dismiss tray menu");hidden();
+                openMenu();Post(w,0x102,'r',1);restored();
+                Check(IsZoomed(w),"maximized placement lost");
+                Post(w,0x112,0xf120,0);
+                Wait(()=>!IsZoomed(w),"return to normal");
+                Options(w,129,'z');
+                Check((Options(w,129)&8)==0,"tray switch off");
+                minimize();Wait(()=>IsIconic(w),"regular minimize after opt-out");
+                Thread.Sleep(180);
+                Check(IsWindowVisible(w)&&!HasMeter(w),"opt-out ignored");
+                Post(w,0x112,0xf120,0);restored();
+                Options(w,129,'z');minimize();hidden();
+                openMenu();Post(w,0x102,'x',1);
+                Check(target.WaitForExit(4000)&&target.ExitCode==0,"tray exit");
+                Wait(()=>!HasMeter(w),"meter not removed on exit");
+                Console.WriteLine("Tray opt-in, real shell registration, simulated mouse and keyboard callbacks, selection, menu, maximized restore, opt-out and exit passed.");
+            }
+        }
+    }
     public static void Manual(string exe,string fixture,string image,int seconds,bool graphs){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
