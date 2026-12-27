@@ -35,6 +35,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.19.0 | Record | Logical processors | 545,280 | `eff6181f1036110a803d6be17434f0404c21dab2dbb0264d8d2bdd07b7774604` |
 | 0.20.0 | Record | CPU history | 568,832 | `b5eae80f4c3385ea4cfd946872d33f6753d403bcf23b6d68eb1b86c37ba2a523` |
 | 0.21.0 | Record | File users and Auto refresh | 602,112 | `3096f8dffb6a0cf59a9d75e8bc196ac0a88e444197e88b5e376a95a5858f35ec` |
+| 0.22.0 | Record | Process columns and startup | 612,864 | `7102126bdd7fe6caa77c9151e35d163420893617147b394493208a460160f3e3` |
 
 ## Earliest build evidence
 

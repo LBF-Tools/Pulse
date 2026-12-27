@@ -1,32 +1,37 @@
-# Pulse 0.21.0
+# Pulse 0.22.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## File users and Auto refresh in 0.21
+## Process columns and startup in 0.22
 
-The file lookup takes inspiration from [Argus](https://github.com/Ray-lea/Argus). It uses the existing background worker. The release executable delay-loads the common file dialog and Restart Manager libraries. Each check starts a separate [Restart Manager session](https://learn.microsoft.com/en-us/windows/win32/rstmgr/using-restart-manager-with-a-primary-installer), registers one file, reads the affected applications and ends the session. A result from a previous request cannot replace a newer lookup or reopen a dismissed view.
+The default live table keeps its six columns. Optional columns reuse the existing snapshot and add no polling timer. Enabling either I/O column starts rate tracking. Disabling both discards the previous counters. A new process, a reused PID, a counter decrease or a gap of eight seconds or more breaks the interval. A group shows a rate only if every member has a reading.
 
-Run `./tools/files.ps1 -Exe ./dist/Pulse.exe -Capture` to test an exclusively held file with spaces and Unicode in the path. This exercises direct launch, Tree navigation, the native file picker, minimum sizing, theme switching, release, refresh and selection restoration. The second test opens one file in six test processes to exercise the growing result buffer and pagination.
+The native x64 snapshot exposes transfer counts in a region reserved by the public SDK. When first enabled, Pulse brackets a native scan with [GetProcessIoCounters](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getprocessiocounters) calls on itself. If either transfer count falls outside those bounds, native rates stay unavailable for the session. The compatibility collector reads the documented counters on the handles it already uses.
+
+The first verified icon request now queues the icon loader through the sampler. The loader runs on its own thread, so file and icon extraction stay separate from sampling and painting. A direct System monitor launch needs no icon thread until a live row asks for an icon.
+
+Run `./tools/columns.ps1 -Capture -Seconds 15` to exercise the header menu, I/O preset, a real file write and cell repaint, sorting, all available columns, Recent exits, restoration of the search and selection, horizontal scrolling at minimum size, theme switching and a reset through the More menu. The images go to `artifacts/pulse.columns.png` and `artifacts/pulse.columns.small.png`.
 
 ### Local verification on 2026-12-20
 
-The startup comparison used 50 alternating warm launches per build. Auto ran twice for 20 seconds with both builds open and launch order reversed. Both builds used foreground Auto with 608–623 processes. The fixed one-second comparison used two 15-second rounds with 618–623 processes. No file lookup was active during these measurements.
+In 12 diagnostic launches, the collector finished before control creation every time. Delaying the first buffer resize did not improve startup in the initial comparison, so the release keeps immediate trimming. The measurements below use the final portable build with on-demand icon loading.
 
-| Measurement | 0.20 | 0.21 |
+| Measurement | 0.21 | 0.22 |
 | --- | ---: | ---: |
-| Median time to populated list | 79.1 ms | 79.6 ms |
-| 95th percentile time to populated list | 133.2 ms | 185.4 ms |
-| Median launch through first search | 97.4 ms | 97.4 ms |
-| Mean CPU time per second in Auto | 8.58 ms | 8.59 ms |
-| Mean private memory in Auto | 4.10 MiB | 4.32 MiB |
-| Mean CPU time per second at fixed 1 s | 20.79 ms | 21.34 ms |
-| Mean private memory at fixed 1 s | 4.42 MiB | 4.57 MiB |
-| Executable size | 555.5 KiB | 588 KiB |
+| Median time to populated list | 73.8 ms | 74.2 ms |
+| 95th percentile time to populated list | 104.0 ms | 89.0 ms |
+| Median launch through first search | 85.3 ms | 87.6 ms |
+| 95th percentile launch through first search | 127.6 ms | 103.1 ms |
+| Mean CPU time per second in Auto | 6.24 ms | 5.08 ms |
+| Mean private memory in Auto | 4.29 MiB | 4.35 MiB |
+| Executable size | 588 KiB | 598.5 KiB |
 
-The CPU difference between the two Auto runs changed direction. Both averages exceeded the 5 ms/s target. The final build had a similar median and a higher 95th percentile. A separate 50-launch run before the last file-label fix also showed a higher 95th percentile (117.9 vs 97.8 ms), with medians of 66.6 and 67.4 ms respectively. The cause of the slower tail remains unverified.
+Startup used 50 alternating warm launches per build. The median stayed close, and the 95th percentile fell in this run. Desktop load varied considerably between comparisons. These measurements do not establish a consistent launch speedup.
 
-A deterministic simulation of steady 70% CPU with no input or memory pressure triggered 21 full scans in 61 probes, including the initial baseline. The 0.20 policy would scan on all 61. Replaying a variable workload recorded on this desktop produced 75 scans from 91 probes in both versions. User interaction and changes in load still take priority. Run `cargo test --locked --offline replay_load -- --ignored --nocapture` with a trace from `./tools/record-load.ps1` to compare policies on the same input.
+Auto used two paired 20-second rounds with launch order reversed and 613–616 processes. Pulse 0.22 used 4.69 and 5.46 ms of CPU time per second, compared with 3.90 and 8.58 for 0.21. The result changed direction between rounds and the 0.22 average was just over the 5 ms/s target.
 
-All 68 regular tests passed, including a real exclusive-file check and a Windows shell drop test with Unicode and multiple paths. The packaged app passed the native picker, six shared owners, paging, refresh, Tree jump and return checks. When an application has a blank file description, Pulse substitutes a label based on the Windows application type. The CPU and memory measurements preceded this final display adjustment.
+Run `./tools/profile.ps1 -CompareIO -Seconds 20` to compare two copies of the same release. Both refresh every second and sort by working set. One uses the default columns and the other replaces Threads and Peak CPU with Read I/O and Write I/O.
 
-The Windows regression checks covered the main list, Tree, Apps, CPU history, Recent exits, process Watch, System monitor and logical processors. All 952 immediate and 952 delayed control image comparisons matched during resizing.
+Across two 20-second rounds with 613–619 rows and reversed launch order, the default layout averaged 13.66 ms of CPU time per second and 4.33 MiB private memory. The I/O layout averaged 14.84 ms/s and 4.35 MiB. This comparison includes repainting the new readings. It measures the fixed one-second setting separately from Auto.
+
+The release passed 73 Rust tests with six opt-in benchmarks and fixtures skipped, the live I/O and process smoke checks, direct System monitor checks and all 1,904 immediate and settled resize comparisons.
