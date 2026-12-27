@@ -1,24 +1,29 @@
-# Pulse 0.16.0
+# Pulse 0.17.0
 
 This is a release record reconstructed from the version section of the 0.70 README. No complete source snapshot was available. See [release records](RELEASES.md) for executable checksums. Local file links require the original workspace artifacts.
 
-## System monitor in 0.16
+## Quick filters and tree navigation in 0.17
 
-The compact monitor uses the existing worker to read aggregate CPU times and physical memory. The process sampler sleeps until the list reopens. Starting with `--monitor` also avoids allocating the initial process snapshot. Switching from an open list keeps its rows in memory to restore the previous selection and layout.
-
-Run `./tools/watch.ps1 -Exe ./dist/Pulse.exe -System -Seconds 40` on an interactive Windows desktop. The test measures a direct launch after a 1.5-second warm-up. It checks that the first process list populates on return. A second instance opens the monitor from the menu, verifies that its hidden list stays unchanged when a fixture exits, then checks that the exited row disappears on return. The test also exercises a graph click, a quick return with a live selection, resizing, theme switching, minimize and restore. Add `-Capture` to save the regular and minimum-size views in `artifacts`.
+The six quick filters and typed comparisons use fields from the existing snapshot. Pulse parses conditions once per filter pass and evaluates them locally. Normal name and PID searches still narrow the previous results. Exact IDs and numeric comparisons scan all rows because adding a digit can introduce matches. Parent navigation checks the full snapshot only when opening the process menu or invoking the command.
 
 ### Local verification on 2026-12-18
 
-These are separate 40-second runs on the same desktop. Both views sampled once per second. The full list had 582 rows. The compact view sampled aggregate counters only, so it cannot identify which process caused a spike.
+The measurements below compare the portable builds on one Windows desktop. Startup used 25 alternating warm launches per build. The profiles ran both builds together at a fixed one-second refresh with 557–561 rows. Each result averages two 20-second runs with launch order reversed. Search costs average two round medians of 15 complete prefix sequences including clear and pending paints.
 
-| View | CPU time per second | Private memory | UI thread, million cycles/s | Workers, million cycles/s |
-| --- | ---: | ---: | ---: | ---: |
-| Direct System monitor | 0.78 ms | 2.30 MiB | 2.93 | 0.18 |
-| Full process list | 12.11 ms | 3.91 MiB | 5.94 | 28.02 |
+| Measurement | 0.16 | 0.17 |
+| --- | ---: | ---: |
+| Median time to populated list | 53.7 ms | 55.4 ms |
+| Median time from launch through first search | 67.9 ms | 68.3 ms |
+| CPU time per second | 13.67 ms | 12.11 ms |
+| Private memory | 3.88 MiB | 3.88 MiB |
+| UI thread cycles for `pulse.exe` | 42.60 million | 44.61 million |
+| UI thread cycles for `12345` | 49.31 million | 48.79 million |
+| Executable size | 478 KiB | 487 KiB |
 
-The full list still exceeds the 5 ms/s CPU goal on this machine. Short local runs are sensitive to background load and Windows CPU timer resolution.
+Name search cost more in one round and less in the other. The full list remains above the 5 ms/s CPU goal. Background activity and timer precision can change these short measurements.
 
-An initial run of 15 alternating warm launches per build included a 731 ms wait for the first populated list in 0.16. The median was 59.7 ms. In a repeat with the starting order reversed and 40 launches per build, the median was 67.6 ms for 0.16 and 69.2 ms for 0.15. The respective 95th percentiles were 98.2 ms and 89.5 ms. The longest wait in the repeat was 113.9 ms. The cause of the earlier delay remains unknown.
+The release benchmark `cargo test --release --locked profile_view -- --ignored --nocapture` also measures a single pass of `worker.exe pid>=12345 mem<1MiB` on synthetic rows. It took 2.06 µs at 300 rows, 6.45 µs at 1,000 rows and 35.22 µs at 5,000 rows. These measurements exclude Windows collection and rendering.
 
-The executable is 478 KiB. All 43 regular tests passed. The system monitor and process Watch checks passed, as did the Windows smoke test with live pixel comparisons. All 840 immediate resize comparisons and all 840 comparisons after 95 ms matched.
+Run `./tools/smoke.ps1 -Exe ./dist/Pulse.exe -CheckPaint` to test presets and navigation using a disposable process family. The test starts additional threads in the selected process and checks that it leaves the filtered list while remaining alive. Reversing the threshold must bring it back without restoring the old selection. The optional `-Capture` switch also records the filter menu and a compound search.
+
+All 48 regular tests passed. Windows checks passed for live filtering, tree navigation, process Watch, System monitor and live repaints. The resize test matched all 952 control images immediately after resizing and all 952 after 95 ms, including the new filter control in both themes.
