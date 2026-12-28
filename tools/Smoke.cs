@@ -90,9 +90,14 @@ public static class PulseSmoke {
     static int Selected(IntPtr list){return Send(list,0x100c,-1,2).ToInt32();}
     static void Inspect(IntPtr w){
         var list=GetDlgItem(w,11);
-        Wait(()=>Selected(list)>=0,"select process");
-        Post(list,0x100,13,0);
-        Wait(()=>IsWindowVisible(GetDlgItem(w,14)),"open details via Enter");
+        Wait(()=>Selected(list)>=0&&IsWindowVisible(GetDlgItem(w,13))&&MenuClosed(w),"select process and finish menu");
+        Check(Post(list,0x100,13,0x001c0001),"post Details key");
+        try { Wait(()=>IsWindowVisible(GetDlgItem(w,14)),"open details via Enter"); }
+        catch {
+            Console.WriteLine("Details timeout | rows {0}, selected {1}, actions {2}, menu closed {3}, enabled {4}",
+                Count(list),Selected(list),IsWindowVisible(GetDlgItem(w,13)),MenuClosed(w),IsWindowEnabled(w));
+            throw;
+        }
     }
     [DllImport("user32")] static extern IntPtr GetSubMenu(IntPtr menu,int pos);
     [DllImport("user32")] static extern uint GetMenuItemID(IntPtr menu,int pos);
@@ -371,12 +376,30 @@ public static class PulseSmoke {
             Console.WriteLine("PASS held lists excluded the later Auto fixture and found it after restore or simulated unlock.");
         }
     }
+    [DllImport("wtsapi32.dll",SetLastError=true)]
+    static extern bool WTSQuerySessionInformationW(IntPtr server,int session,int info,out IntPtr buffer,out int length);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr buffer);
+    static void CheckChurnDesktop(string step){
+        // WTS_CURRENT_SESSION, WTSSessionInfoEx. WTSINFOEXW's level-one
+        // union starts on an eight-byte boundary. Its first three DWORDs
+        // are SessionId, SessionState and SessionFlags (0 = locked on Win11).
+        IntPtr data;int bytes;
+        if(!WTSQuerySessionInformationW(IntPtr.Zero,-1,25,out data,out bytes))return;
+        try{
+            if(bytes>=20&&Marshal.ReadInt32(data)==1&&Marshal.ReadInt32(data,16)==0)
+                throw new Exception("Churn interrupted: desktop locked during "+step+
+                    ". Pulse pauses sampling on lock. Repeat on an unlocked test desktop.");
+        }finally{WTSFreeMemory(data);}
+    }
     // Keep timing outliers in the log. On a busy desktop, distinguish
     // delayed sampling from an incorrect selection or broken pipe.
     static void WaitForChurn(Func<bool> ready,string step){
         var watch=Stopwatch.StartNew();
         while(!ready()){
-            Check(watch.ElapsedMilliseconds<30000,step);
+            if(watch.ElapsedMilliseconds>=30000){
+                CheckChurnDesktop(step);
+                throw new Exception(step);
+            }
             Thread.Sleep(25);
         }
         if(watch.ElapsedMilliseconds>5000)Console.WriteLine("Slow step: {0} ({1} ms)",step,watch.ElapsedMilliseconds);
@@ -384,6 +407,7 @@ public static class PulseSmoke {
     // Real wall-clock churn. Only select a child launched by this run.
     // Wait for it to be ready and send a complete line before closing stdin.
     public static void Churn(string exe,string fixture,int seconds,int interval){
+        CheckChurnDesktop("startup");
         using(var app=new Meter()){
             app.Open(exe);
             var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
@@ -394,6 +418,7 @@ public static class PulseSmoke {
             int runs=0,checkpoint=0;
             app.Begin();
             while(timer.Elapsed.TotalSeconds<seconds){
+                CheckChurnDesktop("cycle "+(runs+1));
                 double next=Math.Min(seconds,timer.Elapsed.TotalSeconds+interval);
                 Check(!IsIconic(w) && SearchText(edit)=="","churn window changed");
                 using(var child=Process.Start(new ProcessStartInfo(fixture,"alert"){
@@ -1771,13 +1796,14 @@ public static class PulseSmoke {
     // Inspect both commands during the same popup. Send WM_COMMAND directly so the
     // test does not move focus into More or synthesize another button click.
     static bool WindowActions(IntPtr w){
-        Thread.Sleep(60);
+        Wait(()=>MenuClosed(w)&&IsWindowEnabled(w),"ready for window actions");
         Check(Post(w,0x111,12,0),"open window actions");
         IntPtr menu=IntPtr.Zero;
         Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"window actions popup");
+        AwaitPopup(w,menu,"window actions tracking");
         uint activate=GetMenuState(menu,117,0),tree=GetMenuState(menu,37,0);
-        Post(w,0x1f,0,0);
-        Wait(()=>ProcessMenu(w)==IntPtr.Zero,"close window actions");
+        Check(Post(w,0x1f,0,0),"dismiss window actions");
+        Wait(()=>MenuClosed(w),"close window actions");
         Send(w,0,0,0);
         Check(activate!=uint.MaxValue&&tree!=uint.MaxValue,"missing window commands");
         Check((activate&3)==(tree&3),"inconsistent actions for responsive fixture");
@@ -1920,8 +1946,8 @@ public static class PulseSmoke {
                         Rectangle area;GetClientRect(w,out area);
                         int top=(127*dpi/96)<<16;
                         Action<int> tab=(x)=>{
-                            Check(Post(w,0x201,1,top|x)&&Post(w,0x202,0,top|x),"post category click");
-                            Thread.Sleep(100);
+                            Send(w,0x201,1,top|x);
+                            Send(w,0x202,0,top|x);
                         };
                         tab(area.Width-120*dpi/96);
                         Check(!enabled(),"responding windows excluded from hung category");
@@ -1941,8 +1967,13 @@ public static class PulseSmoke {
                         Check(enabled(),"minimized window in search");
                         Send(w,0x201,1,((70*dpi/96)<<16)|(300*dpi/96));
                         Check(SearchText(edit)=="budget "+child.Id,"selected window filter");
-                        Check(Post(edit,0x100,13,1),"restore key");
-                        Wait(()=>!IsIconic(draft)&&!IsIconic(notes),"restore selected window");
+                        Check(Post(edit,0x100,13,0x001c0001),"restore key");
+                        try { Wait(()=>!IsIconic(draft)&&!IsIconic(notes),"restore selected window"); }
+                        catch {
+                            Console.WriteLine("Restore timeout | draft iconic {0}, notes iconic {1}, menu closed {2}, target alive {3}",
+                                IsIconic(draft),IsIconic(notes),MenuClosed(w),!child.HasExited);
+                            throw;
+                        }
                         child.StandardInput.WriteLine("minimize");child.StandardInput.Flush();
                         Check(child.StandardOutput.ReadLine()=="minimized"&&IsIconic(draft),"minimize fixture again");
                         int row=((196*dpi/96)<<16)|(225*dpi/96);
@@ -1954,8 +1985,8 @@ public static class PulseSmoke {
                         GetWindowThreadProcessId(draft,out pid);
                         Check(pid==child.Id,"verify document owner");
                         bool mouse=true;
-                        Func<IntPtr> confirm=()=>{
-                            Thread.Sleep(100);
+                        Func<string,IntPtr> confirm=phase=>{
+                            Wait(()=>IsWindowEnabled(w)&&MenuClosed(w)&&OpenDialog(app.Id)==IntPtr.Zero,"ready for "+phase);
                             if(mouse){
                                 Check(Post(w,0x204,2,row)&&Post(w,0x205,0,row),"right-click window row");
                                 mouse=false;
@@ -1964,7 +1995,12 @@ public static class PulseSmoke {
                             Wait(()=>(menu=ProcessMenu(w))!=IntPtr.Zero,"window row menu");
                             Check(GetMenuItemCount(menu)==3&&(GetMenuState(menu,118,0)&3)==0,"window-specific actions");
                             ChooseItem(w,menu,118,'c');
-                            Wait(()=>(dialog=OpenDialog(app.Id))!=IntPtr.Zero,"close window confirmation");
+                            try { Wait(()=>(dialog=OpenDialog(app.Id))!=IntPtr.Zero&&GetDlgItem(dialog,2)!=IntPtr.Zero,"close window confirmation: "+phase); }
+                            catch {
+                                Console.WriteLine("Confirmation timeout | {0}, menu closed {1}, enabled {2}, target alive {3}",
+                                    phase,MenuClosed(w),IsWindowEnabled(w),!child.HasExited);
+                                throw;
+                            }
                             bool verified=false;
                             for(var label=FindWindowEx(dialog,IntPtr.Zero,"Static",null);label!=IntPtr.Zero;label=FindWindowEx(dialog,label,"Static",null)){
                                 string value=Caption(label);
@@ -1974,15 +2010,15 @@ public static class PulseSmoke {
                             Check((Send(dialog,0x400,0,0).ToInt32()&65535)==2,"Cancel should be the default");
                             return dialog;
                         };
-                        var cancel=confirm();
+                        var cancel=confirm("cancel");
                         Post(GetDlgItem(cancel,2),0xf5,0,0);
-                        Wait(()=>OpenDialog(app.Id)==IntPtr.Zero,"cancel close request");
+                        Wait(()=>IsWindowEnabled(w)&&OpenDialog(app.Id)==IntPtr.Zero,"cancel close request");
                         Check(IsWindowVisible(draft)&&IsWindowVisible(notes),"cancellation kept both windows");
-                        var changed=confirm();
+                        var changed=confirm("rename");
                         child.StandardInput.WriteLine("rename");child.StandardInput.Flush();
                         Check(child.StandardOutput.ReadLine()=="renamed","change document during confirmation");
                         Post(GetDlgItem(changed,1),0xf5,0,0);
-                        Wait(()=>OpenDialog(app.Id)==IntPtr.Zero,"confirm stale title");
+                        Wait(()=>IsWindowEnabled(w)&&OpenDialog(app.Id)==IntPtr.Zero,"confirm stale title");
                         Post(edit,0x100,0x74,0);
                         Wait(()=>!enabled(),"new title no longer matches");
                         Check(IsWindowVisible(draft)&&IsWindowVisible(notes),"stale title prevented close");
@@ -1991,7 +2027,7 @@ public static class PulseSmoke {
                         Wait(()=>SearchText(edit)=="revised "+child.Id,"renamed window search applied");
                         Post(edit,0x100,0x74,0);
                         Wait(enabled,"renamed window visible");
-                        var close=confirm();
+                        var close=confirm("targeted close");
                         Post(GetDlgItem(close,1),0xf5,0,0);
                         Wait(()=>!IsWindowVisible(draft),"close only selected document");
                         Check(!child.HasExited&&IsWindowVisible(notes),"sibling document unaffected");
@@ -2440,10 +2476,11 @@ public static class PulseSmoke {
                     Wait(()=>(m=ProcessMenu(w))!=IntPtr.Zero,"open filter menu");
                     IntPtr sub=ContainingMenu(m,1200);
                     Check(sub!=IntPtr.Zero&&sub!=m&&GetMenuItemCount(sub)==3,"file search submenu");
-                    Post(w,0x102,'f',1);
-                    Wait(()=>ProcessMenu(w)==sub,"open file search submenu");
-                    Post(w,0x102,'c',1);
-                    Wait(()=>SearchText(edit)=="company:"&&Count(list)==0,"company prefix");
+                    AwaitPopup(w,m,"filter menu");
+                    Check(Post(w,0x102,'f',1),"post file search accelerator");
+                    AwaitPopup(w,sub,"open file search submenu");
+                    Check(Post(w,0x102,'c',1),"post company accelerator");
+                    Wait(()=>MenuClosed(w)&&SearchText(edit)=="company:"&&Count(list)==0,"company prefix");
                     search("company:ORCHID works",1);check(first);shot("");
                     SetRate(w,1);
                     CheckDetailCards(w);
@@ -4385,6 +4422,23 @@ public static class PulseSmoke {
         }
         return hash;
     }
+    // At minimum width the chart is hidden. Compare only the CPU text and
+    // live total so changes in unrelated handle counts cannot pass the test.
+    static int[] WatchlistActivity(IntPtr w){
+        int dpi=(int)GetDpiForWindow(w);
+        Func<int,int> px=v=>(v*dpi+48)/96;
+        using(var b=Painted(w)){
+            int top=px(78),bottom=b.Height-px(46),cpu=b.Width-px(22)-px(108)-px(112);
+            Func<int,int,int,int,int> hash=(left,y,right,end)=>{
+                int value=17;
+                for(;y<end;y++)for(int x=left;x<right;x++)
+                    value=unchecked(value*31+b.GetPixel(x,y).ToArgb());
+                return value;
+            };
+            return new[]{hash(cpu-px(62),top,cpu,top+(bottom-top)/8),
+                hash(px(22),bottom,b.Width-px(22),b.Height)};
+        }
+    }
     public static void TestWatchlist(string exe,string fixture,int seconds,string image){
         var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
         var children=new System.Collections.Generic.List<Process>();
@@ -4414,6 +4468,21 @@ public static class PulseSmoke {
                 Capture(w,image);
                 int dpi=(int)GetDpiForWindow(w);
                 Check(SetWindowPos(w,IntPtr.Zero,0,0,485*dpi/96,486*dpi/96,0x16),"minimum watchlist");
+                Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x101),"paint narrow watchlist");
+                var idle=WatchlistActivity(w);
+                children[0].StandardInput.WriteLine("work");
+                int[] active=null;
+                Wait(()=>{
+                    Thread.Sleep(40);
+                    active=WatchlistActivity(w);
+                    return active[0]!=idle[0]&&active[1]!=idle[1];
+                },"active watch and live total did not repaint");
+                Check(FixtureReply(children[0],"busy watch")=="worked","watch workload");
+                Wait(()=>WatchlistActivity(w)[0]==idle[0],"CPU did not return to idle");
+                var settled=WatchlistActivity(w);
+                Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x101),"redraw watchlist");
+                Check(System.Linq.Enumerable.SequenceEqual(settled,WatchlistActivity(w)),"partial watchlist differs from full redraw");
+                Console.WriteLine("PASS active watch, live total, return to idle and full repaint");
                 children[0].StandardInput.WriteLine("exit");
                 Check(children[0].WaitForExit(30000),"fixture exit");
                 Wait(()=>TitleContains(w,"7 of 8 live"),"exit missed");
@@ -4564,15 +4633,24 @@ public static class PulseSmoke {
             throw new Exception(String.Format("{0}, {1} pixels differ in x={2}..{3} y={4}..{5}",change,diff,left,right,top,bottom));
         }
     }
+    static string FixtureReply(Process child,string step){
+        var reply=child.StandardOutput.ReadLineAsync();
+        var timer=Stopwatch.StartNew();
+        if(!reply.Wait(5000))throw new Exception(step+" timed out, fixture exited="+child.HasExited);
+        Check(reply.Result!=null,step+" closed output");
+        Console.WriteLine("{0} | {1} | {2} ms",step,reply.Result,timer.ElapsedMilliseconds);
+        return reply.Result;
+    }
+    static void PrepareOrder(Process family){
+        family.StandardInput.WriteLine("prepare-order");
+        family.StandardInput.Flush();
+        Check(FixtureReply(family,"parent standby threads")=="prepared","prepare thread order");
+    }
     static void CheckReorder(IntPtr w,IntPtr list,IntPtr edit,Process family){
         // The parent stays selected while the two children overtake it.
         // The second jump also moves two unselected rows relative to one another.
         SetRate(w,2);
-        family.Refresh();
-        var original=family.Threads.Count;
-        family.StandardInput.WriteLine("prepare-order");
-        family.StandardInput.Flush();
-        Wait(()=>{family.Refresh();return family.Threads.Count>=original+4;},"fixture threads ready");
+        PrepareOrder(family);
         Post(edit,0x100,0x74,0);
         var head=Send(list,0x101f,0,0);
         int x=10;
@@ -4583,9 +4661,9 @@ public static class PulseSmoke {
         for(int i=0;i<2;i++){
             family.StandardInput.WriteLine(i==0?"move-first":"move-second");
             family.StandardInput.Flush();
-            var ack=family.StandardOutput.ReadLineAsync();
-            Wait(()=>ack.IsCompleted,"fixture worker did not acknowledge thread creation");
-            Check(ack.Result=="ready","fixture worker failed to start threads");
+            string step="child "+(i+1);
+            Check(FixtureReply(family,step+" thread plan").StartsWith("starting "),"missing worker plan");
+            Check(FixtureReply(family,step+" thread creation")=="ready","fixture worker failed to start threads");
             Post(edit,0x100,0x74,0);
             Wait(()=>Selected(list)==i+1,"selected fixture did not move to position "+(i+1));
             Thread.Sleep(250);
@@ -4731,8 +4809,7 @@ public static class PulseSmoke {
                     Check(Count(list)==1,"thread filter before growth");
                     Post(edit,0x100,0x28,0);
                     Wait(()=>Selected(list)==0,"select within live filter");
-                    family.StandardInput.WriteLine("prepare-order");
-                    family.StandardInput.Flush();
+                    PrepareOrder(family);
                     Wait(()=>Count(list)==0 && Selected(list)<0 && !IsWindowVisible(GetDlgItem(w,13)),"live filter did not drop changed row");
                     Check(!family.HasExited,"fixture exited during filter test");
                     SetText(edit,12,0,limit.Replace("<",">="));
@@ -4880,6 +4957,17 @@ public static class PulseSmoke {
             }
         }finally{SetThreadDpiAwarenessContext(old);}
     }
+    // Restrict polling to the visible Pulse class owned by this launch.
+    // Process.MainWindowHandle enumerates unrelated top-level windows too.
+    static IntPtr LaunchWindow(int id){
+        IntPtr w=IntPtr.Zero;
+        uint owner;
+        while((w=FindWindowEx(IntPtr.Zero,w,"Pulse.TaskManager.Window",null))!=IntPtr.Zero){
+            GetWindowThreadProcessId(w,out owner);
+            if(owner==id&&IsWindowVisible(w))return w;
+        }
+        return IntPtr.Zero;
+    }
     static void WithLaunchFilter(string exe,string query,bool stall,Action<Process,IntPtr,IntPtr,IntPtr,Stopwatch> inspect,bool afterFirst=false){
         using(var p=new Process()){
             p.StartInfo=new ProcessStartInfo(exe,"--search \""+query+"\""){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
@@ -4888,7 +4976,7 @@ public static class PulseSmoke {
             p.Start();
             IntPtr w=IntPtr.Zero;
             try{
-                Wait(()=>{p.Refresh();w=p.MainWindowHandle;return w!=IntPtr.Zero;},"filtered window missing");
+                Wait(()=>(w=LaunchWindow(p.Id))!=IntPtr.Zero,"filtered window missing");
                 var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
                 Check(SearchText(edit)==query,"startup edit did not match requested filter");
                 inspect(p,w,list,edit,clock);
@@ -4967,10 +5055,16 @@ public static class PulseSmoke {
                     Console.WriteLine("PASS empty result repainted after collector stall");
                 });
                 WithLaunchFilter(trace,"pulse",true,(p,w,list,edit,clock)=>{
+                    Wait(()=>Send(w,0x8000+600,0,0).ToInt32()==1,"collector did not enter close-test stall");
                     Check(Count(list)==0,"stall required for close check");
-                    Post(w,0x10,0,0);
-                    Check(p.WaitForExit(1400)&&clock.ElapsedMilliseconds<2000,"exit blocked on collector");
-                    Console.WriteLine("PASS close during stalled startup in {0} ms from launch",clock.ElapsedMilliseconds);
+                    long posted=clock.ElapsedMilliseconds;
+                    Check(Post(w,0x10,0,0),"post close during stall");
+                    bool exited=p.WaitForExit(1400);
+                    long end=clock.ElapsedMilliseconds;
+                    Console.WriteLine("Close during stall | posted at {0} ms, waited {1} ms, visible {2}, exited {3}",
+                        posted,end-posted,IsWindowVisible(w),exited);
+                    Check(exited&&end<2000,"exit did not complete within stalled startup budget");
+                    Console.WriteLine("PASS close during stalled startup in {0} ms from launch",end);
                 });
             }
             // One bounded, busy thread in this test process. Pulse must have
@@ -5006,13 +5100,15 @@ public static class PulseSmoke {
             p.StartInfo=new ProcessStartInfo(exe){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
             var t=Stopwatch.StartNew();
             p.Start();
+            var spawn=t.Elapsed.TotalMilliseconds;
             IntPtr w=IntPtr.Zero;
             try{
-                Wait(()=>{p.Refresh();w=p.MainWindowHandle;return w!=IntPtr.Zero;},"window missing");
+                Wait(()=>(w=LaunchWindow(p.Id))!=IntPtr.Zero,"window missing");
+                var visible=t.Elapsed.TotalMilliseconds;
                 var list=GetDlgItem(w,11);
                 Wait(()=>Count(list)>0,"no data");
                 var ready=t.Elapsed.TotalMilliseconds;
-                if(!search)return new[]{ready};
+                if(!search)return new[]{ready,spawn,visible};
                 var edit=GetDlgItem(w,10);
                 int all=Count(list);
                 // Pulse itself matches. Post a character through the message loop
@@ -5030,7 +5126,7 @@ public static class PulseSmoke {
                     return Count(list)==matches;
                 },"first search did not settle");
                 var filtered=t.Elapsed.TotalMilliseconds;
-                if(!inspect)return new[]{ready,filtered};
+                if(!inspect)return new[]{ready,filtered,spawn,visible};
                 Check(SetText(edit,12,0,"pid:"+p.Id)!=IntPtr.Zero && Count(list)==1,"select Pulse by PID");
                 Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"paint PID filter");
                 var select=FirstUse(w,edit,0x28,()=>IsWindowVisible(GetDlgItem(w,13))&&IsWindowVisible(GetDlgItem(w,113)),exe);
@@ -5041,7 +5137,7 @@ public static class PulseSmoke {
                     String.Equals(SearchText(GetDlgItem(w,18)),exe,StringComparison.OrdinalIgnoreCase);
                 var details=FirstUse(w,list,13,pathReady,exe);
                 Check(pathReady(),"first Details path changed after paint for "+exe);
-                return new[]{ready,filtered,select,details};
+                return new[]{ready,filtered,select,details,spawn,visible};
             }finally{
                 if(w!=IntPtr.Zero)Post(w,0x10,0,0);
                 if(!p.WaitForExit(3000)){p.Kill();p.WaitForExit();}

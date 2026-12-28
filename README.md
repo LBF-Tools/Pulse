@@ -1,10 +1,10 @@
-# Pulse 0.70
+# Pulse 0.71
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Extract the [portable ZIP](dist/Pulse-0.70.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+Extract the [portable ZIP](dist/Pulse-0.71.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
 
 To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
 
@@ -617,7 +617,7 @@ Shading highlights higher usage in the CPU, working set and peak CPU columns. Me
 
 **Peak CPU (60 s)** shows the largest sampled CPU percentage for each live process over the past minute. Sort descending to find a process that was busy a few seconds ago. The interval matters. Five-second readings average over longer periods and can smooth over a short spike. Peaks are held only in memory and disappear when the process exits or monitoring is suspended.
 
-**Auto refresh** takes a second reading after about 250 ms, then checks total CPU and available physical memory every second in the foreground. The footer shows the current interval between full process scans. Clicks, key presses and scrolling restore one-second scans for six seconds on fast systems. When the median of the last three scan times reaches 5 ms, ordinary input requests two seconds instead. Further input extends the fast period. F5 requests an immediate scan and keeps the full six seconds, even if you click again. While the window is inactive, Auto uses five-second scans.
+**Auto refresh** schedules the second reading about 150 ms after the first scan starts, allowing at least 50 ms after that scan finishes, then checks total CPU and available physical memory every second in the foreground. The footer shows the current interval between full process scans. Clicks, key presses and scrolling restore one-second scans for six seconds on fast systems. When the median of the last three scan times reaches 5 ms, ordinary input requests two seconds instead. Further input extends the fast period. F5 requests an immediate scan and keeps the full six seconds, even if you click again. While the window is inactive, Auto uses five-second scans.
 
 Without input, Pulse can slow down after three seconds when CPU stays below 15% with no pressure or when collecting the process table is expensive. Otherwise the initial fast period lasts at least six seconds. Quiet periods use five-second scans, extending to seven seconds when the median scan takes at least 15 ms. When the load fluctuates, Pulse uses the median elapsed time of the last three successful Auto scans to decide how often to refresh the rows.
 
@@ -722,7 +722,7 @@ cargo clippy --all-targets --locked -- -D warnings
 .\tools\profile.ps1 -Interact -Baseline .\artifacts\v0.55.0\Pulse.exe -Seconds 21
 ```
 
-Run `.\tools\watchlist.ps1 -Seconds 600 -Capture` to measure the compact table with eight disposable children. It checks a memory increase, a process exit, the minimum window size, monitoring two pins across a filter, restoring selection, launching one watch directly and handling exits while minimized. The optional screenshots show the fixture names and PIDs.
+Run `.\tools\watchlist.ps1 -Seconds 600 -Capture` to measure the compact table with eight disposable children. It checks a memory increase, a burst of CPU work, the live total, a return to idle, a process exit, the minimum window size, monitoring two pins across a filter, restoring selection, launching one watch directly and handling exits while minimized. The optional screenshots show the fixture names and PIDs.
 
 ### Comparing builds and recovery workflows
 
@@ -732,6 +732,8 @@ The validation kit includes a practice environment for the original recovery stu
 
 For moderated testing, see the [comparison instructions](tools/Checks.txt). Participant and round numbers assign one of four task managers in a balanced order. Each local trial records the outcome, elapsed time including reading and entering an answer, and confidence. The script counts blank responses as skips and responses after 60 seconds as timeouts. Automated setup checks provide no evidence about human performance.
 
+Use `powershell.exe -NoProfile -File .\tools\recovery-report.ps1` to summarize a single study. The report lists each tool and task, separates missing trials from explicit skips and reports wrong selections alongside completion times and confidence. It rejects duplicate participant, round and task combinations. Use `-Root` to select another folder of trial directories or `-SelfTest` to verify the calculations in memory.
+
 ### Run the milestone checks
 
 Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project directory after fetching the locked dependencies. It runs the model tests, builds standard and diagnostic binaries, drives disposable Windows fixtures, then measures resource use for ten minutes. Keep the desktop available and leave the test windows open. The runner writes a timestamped log under `artifacts\acceptance`. It records benchmark values separately from functional pass or fail results.
@@ -739,16 +741,17 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 | Option | Scope |
 |---|---|
 | `-Suite Model` | Formatting, Clippy, release tests, simulated scaling and contrast layouts, accelerated churn and ten comparisons of native and Win32 counters |
-| `-Suite Timing` | Warm launch, busy-process launch, stalled collector and live and held interaction timings |
+| `-Suite Timing` | Warm launch, busy-process launch, stalled collector and live and held interactions with observed desktop CPU load |
+| `-Suite Loaded` | The same tests with low-priority workers targeting 80% total CPU on a test desktop. The workers stop when the tests finish or after four minutes. |
 | `-Suite Desktop` | 50 warm launches, 50 busy-process launches, 100 trials per interaction with held and live rows, layout, navigation and recovery |
 | `-Suite Endurance` | Auto, fixed one-second refresh, minimized and simulated session lock in separate processes |
 | `-Suite Churn` | Two hours of live, one-second sampling and repeated child starts, selection, exit and stale-action checks. Use `-Quick` for 30 seconds. |
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-For a PC without Rust, extract the [validation kit](dist/Pulse-0.70.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
+For a PC without Rust, extract the [validation kit](dist/Pulse-0.71.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
 
-The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
+Timing and Loaded use aggregate Windows counters on systems with up to 64 logical processors in one group. Check the observed mean and fraction of half-second intervals within 75–85% before interpreting a loaded run. Loaded is opt-in. The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
 
 The portable output is `target\release\pulse.exe`. The tests include a live snapshot cross-check and a force-end check against a disposable child of the test binary. The ignored sleeper is the child fixture. The optional collector microbenchmark runs with `cargo test --release --locked profile_collection -- --ignored --nocapture`.
 
@@ -788,6 +791,66 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## First CPU reading and watchlist updates in 0.71
+
+[Portable Windows x64 ZIP](dist/Pulse-0.71.0-win-x64.zip) · [Validation kit](dist/Pulse-0.71.0-checks-win-x64.zip) · [Verification log](artifacts/v0.71.0/verification.txt) · [Source archive](artifacts/v0.71.0/source.zip)
+
+The first CPU result still requires two valid samples. Pulse requests the second scan sooner and leaves at least 50 ms after a slow initial scan. In a watchlist with active and idle processes, a moving row now repaints with the live totals. The totals include every live row. The first reading, a resume or an exit refreshes the whole watchlist. The Windows page handles Enter according to the control that received the key, even when focus moves during a restore.
+
+The desktop tests now wait for the fixture to acknowledge its thread changes and for native menus and dialogs to finish closing. Launch measurements record when the process start call returns, when the test first observes the visible Pulse window, when the rows respond and when the typed search finishes painting. All four checkpoints use the same clock within each launch. The window probe checks the Pulse window class and the new process ID. This change limits comparisons with older probes that searched all desktop windows.
+
+### Results on Windows 11 Pro 24H2, build 26100.4351
+
+The [full packaged desktop suite](artifacts/v0.71.0/desktop-full.txt) passed uninterrupted, including 1,120 live resize checks, Details, thread reordering, document restoration and confirmation of a targeted close. The [first run from source](artifacts/v0.71.0/desktop-first.txt) timed out closing during the two-second startup stall. Its log did not distinguish launch delay from shutdown delay. The packaged run posted Close at 317 ms and observed exit 45 ms later. Both runs used the same release and diagnostic binaries. The original cause remains uncertain.
+
+These are Win32 paint timings in milliseconds from the full packaged run with other tests running. Desktop composition and monitor latency are excluded. The [per-launch readings](artifacts/v0.71.0/desktop-stages.csv) show four searches over 250 ms. In the slowest launch, the process start call alone took 471.38 ms. The rows responded at 709.48 ms and typing through search results took another 25.84 ms.
+
+| Probe | Trials | Median | p95 | Maximum |
+|---|---:|---:|---:|---:|
+| Launch through typed search | 50 | 138.2 | 284.8 | 735.3 |
+| First positive CPU reading for a busy PID | 50 | 222.7 | 310.5 | 366.2 |
+| Filter live rows | 100 | 10.92 | 37.42 | 68.88 |
+| Select a live row | 100 | 6.59 | 18.37 | 69.36 |
+| Reverse PID order | 100 | 6.78 | 18.27 | 42.30 |
+
+The [quick desktop repeat](artifacts/v0.71.0/desktop-quick.txt) also passed. The two desktop runs exercised thread changes, Details and the window actions together without increasing their deadlines.
+
+### Separate timing runs
+
+The [observed workload](artifacts/v0.71.0/Timing.txt) averaged 34.0% total CPU, too busy to establish an idle result. The [loaded run](artifacts/v0.71.0/Loaded.txt) averaged 79.6% with 51 of 81 half-second intervals inside the 75–85% band. Each run measured 50 launches per startup probe and 100 interactions per action with live updates. The table shows p95 times in milliseconds. All five loaded results met the proposed timing limits on this machine.
+
+| Probe | Observed workload | Loaded | Loaded limit |
+|---|---:|---:|---:|
+| Launch through typed search | 141.2 | 258.4 | 500 |
+| First positive CPU reading for a busy PID | 252.5 | 329.7 | 1,500 |
+| Filter live rows | 8.33 | 13.77 | 100 |
+| Select a live row | 6.92 | 8.54 | 100 |
+| Reverse PID order | 8.34 | 9.73 | 100 |
+
+The [first load attempt](artifacts/v0.71.0/Loaded-first.txt) averaged 54.1% and never reached the target band. A single busy PID reading took 5,091 ms. The cause is unknown. The final harness distributes its low-priority workers across separate logical processors and leaves Pulse scheduling unchanged. Its slowest busy PID reading was 383 ms. The logs include individual samples, medians and maxima.
+
+### Resource cost and correctness
+
+The [ten-minute run](artifacts/v0.71.0/endurance.txt) included five concurrent instances and overlapped other checks. One-minute desktop CPU averages ranged from 29.0% to 63.2% on 32 logical processors with the High performance power plan. The minimized and simulated-lock instances excluded a new process and detected it after resume. Zero CPU time is subject to timer resolution. The lock notification went to one test window.
+
+| Mode | CPU ms/s | Private MiB at end | Working set MiB at end |
+|---|---:|---:|---:|
+| Foreground Auto | 5.99 | 4.52 | 14.75 |
+| Full table every second | 22.03 | 4.61 | 14.79 |
+| Minimized | 0.00 | 4.00 | 12.11 |
+| Simulated lock | 0.00 | 3.81 | 12.96 |
+| 0.70 foreground Auto | 5.62 | 4.45 | 15.84 |
+
+The full table ended with 610 rows. It spent 20.26 CPU ms/s in kernel mode. Both foreground modes exceeded the 5 ms/s target. The [collector profile](artifacts/v0.71.0/collectors-final.txt) measured 12.30 ms of calling-thread CPU per native query over 108 scans. The separate [100-round probe](artifacts/v0.71.0/snapshot-summary.txt) measured median wall times of 9.08 ms for native enumeration and 20.27 ms for Tool Help with counters. Tool Help obtained both counters for 72.02% of entries. The basic process query was unavailable on this build.
+
+The [final model suite](artifacts/v0.71.0/model-final.txt) passed 220 standard tests, an accelerated two-hour replay at 300, 1,000 and 5,000 rows, 360 scaled layouts and 4,664 comparisons for each counter. The [first comparison](artifacts/v0.71.0/model.txt) found two working sets outside tolerance among 4,756 instances. Neither the [repeat](artifacts/v0.71.0/counters-repeat.txt) nor the final run found any. CPU and transfer totals stayed within their brackets on all three runs.
+
+The [short live churn test](artifacts/v0.71.0/churn.txt) passed six child starts and exits in 30 seconds. The [two-hour live test](artifacts/v0.71.0/churn-live.txt) reached 160 confirmed cycles in 80 minutes with 5.10 MiB private and 174 handles. It subsequently timed out waiting for a new child in the list. Windows reported a locked session shortly afterward. Pulse suspends sampling on lock, but the original log cannot establish when the lock began. The [updated harness](artifacts/v0.71.0/churn-lock-check.txt) detected the lock at startup and stopped before opening Pulse. The two-hour live test remains incomplete on 0.71. The last completed two-hour live run was on 0.68.
+
+The [eight-process watchlist](artifacts/v0.71.0/watchlist.txt) used 0.73 CPU ms/s over ten minutes with idle children. Private memory stayed at 2.32 MiB. A separate burst on one child changed the active row and total. Both matched a full repaint after the child returned to idle. The test also covered process exit, selection and filter restoration. This timing excludes the burst and covers a fixed set of processes.
+
+The unsigned portable archive is 521,325 bytes compressed and 1,017,131 bytes unpacked, including the guide, license and notices. Packaging checks the 3 MiB unpacked limit. The [kit build](artifacts/v0.71.0/packages.txt) verified all 38 entries against the staged files.
 
 ## Monitor rendering and recovery trials in 0.70
 

@@ -327,7 +327,7 @@ impl Canvas<'_> {
         );
         points.clear();
     }
-    unsafe fn monitor(&self, watch: &focus::Monitor) {
+    unsafe fn monitor(&self, watch: &focus::Monitor, screen: HDC) {
         let a = self.a;
         let (w, h, t, dc) = (a.page_width(), a.height, a.theme, self.dc);
         let p = |v| a.px(v);
@@ -344,7 +344,7 @@ impl Canvas<'_> {
         }
         let grid = system.is_some_and(|s| s.processors.is_some());
         let (detail, ready) = match &watch.target {
-            focus::Target::Group(rows) => return self.watchlist(rows),
+            focus::Target::Group(rows) => return self.watchlist(rows, screen),
             focus::Target::Process { key, history } => {
                 (format!("PID {}", key.pid), !history.points.is_empty())
             }
@@ -1327,7 +1327,7 @@ impl App {
                 IntersectClipRect(dc, 0, 0, self.page_width(), self.height);
             }
             if let Some(watch) = self.watch.as_ref() {
-                canvas.monitor(watch);
+                canvas.monitor(watch, screen);
             } else if let Some(view) = self.family() {
                 canvas.family_view(view);
             } else if let Some(view) = self.threads() {

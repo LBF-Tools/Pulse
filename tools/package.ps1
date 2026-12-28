@@ -15,6 +15,7 @@ try {
     }
     $entries = [ordered]@{
         'Pulse.exe' = $binary.FullName
+        'LICENSE.txt' = (Resolve-Path 'LICENSE').Path
         'QuickStart.txt' = (Resolve-Path 'tools/QuickStart.txt').Path
     }
     foreach ($crate in $metadata.packages | Where-Object name -in @('windows-sys','windows-link')) {
@@ -40,6 +41,9 @@ try {
     $zip = [IO.Compression.ZipFile]::OpenRead($file)
     try {
         if ($zip.Entries.Count -ne $entries.Count) { throw 'Unexpected ZIP contents' }
+        $payload = ($zip.Entries | Measure-Object Length -Sum).Sum
+        Write-Output "Portable payload $payload bytes unpacked, $((Get-Item $file).Length) bytes compressed"
+        if ($payload -gt 3MB) { throw 'Portable payload exceeds the 3 MiB budget' }
         foreach ($e in $zip.Entries) {
             $s = $e.Open()
             try {

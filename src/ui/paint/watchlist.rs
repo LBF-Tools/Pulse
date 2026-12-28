@@ -6,6 +6,14 @@ fn chart_offset(age: std::time::Duration, width: i32) -> i32 {
 }
 
 impl App {
+    // Share the rounded boundaries between invalidation and painting.
+    pub(in crate::ui) fn watch_row(&self, index: usize, count: usize) -> RECT {
+        let top = self.px(78);
+        let height = self.height - self.px(46) - top;
+        let edge = |i: usize| top + height * i as i32 / count as i32;
+        rect(self.nav_width(), edge(index), self.width, edge(index + 1))
+    }
+
     pub(in crate::ui) fn watch_chart_width(&self) -> i32 {
         if self.page_width() >= self.px(570) {
             self.px(94) - self.px(23)
@@ -35,7 +43,7 @@ pub(in crate::ui) fn idle_frame(t: &Track, width: i32) -> Option<(u64, u64, Opti
 }
 
 impl Canvas<'_> {
-    pub(super) unsafe fn watchlist(&self, tracks: &[Track]) {
+    pub(super) unsafe fn watchlist(&self, tracks: &[Track], screen: HDC) {
         let a = self.a;
         let (w, h, t, dc) = (a.page_width(), a.height, a.theme, self.dc);
         let p = |v| a.px(v);
@@ -95,16 +103,25 @@ impl Canvas<'_> {
         if handles {
             label("Handles", private, edge, DT_RIGHT);
         }
-        let top = p(78);
         let bottom = h - p(46);
-        let n = tracks.len() as i32;
         let mut total = Some(0.0);
         let mut memory = 0u64;
         let mut points = Vec::with_capacity(64);
         let mib = |b: u64| format!("{:.1} MiB", b as f64 / 1048576.);
         for (i, row) in tracks.iter().enumerate() {
-            let y = top + (bottom - top) * i as i32 / n;
-            let end = top + (bottom - top) * (i as i32 + 1) / n;
+            // Totals include every live row, even when only one row is dirty.
+            let current = row.history.points.last().filter(|_| row.stopped.is_none());
+            if let Some((r, value)) = current {
+                memory = memory.saturating_add(r.working);
+                total = total.zip(*value).map(|(a, b)| a + b);
+            }
+            let area = a.watch_row(i, tracks.len());
+            // The screen DC has the exact update region. The offscreen bitmap
+            // can span unchanged rows between a moving chart and the footer.
+            if RectVisible(screen, &area) == 0 {
+                continue;
+            }
+            let (y, end) = (area.top, area.bottom);
             let mid = (y + end) / 2;
             let surface = if i % 2 == 0 { t.panel } else { t.alt };
             fill(dc, rect(p(10), y, w - p(10), end), surface);
@@ -129,7 +146,7 @@ impl Canvas<'_> {
                 t.muted,
                 DT_LEFT,
             );
-            if row.stopped.is_some() || row.history.points.is_empty() {
+            let Some((r, value)) = current else {
                 draw(
                     dc,
                     row.stopped.unwrap_or("Sampling…"),
@@ -139,12 +156,7 @@ impl Canvas<'_> {
                     DT_RIGHT,
                 );
                 continue;
-            }
-            let Some((r, value)) = row.history.points.last() else {
-                continue;
             };
-            memory = memory.saturating_add(r.working);
-            total = total.zip(*value).map(|(a, b)| a + b);
             let cell = |s: &str, x: i32, right: i32, c| {
                 draw(
                     dc,

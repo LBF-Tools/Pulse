@@ -4,7 +4,7 @@ Versions are listed in development order. Each row describes the original local 
 
 **Record** means the executable survived locally and the commit documents the available evidence. No complete source snapshot was found for that version. The first four records use embedded UI labels or the original December 15 measurements. Later records use the corresponding section of the project README.
 
-**Source** means the commit includes every file from the version's source archive. The GitHub license and migration documentation are additional files. The archive digest is in the commit message. Commit dates reflect when this history was assembled.
+**Source** marks versions with a source archive. Through 0.70.0 each reconstructed commit includes the archived files plus the GitHub license and migration documentation. The archive digest is in the commit message. Commit dates reflect when this history was assembled. The 0.71.0 package and archive digests are in the [local verification log](artifacts/v0.71.0/verification.txt).
 
 The original files are kept locally in `artifacts\v<version>\` and are excluded from Git. To check a build in PowerShell, replace the example version with the one you need.
 
@@ -84,6 +84,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.68.0 | Source | Accessibility, fractional scaling and live validation | 995,840 | `8f7d50f5a134c9a1b55bc59b5805238b7620e746b709ba1fcde4af73bcd0b81f` |
 | 0.69.0 | Source | Watching pinned processes | 1,008,128 | `b9d635c3dc317a5062df533e6f2fdf4f2c64e3af9f90f99e650c5a4b5a07d9c9` |
 | 0.70.0 | Source | Monitor rendering and recovery trials | 1,010,176 | `ad6fca0bda949e893b7c3727f429386f833846df176fd31358e296cf2cd5250a` |
+| 0.71.0 | Source | First CPU reading, watchlist updates and desktop validation | 1,010,688 | `7345560b38ace4281f3435257a0353fd929337dff7ba29d9f1046bfe9047fc93` |
 
 ## Earliest build evidence
 

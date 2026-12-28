@@ -17,6 +17,7 @@ $labels = @('nonempty list query')
 $withSearch = $Search -or $Inspect
 if ($withSearch) { $labels += 'filtered list after typing p' }
 if ($Inspect) { $labels += 'first selection', 'first Details including path' }
+$labels += 'process start returned', 'visible window detected'
 if ($withSearch) { $labels += 'first search after list ready' }
 foreach ($path in $paths) {
     $results[$path] = @{}

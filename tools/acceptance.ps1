@@ -1,7 +1,7 @@
 # Run from a normal Windows desktop using Windows PowerShell. Tests open
 # disposable windows, including a deliberately unresponsive child fixture.
 param(
-    [ValidateSet('All','Model','Desktop','Endurance','Churn','Timing')][string]$Suite = 'All',
+    [ValidateSet('All','Model','Desktop','Endurance','Churn','Timing','Loaded')][string]$Suite = 'All',
     [string]$Baseline,
     [switch]$Prebuilt,
     [switch]$Quick
@@ -35,7 +35,7 @@ try {
         # Every desktop fixture owns its own process. Preserve its exit code
         # and continue with independent checks so failures do not hide others.
         $arguments = @('-NoProfile','-File',"tools\$Name.ps1")
-        if ($Name -ne 'recovery') { $arguments += @('-Exe',$exe) }
+        if ($Name -notin 'recovery','recovery-report') { $arguments += @('-Exe',$exe) }
         try { Invoke-PulseCheck $shell ($arguments + $Options) }
         catch {
             $failedChecks.Add("$Name $($Options -join ' ')".Trim())
@@ -73,7 +73,7 @@ try {
         $digest = (Get-FileHash -LiteralPath $exe).Hash
         Write-PulseResult ("Pulse {0} | {1} bytes | SHA-256 {2}" -f (Get-Item $exe).VersionInfo.ProductVersion,(Get-Item $exe).Length,$digest)
     }
-    if ($Suite -in 'All','Desktop','Timing') {
+    if ($Suite -in 'All','Desktop','Timing','Loaded') {
         if ($Prebuilt) {
             $trace = (Resolve-Path -LiteralPath 'diagnostics\Pulse.Trace.exe').Path
         } else {
@@ -83,10 +83,23 @@ try {
         Write-PulseResult ("Diagnostic SHA-256 {0}" -f (Get-FileHash -LiteralPath $trace).Hash)
         $runs = if ($Quick) { '5' } else { '50' }
         $samples = if ($Quick) { '10' } else { '100' }
-        Invoke-PulseDesktopCheck 'startup' @('-Runs',$runs,'-Search','-Modules','-ShowSamples')
-        Invoke-PulseDesktopCheck 'launch-filter' @('-Trace',$trace,'-Runs',$runs,'-ShowSamples')
-        Invoke-PulseDesktopCheck 'interactions' @('-Samples',$samples,'-ShowSamples')
-        Invoke-PulseDesktopCheck 'interactions' @('-Samples',$samples,'-ShowSamples','-Live')
+        $load = $null
+        if ($Suite -in 'Timing','Loaded') {
+            if (!('TimingLoad' -as [type])) { Add-Type -Path "$PSScriptRoot\TimingLoad.cs" }
+            $load = [TimingLoad]::new($Suite -eq 'Loaded')
+        }
+        try {
+            if ($Suite -eq 'Loaded') { Start-Sleep -Seconds 4 }
+            Invoke-PulseDesktopCheck 'startup' @('-Runs',$runs,'-Search','-Modules','-ShowSamples')
+            Invoke-PulseDesktopCheck 'launch-filter' @('-Trace',$trace,'-Runs',$runs,'-ShowSamples')
+            Invoke-PulseDesktopCheck 'interactions' @('-Samples',$samples,'-ShowSamples')
+            Invoke-PulseDesktopCheck 'interactions' @('-Samples',$samples,'-ShowSamples','-Live')
+        } finally {
+            if ($load) {
+                $load.Dispose()
+                Write-PulseResult ($load.Summary())
+            }
+        }
     }
     if ($Suite -in 'All','Desktop') {
         Invoke-PulseDesktopCheck 'startup-layout' @()
@@ -96,6 +109,7 @@ try {
             Invoke-PulseDesktopCheck $name @()
         }
         Invoke-PulseDesktopCheck 'recovery' @('-SelfTest')
+        Invoke-PulseDesktopCheck 'recovery-report' @('-SelfTest')
     }
     if ($Suite -in 'All','Endurance') {
         $seconds = if ($Quick) { '30' } else { '600' }

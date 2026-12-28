@@ -248,8 +248,10 @@ impl App {
         }
         InvalidateRect(self.h, null(), 0);
     }
-    pub(super) unsafe fn window_key(&mut self, key: u16, ctrl: bool) -> bool {
-        let editing = GetFocus() == self.edit;
+    pub(super) unsafe fn window_key(&mut self, key: u16, ctrl: bool, source: HWND) -> bool {
+        // Use the control that received the key, as in the process table.
+        // Focus can change between delivery and dispatch during a restore.
+        let editing = source == self.edit;
         let size = self.window_page_size();
         match key {
             VK_ESCAPE if GetWindowTextLengthW(self.edit) > 0 => self.window_action(CLEAR),
@@ -263,7 +265,7 @@ impl App {
             }
             VK_T if ctrl => self.window_action(SHOW_TREE),
             VK_F5 => self.window_action(PERF_REFRESH),
-            VK_RETURN if editing || GetFocus() == self.h => self.window_action(SWITCH_WINDOW),
+            VK_RETURN if editing || source == self.h => self.window_action(SWITCH_WINDOW),
             VK_HOME | VK_END | VK_LEFT | VK_RIGHT if editing => return false,
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END => {
                 if let Some(v) = self.windows_mut() {
@@ -377,7 +379,7 @@ impl App {
             if let Some(v) = self.windows() {
                 let first = v.first(size);
                 if (previous && first > 0) || (!previous && first + size < v.visible.len()) {
-                    self.window_key(if previous { VK_PRIOR } else { VK_NEXT }, false);
+                    self.window_key(if previous { VK_PRIOR } else { VK_NEXT }, false, self.h);
                 }
             }
             return;

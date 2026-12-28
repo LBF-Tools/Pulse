@@ -18,10 +18,10 @@ try {
     $scripts = [IO.Directory]::CreateDirectory((Join-Path $stage 'tools'))
     foreach ($name in 'acceptance','startup','launch-filter','interactions','startup-layout','smoke','resize',
              'menus','navigation','accessibility','watchlist','sampling','manual','identity','windows','responsiveness',
-             'spikes','exits','tray','endurance','churn','recovery') {
+             'spikes','exits','tray','endurance','churn','recovery','recovery-report') {
         Copy-Item -LiteralPath "tools\$name.ps1" -Destination $scripts.FullName
     }
-    foreach ($name in 'Smoke','HierarchyFixture','TreeFixture','HungFixture','WindowFixture','RecoveryFixture') {
+    foreach ($name in 'Smoke','HierarchyFixture','TreeFixture','HungFixture','WindowFixture','RecoveryFixture','TimingLoad') {
         Copy-Item -LiteralPath "tools\$name.cs" -Destination $scripts.FullName
     }
     Copy-Item -LiteralPath 'tools\Checks.txt' -Destination $stage

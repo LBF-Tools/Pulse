@@ -13,6 +13,16 @@ Full desktop and ten-minute resource checks
 Timing only
   powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Suite Timing
 
+Timing with controlled CPU load (opt-in)
+  powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Suite Loaded
+
+Loaded uses low-priority threads in the test host to aim for 80% total
+CPU. Run on a test desktop with power and cooling available. The added
+load stops after the timing checks or four minutes, whichever comes first.
+Timing observes the existing workload. Both report the measured mean and
+the number of half-second intervals within 75-85%. Use one processor
+group with at most 64 logical processors for these two suites.
+
 Ten-minute watchlist check with eight disposable children
   powershell.exe -NoProfile -File .\tools\watchlist.ps1 -Exe .\Pulse.exe -Seconds 600
 
@@ -24,6 +34,8 @@ open menus, resize windows, create disposable children and simulate a
 hung app. They need a signed-in, unlocked desktop. The endurance test
 simulates a lock notification for one process only. Churn starts a child
 every 30 seconds, selects it, lets it exit and checks for stale actions.
+Churn reports an interruption if it detects a locked session at startup,
+before a cycle or at a timeout. Repeat the run on an unlocked test desktop.
 A quick churn run takes 30 seconds with a five-second interval.
 
 The checks use Windows PowerShell and the built-in .NET Framework compiler.
@@ -66,5 +78,15 @@ round numbers, tool, task, outcome, elapsed milliseconds and confidence.
 No PID, title, raw answer or participant name is saved. Record versions
 and test settings separately. Report every wrong selection and skipped
 task alongside completion times. Self-checks cannot establish usability.
+
+Summarize anonymous records from one study
+  .\tools\recovery-report.ps1 | Format-Table -AutoSize
+
+Use -Root to select a folder containing trial-* directories. Each row
+reports one tool and task. Missing counts participants who have at least
+one result in the study but no observation for that tool and task.
+CompletedMedianMs includes only successful trials. ConfidenceMedian
+includes all recorded responses. The report rejects duplicate trials.
+Use -SelfTest to check the calculations without writing participant data.
 
 This local development build and the scripts are unsigned.

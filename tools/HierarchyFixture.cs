@@ -16,13 +16,20 @@ public class HierarchyFixture {
     public static void Main(string[] args) {
         if(args.Length==1&&args[0]=="alert"){
             Console.WriteLine("ready");
-            if(Console.ReadLine()=="grow"){
-                var data=new byte[72*1024*1024];
-                for(int i=0;i<data.Length;i+=4096)data[i]=1;
-                Console.WriteLine("grown");
-                Console.ReadLine();
-                GC.KeepAlive(data);
+            byte[] data=null;
+            string request;
+            while((request=Console.ReadLine())!=null){
+                if(request=="grow"){
+                    data=new byte[72*1024*1024];
+                    for(int i=0;i<data.Length;i+=4096)data[i]=1;
+                    Console.WriteLine("grown");
+                }else if(request=="work"){
+                    var timer=Stopwatch.StartNew();
+                    while(timer.ElapsedMilliseconds<650)Thread.SpinWait(10000);
+                    Console.WriteLine("worked");
+                }else break;
             }
+            GC.KeepAlive(data);
             return;
         }
         if(args.Length==1&&args[0]=="network"){
@@ -62,7 +69,10 @@ public class HierarchyFixture {
             string line;
             while((line=Console.ReadLine())!=null){
                 int count;
-                if(!Int32.TryParse(line,out count) || count<1 || count>128)continue;
+                if(!Int32.TryParse(line,out count) || count<1 || count>128){
+                    Console.WriteLine("invalid thread count: "+line);
+                    continue;
+                }
                 StartStandbyThreads(count);
                 Console.WriteLine("ready");
             }
@@ -90,6 +100,7 @@ public class HierarchyFixture {
                             high=Math.Max(high,worker.Threads.Count);
                         }
                         StartStandbyThreads(high-before+4);
+                        Console.WriteLine("prepared");
                     }
                 }
                 if(command=="move-first"||command=="move-second"){
@@ -102,7 +113,9 @@ public class HierarchyFixture {
                         target=Math.Max(target,children[0].Threads.Count+4);
                     }
                     worker.Refresh();
-                    worker.StandardInput.WriteLine(Math.Max(1,target-worker.Threads.Count));
+                    int count=Math.Max(1,target-worker.Threads.Count);
+                    Console.WriteLine("starting "+count);
+                    worker.StandardInput.WriteLine(count);
                     worker.StandardInput.Flush();
                     Console.WriteLine(worker.StandardOutput.ReadLine());
                 }

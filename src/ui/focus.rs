@@ -78,13 +78,18 @@ impl App {
             return false;
         };
         *pending = false;
-        let mut changed = false;
+        let mut changed = [false; LIMIT];
+        let mut first = false;
         let before = tracks.iter().filter(|t| t.stopped.is_none()).count();
         for (key, sample) in batch {
-            if let Some(track) = tracks.iter_mut().find(|t| t.key == key) {
+            if let Some((i, track)) = tracks.iter_mut().enumerate().find(|(_, t)| t.key == key) {
+                if track.stopped.is_some() {
+                    continue;
+                }
                 let previous = idle_frame(track, width);
+                first |= track.history.points.is_empty();
                 track.receive(key, sample);
-                changed |= previous.is_none() || previous != idle_frame(track, width);
+                changed[i] |= previous.is_none() || previous != idle_frame(track, width);
             }
         }
         let live = tracks.iter().filter(|t| t.stopped.is_none()).count();
@@ -98,7 +103,27 @@ impl App {
                 .as_ptr(),
             );
         }
-        changed
+        let count = tracks.len();
+        if first || live != before || changed[..count].iter().all(|&dirty| dirty) {
+            return true;
+        }
+        // A mixed watchlist can contain a single moving chart. Invalidate
+        // its row and the totals without repainting all the idle processes.
+        if changed.contains(&true) {
+            for (i, dirty) in changed[..count].iter().enumerate() {
+                if *dirty {
+                    InvalidateRect(self.h, &self.watch_row(i, count), 0);
+                }
+            }
+            let footer = RECT {
+                left: self.nav_width(),
+                top: self.height - self.px(46),
+                right: self.width,
+                bottom: self.height,
+            };
+            InvalidateRect(self.h, &footer, 0);
+        }
+        false
     }
 
     pub(super) fn group_size(&self) -> Option<i32> {

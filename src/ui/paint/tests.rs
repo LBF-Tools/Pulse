@@ -1,5 +1,102 @@
 use super::*;
 
+// Inspect the exact Win32 update region, including the holes between an
+// active row and the totals. A bounding rectangle would miss a full redraw.
+#[test]
+fn watchlist_damage_tracks_active_rows_resumes_and_exits() {
+    use crate::watch::group::Track;
+    unsafe {
+        let init = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
+        };
+        assert_ne!(InitCommonControlsEx(&init), 0);
+        let h = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            w!("Pulse watch test"),
+            WS_POPUP | WS_CLIPCHILDREN,
+            -30000,
+            -30000,
+            700,
+            652,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!h.is_null());
+        let mut a = App::new(h, Workers::start(None));
+        let own = Track::bind(std::process::id());
+        let mut sample = crate::watch::read(own.key).unwrap();
+        let key = |n| Key { pid: n, born: 1 };
+        // No real process lookups. Simulate the incoming samples directly.
+        a.locked = true;
+        a.paused = true;
+        a.start_watchlist(
+            (1..=8)
+                .map(|i| Track::new(key(i), "Fixture".into()))
+                .collect(),
+        );
+        a.paused = false;
+        a.locked = false;
+        // Windows discards invalidation on a hidden parent. Keep this
+        // nonactivating tool window offscreen for the region assertions.
+        ShowWindow(h, SW_SHOWNOACTIVATE);
+        let token = a.watch_token;
+        let batch = |s| (1..=8).map(|i| (key(i), Ok(s))).collect();
+        for _ in 0..=60 {
+            assert!(a.group_reply(token, batch(sample)));
+            sample.at += Duration::from_secs(1);
+        }
+        ValidateRect(h, null());
+        assert!(!a.group_reply(token, batch(sample)));
+        assert_eq!(GetUpdateRect(h, null_mut(), 0), 0);
+        let region = CreateRectRgn(0, 0, 0, 0);
+        assert!(!region.is_null());
+        for dpi in [96, 120, 144, 168, 192] {
+            a.scale(dpi);
+            assert_ne!(
+                SetWindowPos(
+                    h,
+                    null_mut(),
+                    0,
+                    0,
+                    a.px(700),
+                    a.px(651),
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE
+                ),
+                0
+            );
+            a.layout();
+            ValidateRect(h, null());
+            sample.at += Duration::from_secs(1);
+            sample.ticks += 100000;
+            assert!(!a.group_reply(token, vec![(key(3), Ok(sample))]));
+            assert_eq!(GetUpdateRgn(h, region, 0), COMPLEXREGION);
+            for i in 0..8 {
+                let area = a.watch_row(i, 8);
+                assert_eq!(
+                    RectInRegion(region, &area) != 0,
+                    i == 2,
+                    "row {i} at {dpi} dpi"
+                );
+            }
+            assert_ne!(PtInRegion(region, a.px(30), a.height - a.px(20)), 0);
+        }
+        assert!(!a.group_reply(token.wrapping_add(1), vec![(key(1), Err("stale"))]));
+        assert!(a.group_reply(token, vec![(key(1), Err("exit"))]));
+        assert!(!a.group_reply(token, vec![(key(1), Ok(sample))]));
+        a.watch_pause(true);
+        a.paused = true;
+        a.watch_pause(false);
+        a.paused = false;
+        assert!(a.group_reply(a.watch_token, batch(sample)));
+        DeleteObject(region);
+        DestroyWindow(h);
+    }
+}
+
 // A hidden Win32 parent exercises real native child controls. Only Pulse's
 // scale and contrast inputs change, never the desktop or other applications.
 #[test]

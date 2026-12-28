@@ -23,6 +23,9 @@ use adaptive::Reading;
 pub const SAMPLE: u32 = WM_APP + 1;
 pub const DONE: u32 = WM_APP + 2;
 pub const PROBE: u32 = WM_APP + 4;
+// Use the same short interval for the first CPU delta and explicit refreshes.
+// Both need two independent samples, even if a scan stalls during startup.
+const FAST_SAMPLE: Duration = Duration::from_millis(150);
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Pace {
     Auto,
@@ -276,9 +279,7 @@ impl Workers {
                     Ok(Control::CheckWindows(enabled)) => {
                         if enabled && !check_windows && mode.and_then(Pace::period).is_some() {
                             adaptive.wake(Instant::now());
-                            due = Some(
-                                last.map_or_else(Instant::now, |t| t + Duration::from_millis(150)),
-                            );
+                            due = Some(last.map_or_else(Instant::now, |t| t + FAST_SAMPLE));
                         }
                         check_windows = enabled;
                         continue;
@@ -290,10 +291,7 @@ impl Workers {
                     Ok(Control::Interact) => {
                         if mode == Some(Pace::Auto) {
                             if adaptive.seconds > 1 {
-                                due =
-                                    Some(last.map_or_else(Instant::now, |t| {
-                                        t + Duration::from_millis(150)
-                                    }));
+                                due = Some(last.map_or_else(Instant::now, |t| t + FAST_SAMPLE));
                             }
                             adaptive.interact(Instant::now());
                         }
@@ -302,9 +300,7 @@ impl Workers {
                     Ok(Control::Refresh) => {
                         if mode.is_some() {
                             adaptive.wake(Instant::now());
-                            due = Some(
-                                last.map_or_else(Instant::now, |t| t + Duration::from_millis(150)),
-                            );
+                            due = Some(last.map_or_else(Instant::now, |t| t + FAST_SAMPLE));
                         }
                         continue;
                     }
@@ -408,13 +404,13 @@ impl Workers {
                 initial = last.is_none();
                 last = Some(start);
                 due = pace.period().map(|period| {
-                    let step = if initial {
-                        Duration::from_millis(250)
-                    } else {
-                        period
-                    };
+                    let step = if initial { FAST_SAMPLE } else { period };
                     let now = Instant::now();
-                    if start + step <= now {
+                    if initial {
+                        // A long initial scan must not leave less than the
+                        // model's minimum valid interval between completions.
+                        (start + step).max(now + Duration::from_millis(50))
+                    } else if start + step <= now {
                         now + step
                     } else {
                         start + step
@@ -707,7 +703,7 @@ fn manual_worker_takes_one_sample_and_waits_for_another_request() {
     let first = take();
     assert!(first.manual && first.snapshot.is_some() && first.interval.is_none());
     // Neither enabling the window check nor interacting may schedule the
-    // normal second reading (250 ms) while the table is held.
+    // normal second reading while the table is held.
     worker.control.send(Control::CheckWindows(true)).unwrap();
     worker.control.send(Control::CheckWindows(false)).unwrap();
     worker.control.send(Control::Interact).unwrap();

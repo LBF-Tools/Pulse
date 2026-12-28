@@ -1997,7 +1997,7 @@ impl App {
             WM_MOUSEWHEEL if self.windows().is_some() => {
                 let delta = (w >> 16) as i16;
                 if delta != 0 {
-                    self.window_key(if delta > 0 { VK_UP } else { VK_DOWN }, false);
+                    self.window_key(if delta > 0 { VK_UP } else { VK_DOWN }, false, GetFocus());
                 }
             }
             WM_MOUSEWHEEL if self.app_history().is_some() => {
@@ -2539,7 +2539,7 @@ impl App {
             {
                 return true;
             }
-            return self.window_key(key, ctrl);
+            return self.window_key(key, ctrl, focus);
         } else if self.app_history().is_some() {
             if msg.lParam & (1 << 30) != 0 && matches!(key, VK_RETURN | VK_ESCAPE | VK_F5) {
                 return true;
