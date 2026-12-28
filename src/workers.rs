@@ -27,6 +27,35 @@ pub const INITIAL_SESSION: u32 = WM_APP + 10;
 // Use the same short interval for the first CPU delta and explicit refreshes.
 // Both need two independent samples, even if a scan stalls during startup.
 const FAST_SAMPLE: Duration = Duration::from_millis(150);
+const MIN_DELTA: Duration = Duration::from_millis(50);
+
+// Keep fixed-rate readings aligned when a Windows timer wakes slightly
+// late. Rebase after a stall or overdue F5 instead of issuing catch-up scans.
+fn next_scan(
+    pace: Pace,
+    due: Instant,
+    start: Instant,
+    end: Instant,
+    first: bool,
+) -> Option<Instant> {
+    let period = pace.period()?;
+    if first {
+        return Some((start + FAST_SAMPLE).max(end + MIN_DELTA));
+    }
+    let scheduled = if matches!(pace, Pace::Live | Pace::Eco)
+        && start.saturating_duration_since(due) <= Duration::from_millis(50)
+    {
+        due
+    } else {
+        start
+    };
+    let next = scheduled + period;
+    Some(if next < end + MIN_DELTA {
+        end + period
+    } else {
+        next
+    })
+}
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Pace {
     Auto,
@@ -380,7 +409,7 @@ impl Workers {
                     let prev = last_scan.replace(s.at)?;
                     last?;
                     let dt = s.at.saturating_duration_since(prev);
-                    (Duration::from_millis(50)..Duration::from_secs(8))
+                    (MIN_DELTA..Duration::from_secs(8))
                         .contains(&dt)
                         .then_some(dt)
                 });
@@ -420,19 +449,7 @@ impl Workers {
                 }
                 initial = last.is_none();
                 last = Some(start);
-                due = pace.period().map(|period| {
-                    let step = if initial { FAST_SAMPLE } else { period };
-                    let now = Instant::now();
-                    if initial {
-                        // A long initial scan must not leave less than the
-                        // model's minimum valid interval between completions.
-                        (start + step).max(now + Duration::from_millis(50))
-                    } else if start + step <= now {
-                        now + step
-                    } else {
-                        start + step
-                    }
-                });
+                due = next_scan(pace, due.unwrap_or(start), start, Instant::now(), initial);
             }
         });
         Self {
@@ -767,6 +784,35 @@ fn paused_list_keeps_probing_without_scheduled_process_scans() {
     worker.control.send(Control::Set(Some(Pace::Live))).unwrap();
     wait(false);
     assert!(!worker.sample.lock().unwrap().take().unwrap().manual);
+}
+
+#[test]
+fn fixed_deadlines_absorb_timer_jitter_for_two_hours() {
+    let base = Instant::now();
+    for (pace, count) in [(Pace::Live, 7200), (Pace::Eco, 1440)] {
+        let mut due = base;
+        for i in 0..count {
+            let start = due + Duration::from_millis(i % 17);
+            let end = start + Duration::from_millis(12);
+            due = next_scan(pace, due, start, end, false).unwrap();
+        }
+        assert_eq!(due, base + Duration::from_secs(7200));
+    }
+}
+
+#[test]
+fn overdue_scans_rebase_without_a_burst() {
+    let base = Instant::now();
+    let at = |ms| base + Duration::from_millis(ms);
+    let next = |pace, start, end, first| next_scan(pace, base, at(start), at(end), first);
+    assert_eq!(next(Pace::Live, 0, 20, true), Some(at(150)));
+    assert_eq!(next(Pace::Live, 0, 580, true), Some(at(630)));
+    assert_eq!(next(Pace::Live, 850, 880, false), Some(at(1850)));
+    assert_eq!(next(Pace::Live, 5, 960, false), Some(at(1960)));
+    assert_eq!(next(Pace::Eco, 0, 5500, false), Some(at(10500)));
+    assert_eq!(next(Pace::Auto, 10, 30, false), Some(at(1010)));
+    assert_eq!(next(Pace::Graphs, 10, 30, false), None);
+    assert_eq!(next(Pace::Manual, 10, 30, true), None);
 }
 
 #[test]

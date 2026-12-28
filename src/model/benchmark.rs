@@ -45,6 +45,8 @@ fn live_worker_churn() {
     let mut view = View::default();
     let mut exits = exits::ExitLog::default();
     let worker = Workers::start(Some(Pace::Live));
+    let mut previous = None;
+    let mut periods = Vec::new();
     let mut receive = |view: &mut View, scans: &mut usize| {
         let start = Instant::now();
         let sample = loop {
@@ -54,6 +56,12 @@ fn live_worker_churn() {
             assert!(start.elapsed() < Duration::from_secs(30), "worker stopped");
             std::thread::sleep(Duration::from_millis(25));
         };
+        // Measure scan starts directly, excluding the short startup delta.
+        if let Some(last) = previous.replace(sample.started) {
+            if *scans >= 2 {
+                periods.push(sample.started.duration_since(last));
+            }
+        }
         let next = sample.snapshot.expect("live scan failed");
         exits.observe(view.snap.as_ref(), &next);
         if let Some(old) = view.snap.replace(next) {
@@ -127,6 +135,19 @@ fn live_worker_churn() {
     assert!(
         scans as u64 >= cycles as u64 * interval * 9 / 10,
         "interrupted sampling"
+    );
+    periods.sort_unstable();
+    let n = periods.len();
+    let millis = |d: Duration| d.as_secs_f64() * 1000.;
+    println!(
+        "{n} steady intervals | mean {:.3} ms | p95 {:.3} ms | max {:.3} ms | over 1.1 s {}",
+        millis(periods.iter().sum()) / n as f64,
+        millis(periods[(n * 95).div_ceil(100) - 1]),
+        millis(periods[n - 1]),
+        periods
+            .iter()
+            .filter(|&&d| d > Duration::from_millis(1100))
+            .count()
     );
     println!(
         "PASS {cycles} real child exits, no revived identities. Headless worker and model only."

@@ -1,15 +1,17 @@
 # Pulse development handoff
 
-The current local development package is **0.72.0** for Windows 11 x64. Open the repository root containing `Cargo.toml`. On the development machine it is `C:\dev\github\LBF-Tools\Pulse`. Use a normal Windows desktop and a standard user account.
+The current local development package is **0.73.0** for Windows 11 x64. Open the repository root containing `Cargo.toml`. On the development machine it is `C:\dev\github\LBF-Tools\Pulse`. Use a normal Windows desktop and a standard user account.
 
 ## Start here
 
-- [README](README.md) covers controls, keyboard shortcuts, the build procedure, release notes, measurements and test limitations. See [the current 0.72 results](README.md#visible-desktop-tests-on-28-december-2026).
+- [README](README.md) covers controls, keyboard shortcuts, the build procedure, release notes, measurements and test limitations. See [the current 0.73 results](README.md#fixed-refresh-timing-in-073).
 - [Research and evaluation protocol](research.html) contains the original comparison with Windows Task Manager, Argus and other tools. Open it in a browser to read the test plan and sources.
 - [Release records](RELEASES.md) lists the evidence for each version, including executable sizes and SHA-256 digests. Source snapshots begin at 0.44.0.
 - [Quick start](tools/QuickStart.txt) and [validation instructions](tools/Checks.txt) travel with their respective Windows packages.
 
 ## Build and check
+
+Finish each new version with its own local Git commit before starting the next version. Verify the source snapshot and package digests against the files being committed. Keep generated binaries and test logs under the ignored artifact directories.
 
 Use stable Rust for `x86_64-pc-windows-msvc`, Visual Studio C++ Build Tools and the Windows SDK with `rc.exe`. Run these commands in PowerShell from the repository root.
 
@@ -43,7 +45,17 @@ The longer Churn suite is opt-in. On a dedicated test desktop, run `-Suite Timin
 
 The native Rust code is organized under [src](src). Begin with [main.rs](src/main.rs), [collection](src/collect), [model](src/model), [workers](src/workers), [actions](src/actions), [watching](src/watch) and [UI](src/ui). Reproduction scripts and the collection benchmark live under [tools](tools).
 
-## Current validation at 0.72.0
+## Current validation at 0.73.0
+
+The [verification record](artifacts/v0.73.0/verification.txt) identifies the release, validation kit and source snapshot. Run `cargo test --release --locked live_worker_churn -- --ignored --nocapture` to check two hours of real process lifetimes and scan timing. This excludes the short interval for the first CPU delta from the timing summary.
+
+Use the strict `-Suite Churn` for uninterrupted desktop coverage. The opt-in `-Suite Churn -WaitForUnlock` can preserve one Pulse window over locks. Report active time and breaks separately. A resumed result cannot establish an uninterrupted run. The [clock test](tools/churn.ps1) runs with `-SelfTest` or as part of the Model suite.
+
+The [resumed run](artifacts/v0.73.0/churn-repeat.txt) passed all 240 child lifetimes with 80.7 seconds excluded across two real Remote Desktop disconnects. The [worker](artifacts/v0.73.0/worker-live.txt) recorded 7,202 snapshots and 240 exits in just over two hours. Both fixed-rate and adaptive results are in the [resource log](artifacts/v0.73.0/endurance.txt). Every second measured 13.20 CPU ms/s. Auto measured 3.44 CPU ms/s using variable scan intervals. The full-table CPU target remains open.
+
+The [desktop checks](artifacts/v0.73.0/desktop.txt) covered a 120 DPI remote session. The earlier two local screens ran at 96 DPI. These runs do not establish a live transition between different scales. Other remaining protocol work includes post-reboot launch, sleep and wake, Narrator, per-process GPU attribution, additional hardware and Windows builds, and the counterbalanced participant study.
+
+## Validation at 0.72.0
 
 The [28 December follow-up](artifacts/v0.72.0/20261228/verification.txt) uses the original release executable. The [updated check kit](dist/Pulse-0.72.0-checks-20261228-win-x64.zip) adds [external desktop timing](tools/frame-timing.ps1), a [monitor test](tools/display-moves.ps1), [visible full-table cost](tools/visible-cost.ps1) and diagnostic startup tracing. Run pixel tests one at a time with the chosen display unobstructed. Use the same display for both workload conditions. The [quieter run](artifacts/v0.72.0/20261228/validated-frames-quiet.txt) and [loaded run](artifacts/v0.72.0/20261228/validated-frames-loaded.txt) met their p95 limits. Keep the earlier [544.28 ms launch result](artifacts/v0.72.0/20261228/frame-loaded.txt) and the separate [diagnostic trace](artifacts/v0.72.0/20261228/trace-summary.txt) when evaluating variability.
 
@@ -93,4 +105,4 @@ The CPU figures cover ten minutes with concurrent instances. The measurement bui
 
 The original workspace had no commits. The new history starts with the GitHub license commit and follows release order. Commit dates record the reconstruction. Each archived source tree is preserved byte for byte alongside the license and migration documentation.
 
-On this machine, `artifacts\v0.72.0\` contains the source ZIP, executable, packages, verification log and desktop test logs. Earlier version folders and other experiments remain under `artifacts\`. The current portable build is in `dist\`. These folders and compiler outputs under `target\` are ignored by Git. Some README links require those local files. Back up the evidence separately before cleaning the workspace. A fresh clone can build the tracked source without the local evidence.
+On this machine, `artifacts\v0.73.0\` contains the source ZIP, executable, packages, verification log and desktop test logs. Earlier version folders and other experiments remain under `artifacts\`. The current portable build is in `dist\`. These folders and compiler outputs under `target\` are ignored by Git. Some README links require those local files. Back up the evidence separately before cleaning the workspace. A fresh clone can build the tracked source without the local evidence.

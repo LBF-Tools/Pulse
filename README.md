@@ -1,10 +1,10 @@
-# Pulse 0.72
+# Pulse 0.73
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Extract the [portable ZIP](dist/Pulse-0.72.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+Extract the [portable ZIP](dist/Pulse-0.73.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
 
 To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
 
@@ -749,9 +749,11 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-For a PC without Rust, extract the [validation kit](dist/Pulse-0.72.0-checks-20261228-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
+For a PC without Rust, extract the [validation kit](dist/Pulse-0.73.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
 
 Timing and Loaded use aggregate Windows counters on systems with up to 64 logical processors in one group. Check the observed mean and fraction of half-second intervals within 75–85% before interpreting a loaded run. Loaded is opt-in. The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
+
+By default, `-Suite Churn` stops on lock, disconnection, unknown session state or an observation gap over five seconds. Add `-WaitForUnlock` to wait before launch and pause the test clock across these interruptions. The cumulative wait limit is 7,200 seconds, adjustable with `-MaxPauseSeconds`. The timer excludes the entire interval between the last confirmed unlocked observation and the next one after an interruption. The test requires at least 240 cycles in two active hours and a fresh child after the last interruption. Report resumed runs separately. CPU rates use wall time, including any breaks during the run.
 
 On a machine without an uninterrupted interactive desktop, `cargo test --release --locked live_worker_churn -- --ignored --nocapture` runs the one-second process worker, filters, exit history and identity lookup for two hours. It starts a disposable process every 30 seconds, closes its input pipe and checks that its identity disappears and stays gone. Set `PULSE_CHURN_QUICK=1` for six cycles in 30 seconds. This test exercises the worker and model. The interactive suite separately checks selection and action controls in a real window.
 
@@ -793,6 +795,44 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Fixed refresh timing in 0.73
+
+[Portable app](dist/Pulse-0.73.0-win-x64.zip) · [Validation kit](dist/Pulse-0.73.0-checks-win-x64.zip) · [Verification log](artifacts/v0.73.0/verification.txt) · [Source archive](artifacts/v0.73.0/source.zip)
+
+The one- and five-second modes now schedule the next scan from the previous deadline when Windows wakes the worker up to 50 ms late. This prevents small delays accumulating over a long run. A larger delay resets the schedule. A scan that leaves less than 50 ms before the next deadline gets a full interval after completion. The first CPU reading still uses two samples separated by a shorter interval. Pulse computes rates from the actual sample times.
+
+The [model suite](artifacts/v0.73.0/model.txt) passed 225 standard tests, an accelerated two-hour replay at three table sizes, 360 scaled layouts and 4,709 comparisons each for CPU time, transfer totals and working set. The [repeat](artifacts/v0.73.0/model-final.txt) passed with 3,751 comparisons per counter. The [package checks](artifacts/v0.73.0/packages-final.txt) verified all 44 validation files. The portable ZIP is 510,303 bytes compressed and 1,020,203 bytes unpacked.
+
+Two release-mode test hosts ran the same [timing probe](artifacts/v0.73.0/cadence/probe.rs) concurrently, starting 450 ms apart. They timed 600 intervals between full process scan starts after the initial CPU pair. The desktop was locked. These workers ran without the window or its session controls.
+
+| Worker | Elapsed for 600 intervals | Accumulated delay | p95 interval | Longest interval |
+| --- | ---: | ---: | ---: | ---: |
+| [0.72.0](artifacts/v0.73.0/cadence-0.txt) | 605.792 s | 5.792 s | 1,019.77 ms | 1,126.89 ms |
+| [0.73.0](artifacts/v0.73.0/cadence-1.txt) | 600.114 s | 0.114 s | 1,011.84 ms | 1,048.16 ms |
+
+The [two-hour worker run](artifacts/v0.73.0/worker-live.txt) observed 240 real child exits with no revived identities and 7,202 snapshots in 7,200.5 seconds. After the initial pair, 7,200 scan intervals averaged 1,000.052 ms, with a p95 of 1,010.278 ms and a maximum of 1,110.976 ms. Every five-minute checkpoint showed 134 handles. The test host ended at 4.44 MiB private.
+
+The [packaged app launched during a physical lock](artifacts/v0.73.0/locked.txt) averaged 0.0258 CPU ms/s over 605.94 seconds. The [observer](artifacts/v0.73.0/LockedStartup.cs) checked the filtered list 597 times. It never contained a child launched after the lock. The session stayed locked for this observation, so it measured only the held state.
+
+The [desktop suite](artifacts/v0.73.0/desktop.txt) passed all 21 checks at 120 DPI, including 1,120 live resize comparisons. Windows reported [Remote Desktop on one 1920 × 1200 display](artifacts/v0.73.0/session-type.txt). Across 50 launches, p95 through the typed filter was 184.6 ms and the first positive CPU result for a busy process took 416.3 ms. Across 100 live trials, p95 was 16.29 ms for filtering, 6.93 ms for selecting and 7.26 ms for reversing PID order. These timings end at Win32 painting and exclude transmission to the remote client.
+
+The [ten-minute run](artifacts/v0.73.0/endurance.txt) measured four concurrent instances with desktop CPU between 14.8% and 30.8% across the one-minute intervals. The fixed table ended with 562 rows. Its 11.64 kernel CPU ms/s alone exceeded the 5 ms/s budget. Auto varies its scan interval. The [separate pixel check](artifacts/v0.73.0/visible-cost.txt) could not see the list at startup, so the ten-minute run establishes window state and resource use only.
+
+| Refresh or state | CPU ms/s | Private MiB | Working set MiB |
+| --- | ---: | ---: | ---: |
+| Every second | 13.20 | 4.36 | 16.51 |
+| Auto | 3.44 | 4.12 | 16.24 |
+| Minimized | 0.00 | 3.69 | 15.50 |
+| Simulated lock | 0.00 | 3.67 | 15.52 |
+
+Zero readings are subject to timer resolution. Both held instances excluded a later process and detected it on restore or simulated unlock. The [strict](artifacts/v0.73.0/churn-strict.txt) and [wait-enabled](artifacts/v0.73.0/churn-quick.txt) quick checks each completed six child lifetimes without stale selection. An [earlier wait](artifacts/v0.73.0/churn-live.txt) stopped before launch when Windows returned an unknown or disconnected state. The updated wait mode excludes those intervals under the same cumulative limit as locks.
+
+The [resumed desktop run](artifacts/v0.73.0/churn-repeat.txt) completed 240 starts, selections and exits in a single window without a stale selection or action. The 7,280.7 seconds of wall time included 7,200 active seconds and 80.7 seconds excluded across two [Remote Desktop disconnects](artifacts/v0.73.0/rdp.txt). The five-minute handle counts were 172 through cycle 80, 176 from cycles 90 through 190 and 208 from cycles 200 through 240. The last increase occurred well after the reconnects. Pulse ended at 4.97 MiB private.
+
+The [strict desktop trial](artifacts/v0.73.0/strict-long.txt) records uninterrupted time separately. Its [observer](artifacts/v0.73.0/strict-observe.txt) tracks handle, thread and module counts for the test window. Use the final status in the [verification record](artifacts/v0.73.0/verification.txt) when evaluating this trial.
+
+The [clean build](artifacts/v0.73.0/clean-binaries.txt) reproduced the release and diagnostic machine code. Each file differed in 24 bytes confined to timestamps and the CodeView identifier. The [clean model run](artifacts/v0.73.0/clean-model.txt) passed 225 standard tests, with 3,799 comparisons per counter.
 
 ## Visible desktop tests on 28 December 2026
 

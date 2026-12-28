@@ -71,9 +71,21 @@ open menus, resize windows, create disposable children and simulate a
 hung app. They need a signed-in, unlocked desktop. The endurance test
 simulates a lock notification for one process only. Churn starts a child
 every 30 seconds, selects it, lets it exit and checks for stale actions.
-Churn reports an interruption if it detects a locked session at startup,
-before a cycle or at a timeout. Repeat the run on an unlocked test desktop.
+Churn stops on a lock or an observation gap over five seconds by default.
 A quick churn run takes 30 seconds with a five-second interval.
+
+To collect two active hours across locks in a single Pulse instance, run
+  powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Suite Churn -WaitForUnlock
+
+This mode also waits before launch. The cumulative wait limit defaults to
+7200 seconds. Use -MaxPauseSeconds to change it. Locked intervals and
+observation gaps over five seconds earn no active time. A fresh child
+must pass after the last interruption. A resumed result cannot establish
+uninterrupted operation. CPU rates use wall time including breaks during
+the run. Strict mode stops on a disconnected or unknown session. Wait
+mode excludes that time until Windows confirms an active, unlocked session.
+To check the clock without opening a window, run
+  powershell.exe -NoProfile -File .\tools\churn.ps1 -SelfTest
 
 The checks use Windows PowerShell and the built-in .NET Framework compiler.
 No Rust installation or administrator privileges are needed. Use a machine

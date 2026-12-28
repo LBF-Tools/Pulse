@@ -199,6 +199,10 @@ public static partial class PulseSmoke {
         IntPtr w,list,ui;
         public IntPtr Window { get { return w; } }
         public int Id { get { return p.Id; } }
+        public bool OwnsWindow(){
+            uint owner;
+            return !p.HasExited && GetWindowThreadProcessId(w,out owner)!=0 && owner==p.Id;
+        }
         long kernelStart,userStart;
         ulong total,draw;
         long start;
@@ -402,6 +406,7 @@ public static partial class PulseSmoke {
         if(!WTSQuerySessionInformationW(IntPtr.Zero,-1,25,out data,out bytes))return null;
         try{
             if(bytes<20||data==IntPtr.Zero||Marshal.ReadInt32(data)!=1)return null;
+            if(Marshal.ReadInt32(data,12)!=0)return null; // Only WTSActive can demonstrate desktop activity.
             int flags=Marshal.ReadInt32(data,16);
             if(flags!=0&&flags!=1)return null;
             return flags==0;
@@ -474,71 +479,155 @@ public static partial class PulseSmoke {
             }
         }
     }
+    // Credit only intervals bounded by two unlocked observations. A long
+    // observation gap could hide sleep, even if Windows is now unlocked.
+    sealed class ChurnClock {
+        readonly Stopwatch wall=Stopwatch.StartNew();
+        readonly long limit;
+        long last;
+        bool held;
+        public long Active {get;private set;}
+        public long Excluded {get{return last-Active;}}
+        public int Breaks {get;private set;}
+        public ChurnClock(int maxPauseSeconds){limit=1000L*maxPauseSeconds;}
+        public void Sample(long now,bool? locked){
+            Check(locked.HasValue||limit>0,"Measurement interrupted: unknown or disconnected Windows session.");
+            long delta=now-last;
+            bool gap=delta>5000;
+            if(!held&&(locked!=false||gap)){
+                Check(limit>0,locked==true?"Measurement interrupted: desktop locked. Pulse pauses sampling on lock.":
+                    "Measurement interrupted: desktop observation gap over five seconds.");
+                Breaks++;
+            }
+            if(!held&&locked==false&&!gap)Active+=delta;
+            held=locked!=false;
+            last=now;
+            Check(Excluded<=limit,"Measurement interrupted: cumulative pause budget exceeded.");
+        }
+        public Meter Target;
+        public void Poll(){
+            do{
+                bool? locked=DesktopLocked();
+                int before=Breaks;
+                bool wasHeld=held;
+                Sample(wall.ElapsedMilliseconds,locked);
+                if(before!=Breaks)Console.WriteLine("Interruption {0} at {1:F1} active s: {2}",Breaks,Active/1000.0,
+                    !locked.HasValue?"unknown or disconnected session":held?"desktop locked":"observation gap");
+                if(!held&&(wasHeld||before!=Breaks))Console.WriteLine("Desktop available, {0:F1} s excluded so far",Excluded/1000.0);
+                if(held)Thread.Sleep(500);
+            }while(held);
+            Check(Target==null||Target.OwnsWindow(),"Churn window no longer belongs to the test process");
+        }
+    }
+    public static void CheckChurnClock(){
+        var clock=new ChurnClock(20);
+        clock.Sample(1000,false);
+        clock.Sample(1200,true);
+        clock.Sample(10500,true);
+        clock.Sample(11000,false);
+        clock.Sample(12000,false);
+        Check(clock.Active==2000&&clock.Excluded==10000&&clock.Breaks==1,"pause accounting");
+        clock.Sample(18000,false);
+        Check(clock.Active==2000&&clock.Excluded==16000&&clock.Breaks==2,"unobserved gap");
+        clock.Sample(19000,true);
+        clock.Sample(22000,false);
+        Check(clock.Active==2000&&clock.Excluded==20000&&clock.Breaks==3,"cumulative boundary");
+        ExpectInterruption(clock,22001,true,"budget");
+        ExpectInterruption(new ChurnClock(0),100,true,"locked");
+        ExpectInterruption(new ChurnClock(0),5001,false,"gap");
+        ExpectInterruption(new ChurnClock(0),100,null,"unknown");
+        clock=new ChurnClock(4);
+        clock.Sample(1000,false);
+        clock.Sample(1500,true);
+        clock.Sample(3000,null);
+        clock.Sample(4000,false);
+        clock.Sample(4500,false);
+        Check(clock.Active==1500&&clock.Excluded==3000&&clock.Breaks==1,"session transition");
+        ExpectInterruption(clock,5600,null,"budget");
+        Console.WriteLine("PASS churn clock: lock, resume, gap, cumulative timeout, strict mode and unknown session");
+    }
+    static void ExpectInterruption(ChurnClock clock,long time,bool? state,string reason){
+        try{clock.Sample(time,state);}
+        catch(Exception e){if(e.Message.Contains(reason))return;throw;}
+        throw new Exception("Missing interruption: "+reason);
+    }
     // Keep timing outliers in the log. On a busy desktop, distinguish
     // delayed sampling from an incorrect selection or broken pipe.
-    static void WaitForChurn(Func<bool> ready,string step){
-        var watch=Stopwatch.StartNew();
-        while(!ready()){
-            if(watch.ElapsedMilliseconds>=30000){
-                CheckTestDesktop(step);
-                throw new Exception(step);
-            }
+    static void WaitForChurn(ChurnClock clock,Func<bool> ready,string step){
+        long start=clock.Active;
+        while(true){
+            clock.Poll();
+            if(ready())break;
+            Check(clock.Active-start<30000,step);
             Thread.Sleep(25);
         }
-        if(watch.ElapsedMilliseconds>5000)Console.WriteLine("Slow step: {0} ({1} ms)",step,watch.ElapsedMilliseconds);
+        if(clock.Active-start>5000)Console.WriteLine("Slow step: {0} ({1} active ms)",step,clock.Active-start);
     }
     // Real wall-clock churn. Only select a child launched by this run.
     // Wait for it to be ready and send a complete line before closing stdin.
-    public static void Churn(string exe,string fixture,int seconds,int interval){
-        CheckTestDesktop("churn startup");
+    public static void Churn(string exe,string fixture,int seconds,int interval,int maxPauseSeconds){
+        var timer=new ChurnClock(maxPauseSeconds);
+        timer.Poll();
+        long startupWait=timer.Excluded;
         using(var app=new Meter()){
             app.Open(exe);
+            timer.Target=app;
             var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
             Check(SetWindowPos(w,new IntPtr(1),0,0,0,0,0x13),"lower churn window");
             Check(Count(list)>0 && Selected(list)<0,"initial table");
             app.Resources("Start");
-            var timer=Stopwatch.StartNew();
-            int runs=0,checkpoint=0;
+            timer.Poll();
+            long start=timer.Active,checkpoint=start,finish=start+1000L*seconds,pretest=timer.Excluded;
+            int runs=0,verified=timer.Breaks,initialBreaks=timer.Breaks;
             app.Begin();
-            while(timer.Elapsed.TotalSeconds<seconds){
-                CheckTestDesktop("cycle "+(runs+1));
-                double next=Math.Min(seconds,timer.Elapsed.TotalSeconds+interval);
+            while(timer.Active<finish || runs<seconds/interval || verified!=timer.Breaks){
+                timer.Poll();
+                int generation=timer.Breaks;
+                long next=Math.Min(finish,start+1000L*(runs+1)*interval);
                 Check(!IsIconic(w) && SearchText(edit)=="","churn window changed");
                 using(var child=Process.Start(new ProcessStartInfo(fixture,"alert"){
                     UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
                 })){
                     try{
                         var ready=child.StandardOutput.ReadLineAsync();
-                        WaitForChurn(()=>ready.IsCompleted,"fixture startup");
+                        WaitForChurn(timer,()=>ready.IsCompleted,"fixture startup");
                         Check(ready.Result=="ready","fixture did not acknowledge start");
                         SetText(edit,12,0,"pid:"+child.Id);
-                        WaitForChurn(()=>Count(list)==1,"new child missing from live snapshot");
+                        WaitForChurn(timer,()=>Count(list)==1,"new child missing from live snapshot");
                         Check(Selected(list)<0,"new child inherited a selection");
                         Check(Post(edit,0x100,0x28,1),"select child");
-                        WaitForChurn(()=>Selected(list)==0 && IsWindowVisible(GetDlgItem(w,13)),"child selection");
+                        WaitForChurn(timer,()=>Selected(list)==0 && IsWindowVisible(GetDlgItem(w,13)),"child selection");
                         Check(!child.HasExited,"unexpected child exit");
                         child.StandardInput.WriteLine("exit");
                         child.StandardInput.Close();
-                        WaitForChurn(()=>child.HasExited,"fixture exit");
+                        WaitForChurn(timer,()=>child.HasExited,"fixture exit");
                         Check(child.ExitCode==0,"fixture exit code");
                     }finally{
                         if(!child.HasExited){child.Kill();child.WaitForExit();}
                     }
-                    WaitForChurn(()=>Count(list)==0 && Selected(list)<0 && !IsWindowVisible(GetDlgItem(w,13)),"dead selection or stale action");
+                    WaitForChurn(timer,()=>Count(list)==0 && Selected(list)<0 && !IsWindowVisible(GetDlgItem(w,13)),"dead selection or stale action");
                 }
                 SetText(edit,12,0,"");
                 Check(Count(list)>0 && Selected(list)<0,"selection revived on clear");
                 runs++;
-                int delay=(int)Math.Ceiling(1000*(next-timer.Elapsed.TotalSeconds));
-                if(delay>0)Thread.Sleep(delay);
-                if(timer.Elapsed.TotalSeconds>=checkpoint || timer.Elapsed.TotalSeconds>=seconds){
-                    app.Resources(String.Format("{0:F1} s | {1} cycles",timer.Elapsed.TotalSeconds,runs));
-                    checkpoint+=300;
+                // A lock during the final child or delay requires another
+                // complete cycle with a PID launched after the last resume.
+                verified=generation;
+                timer.Poll();
+                while(timer.Active<next){
+                    Thread.Sleep((int)Math.Min(500,next-timer.Active));
+                    timer.Poll();
+                }
+                if(timer.Active>=checkpoint || timer.Active>=finish){
+                    app.Resources(String.Format("{0:F1} active s | {1} cycles",(timer.Active-start)/1000.0,runs));
+                    checkpoint+=300000;
                 }
             }
-            Check(runs>=Math.Max(1,seconds/interval*9/10),"too few cycles, interrupted desktop");
-            app.End("Live churn");
-            Console.WriteLine("PASS {0} natural starts and exits, no stale selections, {1:F1} seconds",runs,timer.Elapsed.TotalSeconds);
+            CheckTestDesktop("churn completion");
+            int breaks=timer.Breaks-initialBreaks;
+            app.End(breaks==0?"Live churn":"Live churn (wall time including interruptions)");
+            Console.WriteLine("PASS {0}: {1} natural starts and exits, no stale selections, {2:F1} active s, {3} breaks, {4:F1} excluded s, {5:F1} s waiting before launch, {6:F1} s excluded during setup",
+                breaks==0?"uninterrupted":"resumed",runs,(timer.Active-start)/1000.0,breaks,(timer.Excluded-pretest)/1000.0,startupWait/1000.0,(pretest-startupWait)/1000.0);
         }
     }
     public static void GpuCost(string exe,string test,int seconds){

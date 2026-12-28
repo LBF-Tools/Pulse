@@ -4,9 +4,15 @@ param(
     [ValidateSet('All','Model','Desktop','Endurance','Churn','Timing','Loaded')][string]$Suite = 'All',
     [string]$Baseline,
     [switch]$Prebuilt,
-    [switch]$Quick
+    [switch]$Quick,
+    [switch]$WaitForUnlock,
+    [ValidateRange(1,86400)][int]$MaxPauseSeconds = 7200
 )
 $ErrorActionPreference = 'Stop'
+if ($WaitForUnlock -and $Suite -ne 'Churn') { throw '-WaitForUnlock requires -Suite Churn.' }
+if (!$WaitForUnlock -and $PSBoundParameters.ContainsKey('MaxPauseSeconds')) {
+    throw '-MaxPauseSeconds requires -WaitForUnlock.'
+}
 if ($Baseline) { $Baseline = (Resolve-Path -LiteralPath $Baseline).Path }
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
@@ -51,6 +57,7 @@ try {
         $cargo = (Get-Command cargo.exe -CommandType Application | Select-Object -First 1).Source
     }
     if (!$Prebuilt -and $Suite -in 'All','Model') {
+        Invoke-PulseCheck $shell @('-NoProfile','-File','tools\churn.ps1','-SelfTest')
         Invoke-PulseCheck $cargo @('fmt','--check')
         Invoke-PulseCheck $cargo @('clippy','--offline','--locked','--all-features','--all-targets','--','-D','warnings')
         $test = @('test','--offline','--locked','--release')
@@ -122,7 +129,9 @@ try {
     if ($Suite -eq 'Churn') {
         $duration = if ($Quick) { '30' } else { '7200' }
         $interval = if ($Quick) { '5' } else { '30' }
-        Invoke-PulseDesktopCheck 'churn' @('-Seconds',$duration,'-Interval',$interval)
+        $options = @('-Seconds',$duration,'-Interval',$interval)
+        if ($WaitForUnlock) { $options += @('-WaitForUnlock','-MaxPauseSeconds',"$MaxPauseSeconds") }
+        Invoke-PulseDesktopCheck 'churn' $options
     }
     if ($Suite -ne 'Model' -and (Get-FileHash -LiteralPath $exe).Hash -ne $digest) {
         throw 'Release binary changed during the checks.'
