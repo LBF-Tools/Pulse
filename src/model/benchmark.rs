@@ -1,6 +1,138 @@
 use super::*;
 use std::hint::black_box;
 
+// A headless, wall-clock companion to the interactive Churn suite. Exercise
+// the production worker and projection with real child lifetimes on CI.
+// The child reads only its parent pipe and exits naturally when it closes.
+#[test]
+#[ignore = "two hours of live worker snapshots and disposable child processes"]
+fn live_worker_churn() {
+    use crate::workers::{Pace, Workers};
+    use std::{
+        io::Read,
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+    use windows_sys::Win32::System::{ProcessStatus::*, Threading::*};
+
+    if std::env::var_os("PULSE_CHURN_CHILD").is_some() {
+        assert_eq!(std::io::stdin().read(&mut [0]).unwrap(), 0);
+        return;
+    }
+
+    fn resources(cycles: usize, scans: usize, elapsed: Duration) {
+        let mut handles = 0;
+        let mut memory = PROCESS_MEMORY_COUNTERS_EX::default();
+        let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        unsafe {
+            let process = GetCurrentProcess();
+            assert_ne!(GetProcessHandleCount(process, &mut handles), 0);
+            assert_ne!(
+                K32GetProcessMemoryInfo(process, std::ptr::from_mut(&mut memory).cast(), size),
+                0
+            );
+        }
+        println!(
+            "{:.1} s | {cycles} cycles | {scans} snapshots | private {:.2} MiB | handles {handles}",
+            elapsed.as_secs_f64(),
+            memory.PrivateUsage as f64 / 1048576.
+        );
+    }
+
+    let quick = std::env::var_os("PULSE_CHURN_QUICK").is_some();
+    let (cycles, interval) = if quick { (6, 5) } else { (240, 30) };
+    let mut scans = 0;
+    let mut view = View::default();
+    let mut exits = exits::ExitLog::default();
+    let worker = Workers::start(Some(Pace::Live));
+    let mut receive = |view: &mut View, scans: &mut usize| {
+        let start = Instant::now();
+        let sample = loop {
+            if let Some(packet) = worker.sample.lock().unwrap().take() {
+                break packet;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "worker stopped");
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        let next = sample.snapshot.expect("live scan failed");
+        exits.observe(view.snap.as_ref(), &next);
+        if let Some(old) = view.snap.replace(next) {
+            *worker.spare.lock().unwrap() = old.rows;
+        }
+        view.rebuild();
+        *scans += 1;
+    };
+    receive(&mut view, &mut scans);
+    let start = Instant::now();
+    resources(0, scans, start.elapsed());
+    for cycle in 1..=cycles {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "model::benchmark::live_worker_churn",
+            ])
+            .env("PULSE_CHURN_CHILD", "1")
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let born = crate::collect::times(&crate::collect::open(pid, 0).unwrap())
+            .unwrap()
+            .0;
+        let target = Identity::Process(Key { pid, born });
+        view.filter = format!("pid:{pid}");
+        view.refilter();
+        let limit = Instant::now() + Duration::from_secs(30);
+        while view.find(&target).is_none() {
+            assert!(Instant::now() < limit, "child missing at cycle {cycle}");
+            receive(&mut view, &mut scans);
+        }
+        assert_eq!(view.order.len(), 1);
+        assert_eq!(view.identity(0).as_ref(), Some(&target));
+        assert!(view.row(0).unwrap().actionable());
+        assert!(child.try_wait().unwrap().is_none());
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        let ended = Instant::now();
+        drop(child);
+        // A sample begun before exit is allowed to contain that instance.
+        // Re-evaluate the exact key after the next fresh scan and on clear.
+        loop {
+            receive(&mut view, &mut scans);
+            if view.snap.as_ref().unwrap().at >= ended && view.find(&target).is_none() {
+                break;
+            }
+            assert!(
+                ended.elapsed() < Duration::from_secs(30),
+                "stale selection at cycle {cycle}"
+            );
+        }
+        view.filter.clear();
+        view.refilter();
+        assert!(!view.order.is_empty());
+        let until = Duration::from_secs(cycle as u64 * interval);
+        while start.elapsed() < until {
+            assert_eq!(view.find(&target), None);
+            receive(&mut view, &mut scans);
+        }
+        assert_eq!(view.find(&target), None);
+        if quick || cycle % 10 == 0 {
+            resources(cycle, scans, start.elapsed());
+        }
+    }
+    assert!(
+        scans as u64 >= cycles as u64 * interval * 9 / 10,
+        "interrupted sampling"
+    );
+    println!(
+        "PASS {cycles} real child exits, no revived identities. Headless worker and model only."
+    );
+}
+
 // Advance a synthetic clock. This exercises the real model but does not
 // substitute for a wall-clock Windows handle and private-memory soak.
 #[test]

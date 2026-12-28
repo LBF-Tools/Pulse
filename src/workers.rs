@@ -23,6 +23,7 @@ use adaptive::Reading;
 pub const SAMPLE: u32 = WM_APP + 1;
 pub const DONE: u32 = WM_APP + 2;
 pub const PROBE: u32 = WM_APP + 4;
+pub const INITIAL_SESSION: u32 = WM_APP + 10;
 // Use the same short interval for the first CPU delta and explicit refreshes.
 // Both need two independent samples, even if a scan stalls during startup.
 const FAST_SAMPLE: Duration = Duration::from_millis(150);
@@ -54,6 +55,7 @@ impl Pace {
     }
 }
 pub enum Control {
+    ReadSession,
     Set(Option<Pace>),
     Io(bool),
     CheckWindows(bool),
@@ -244,6 +246,21 @@ impl Workers {
                     Some(at) => commands.recv_timeout(at.saturating_duration_since(Instant::now())),
                 };
                 match command {
+                    Ok(Control::ReadSession) => {
+                        if let Some(&window) = address.get() {
+                            if let Some((locked, disconnected)) = crate::sessions::initial_holds() {
+                                unsafe {
+                                    PostMessageW(
+                                        window as HWND,
+                                        INITIAL_SESSION,
+                                        locked as usize,
+                                        disconnected as isize,
+                                    );
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     Ok(Control::Set(next)) => {
                         if next == mode {
                             continue;

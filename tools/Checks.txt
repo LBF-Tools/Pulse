@@ -23,11 +23,48 @@ Timing observes the existing workload. Both report the measured mean and
 the number of half-second intervals within 75-85%. Use one processor
 group with at most 64 logical processors for these two suites.
 
+Visible desktop timing and monitor moves (separate runs)
+  powershell.exe -NoProfile -File .\tools\frame-timing.ps1 -Exe .\Pulse.exe
+  powershell.exe -NoProfile -File .\tools\display-moves.ps1 -Exe .\Pulse.exe
+
+Leave Pulse unobstructed. The frame check compares the search and first
+visible name and PID cells with desktop pixels. It saves only durations
+and includes readback overhead. It cannot measure monitor scanout. Add
+-Loaded for the same bounded load as above. Use -Baseline with another
+Pulse executable for a paired launch comparison with alternating order.
+The default keeps the Windows launch position. To use a clear monitor,
+pass -Display 1 or another one-based index from the display test. The
+time to reposition a test window is included in the launch measurement.
+The display check moves and restores a disposable window across at least
+two monitors. Only runs with distinct DPI values test a scale change.
+Neither test changes Windows settings. Keep failures in the trial log.
+
+Visible full table at one refresh per second
+  powershell.exe -NoProfile -File .\tools\visible-cost.ps1 -Exe .\Pulse.exe
+
+Use -Display to choose a monitor as above. Leave the window visible for
+ten minutes. The test checks the unfiltered list, fixed rate and desktop
+pixels after warm-up and at each minute. It measures only the app's CPU.
+
+Startup breakdown with the separate diagnostic executable
+  powershell.exe -NoProfile -File .\tools\startup-trace.ps1 -Exe .\diagnostics\Pulse.Trace.exe -Runs 50 -Summary
+
 Ten-minute watchlist check with eight disposable children
   powershell.exe -NoProfile -File .\tools\watchlist.ps1 -Exe .\Pulse.exe -Seconds 600
 
 Two-hour process churn
   powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Suite Churn
+
+Observe a physical lock and unlock on a dedicated test desktop
+  powershell.exe -NoProfile -File .\tools\session-check.ps1 -Exe .\Pulse.exe
+
+Run this separately from desktop checks and churn. Start unlocked, then
+lock normally for at least 11 minutes and unlock before the 30-minute
+timeout. One copy opens before the lock, another during it. A new child
+must remain absent from both held lists until unlock. The test only
+observes the session. It never locks the desktop or changes power policy.
+Use -TimeoutSeconds to change the observation window. Use -Simulate for
+a five-second fixture check. Only a physical run can verify locked startup.
 
 Allow the test windows to run and close themselves. The desktop checks
 open menus, resize windows, create disposable children and simulate a
@@ -44,7 +81,7 @@ where running local scripts is permitted. If a security policy blocks
 execution, leave the policy in place.
 
 Results stay under artifacts\acceptance. Review machine paths, test PIDs
-and timings before sharing. The desktop measurements end at Win32 paint.
+and timings before sharing. The standard suite ends at Win32 paint.
 A passing fixture does not establish that a performance budget was met.
 Compare the same window size, display scale, power plan, session and
 workload. Record process count, Windows build, tool version and privileges.

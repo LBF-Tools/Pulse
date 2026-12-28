@@ -40,6 +40,7 @@ mod paint;
 mod panel;
 mod performance;
 mod refresh;
+mod session;
 mod spikes;
 mod theme;
 mod threads;
@@ -202,7 +203,7 @@ fn ptr<T>(v: &mut T) -> isize {
 }
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 enum Update {
-    Sample(Snapshot),
+    Sample(Snapshot, Option<paint::MemoryFrame>),
     Filter,
     FileResults,
     Sort,
@@ -248,7 +249,8 @@ struct App {
     busy: bool,
     export: Option<export::Job>,
     suspensions: Vec<actions::suspension::Suspension>,
-    locked: bool,
+    session: session::Session,
+    resumed_at: Option<Instant>,
     paused: bool,
     active_window: bool,
     pace: Pace,
@@ -306,7 +308,8 @@ impl App {
             busy: false,
             export: None,
             suspensions: Vec::new(),
-            locked: false,
+            session: Default::default(),
+            resumed_at: None,
             paused: false,
             active_window: true,
             pace: Pace::Auto,
@@ -881,7 +884,7 @@ impl App {
     }
     unsafe fn rebuild(&mut self, update: Update) {
         if self.panel.is_some() || self.watch.is_some() {
-            if let Update::Sample(s) = update {
+            if let Update::Sample(s, _) = update {
                 self.install_sample(s);
                 // These pages repaint on their own worker replies.
                 if self.independent_panel() || self.watch.is_some() {
@@ -899,8 +902,8 @@ impl App {
         }
         if self.review.is_some() {
             let selected = self.exit_key();
-            let reset = !matches!(update, Update::Sample(_));
-            if let Update::Sample(s) = update {
+            let reset = !matches!(update, Update::Sample(..));
+            if let Update::Sample(s, memory) = update {
                 let refresh_status = self.error
                     || self
                         .view
@@ -911,7 +914,7 @@ impl App {
                     let metrics = RECT {
                         left: self.metric_left(),
                         top: 0,
-                        right: self.width,
+                        right: self.metric_damage_end(memory),
                         bottom: self.px(OVERVIEW),
                     };
                     InvalidateRect(self.h, &metrics, 0);
@@ -924,7 +927,8 @@ impl App {
         let was_searching = self.searching_files();
         let filtering = matches!(update, Update::Filter | Update::FileResults);
         let reset_scroll = matches!(update, Update::Filter | Update::Sort | Update::Mode(..));
-        let sample = matches!(update, Update::Sample(_));
+        let sample = matches!(update, Update::Sample(..));
+        let mut old_memory = None;
         let switching = matches!(update, Update::Mode(..));
         let old = match &update {
             Update::Mode(_, Some(target)) => Some(Identity::Process(*target)),
@@ -950,7 +954,8 @@ impl App {
                 .collect::<Vec<_>>()
         };
         match update {
-            Update::Sample(s) => {
+            Update::Sample(s, memory) => {
+                old_memory = memory;
                 self.install_sample(s);
             }
             Update::Filter => {
@@ -1062,7 +1067,7 @@ impl App {
                 right: if filtering {
                     self.metric_left()
                 } else {
-                    self.width
+                    self.metric_damage_end(old_memory)
                 },
                 bottom: self.px(OVERVIEW),
             };
@@ -1647,7 +1652,7 @@ impl App {
         InvalidateRect(self.h, null(), 0);
     }
     unsafe fn toggle_pause(&mut self) {
-        let pause = self.locked || IsIconic(self.h) != 0;
+        let pause = self.session.held() || IsIconic(self.h) != 0;
         if pause != self.paused {
             self.paused = pause;
             if pause {
@@ -1685,6 +1690,8 @@ impl App {
                 KillTimer(self.h, 1);
             } else {
                 self.error = true;
+                // Discard any result still in flight from before the pause.
+                self.resumed_at = Some(Instant::now());
                 self.preview_free = None;
                 self.history.clear();
                 SetTimer(self.h, 1, 1000, None);
@@ -2068,7 +2075,7 @@ impl App {
                 let was_paused = self.paused;
                 self.toggle_pause();
                 if w == SIZE_MINIMIZED as usize {
-                    if !was_paused && self.tray_enabled && !self.locked {
+                    if !was_paused && self.tray_enabled && !self.session.held() {
                         PostMessageW(self.h, tray::HIDE, 0, 0);
                     }
                 } else {
@@ -2087,14 +2094,20 @@ impl App {
                     self.layout();
                 }
             }
-            WM_WTSSESSION_CHANGE => {
-                match w as u32 {
-                    WTS_SESSION_LOCK => self.locked = true,
-                    WTS_SESSION_UNLOCK => self.locked = false,
-                    _ => {}
+            INITIAL_SESSION | WM_WTSSESSION_CHANGE | WM_POWERBROADCAST => {
+                let held = self.session.held();
+                match m {
+                    INITIAL_SESSION => self.session.initial(w != 0, l != 0),
+                    WM_WTSSESSION_CHANGE => self.session.change(w as u32),
+                    _ => self.session.power(w as u32),
                 }
-                self.toggle_pause();
-                self.tray_tick(true);
+                if held != self.session.held() {
+                    self.toggle_pause();
+                    self.tray_tick(true);
+                }
+                if m == WM_POWERBROADCAST {
+                    return Some(1);
+                }
             }
             WM_DISPLAYCHANGE => {
                 self.overview = None;
@@ -2172,13 +2185,15 @@ impl App {
                 // A preview never changes table timestamps, rates, rankings or
                 // action eligibility. Only the two overview cards need paint.
                 if let Some(probe) = pending.filter(|p| {
-                    self.panel.is_none()
+                    self.resumed_at.is_none_or(|t| p.point.0 >= t)
+                        && self.panel.is_none()
                         && self.watch.is_none()
                         && !self.paused
                         && (self.pace == Pace::Graphs
                             || (self.process_pace() == Pace::Auto && !self.stale()))
                         && self.history.last().is_none_or(|last| last.0 < p.point.0)
                 }) {
+                    let memory = self.memory_frame();
                     self.history.retain(|p| {
                         probe.point.0.saturating_duration_since(p.0) <= Duration::from_secs(60)
                     });
@@ -2187,7 +2202,7 @@ impl App {
                     let metrics = RECT {
                         left: self.metric_left(),
                         top: 0,
-                        right: self.width,
+                        right: self.metric_damage_end(memory),
                         bottom: self.px(OVERVIEW),
                     };
                     InvalidateRect(self.h, &metrics, 0);
@@ -2196,7 +2211,10 @@ impl App {
             SAMPLE => {
                 let pending = self.workers.sample.lock().unwrap().take();
                 // An automatic scan already in flight must not move held rows.
-                let pending = pending.filter(|s| !self.manual_table() || s.manual);
+                let pending = pending.filter(|s| {
+                    self.resumed_at.is_none_or(|t| s.started >= t)
+                        && (!self.manual_table() || s.manual)
+                });
                 if !self.paused && !self.compact_watch() {
                     match pending {
                         Some(Sample {
@@ -2209,6 +2227,7 @@ impl App {
                         }) => {
                             self.manual_expired = false;
                             let before = self.auto_seconds;
+                            let memory = self.memory_frame();
                             self.spikes.record(&s, interval);
                             if self.preview_free.take().is_some() {
                                 merge_probes(&mut self.history, &between, started);
@@ -2217,7 +2236,7 @@ impl App {
                             }
                             // Check the outgoing snapshot against its own deadline.
                             // Waking from 5 s to 1 s does not make a timely table stale.
-                            self.rebuild(Update::Sample(s));
+                            self.rebuild(Update::Sample(s, memory));
                             self.auto_seconds = if self.process_pace() == Pace::Auto {
                                 auto_seconds
                             } else {
@@ -3239,8 +3258,10 @@ pub unsafe fn run() {
     } else {
         app.edit
     };
+    if WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION) != 0 {
+        let _ = app.workers.control.send(Control::ReadSession);
+    }
     APP.with(|slot| *slot.borrow_mut() = Some(app));
-    WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
     checkpoint!("session");
     SetTimer(h, 1, 1000, None);
     // Consume any snapshot already produced while the controls were being

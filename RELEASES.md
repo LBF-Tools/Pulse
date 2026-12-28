@@ -4,7 +4,9 @@ Versions are listed in development order. Each row describes the original local 
 
 **Record** means the executable survived locally and the commit documents the available evidence. No complete source snapshot was found for that version. The first four records use embedded UI labels or the original December 15 measurements. Later records use the corresponding section of the project README.
 
-**Source** marks versions with a source archive. Through 0.70.0 each reconstructed commit includes the archived files plus the GitHub license and migration documentation. The archive digest is in the commit message. Commit dates reflect when this history was assembled. The 0.71.0 package and archive digests are in the [local verification log](artifacts/v0.71.0/verification.txt).
+**Source** marks versions with a source archive. Through 0.70.0 each reconstructed commit includes the archived files plus the GitHub license and migration documentation. The archive digest is in the commit message. Commit dates reflect when this history was assembled. Local verification logs contain the package and archive digests for [0.71.0](artifacts/v0.71.0/verification.txt) and [0.72.0](artifacts/v0.72.0/verification.txt).
+
+The [28 December validation update](artifacts/v0.72.0/20261228/verification.txt) preserves the 0.72.0 executable and original archives. The dated kit and source snapshot add desktop pixel timing, monitor moves, visible cost and collector benchmarks. The [source snapshot](artifacts/v0.72.0/20261228/source.zip) includes the Rust GPU probe.
 
 The original files are kept locally in `artifacts\v<version>\` and are excluded from Git. To check a build in PowerShell, replace the example version with the one you need.
 
@@ -85,6 +87,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.69.0 | Source | Watching pinned processes | 1,008,128 | `b9d635c3dc317a5062df533e6f2fdf4f2c64e3af9f90f99e650c5a4b5a07d9c9` |
 | 0.70.0 | Source | Monitor rendering and recovery trials | 1,010,176 | `ad6fca0bda949e893b7c3727f429386f833846df176fd31358e296cf2cd5250a` |
 | 0.71.0 | Source | First CPU reading, watchlist updates and desktop validation | 1,010,688 | `7345560b38ace4281f3435257a0353fd929337dff7ba29d9f1046bfe9047fc93` |
+| 0.72.0 | Source | Session changes and memory graph updates | 1,013,248 | `b35190a3332e282b6c924761abc957eaec37157c5413496bf5d4f538a2bc02c9` |
 
 ## Earliest build evidence
 

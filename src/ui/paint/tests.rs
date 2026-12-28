@@ -1,5 +1,72 @@
 use super::*;
 
+#[test]
+fn memory_damage_follows_labels_endpoints_and_gaps() {
+    unsafe {
+        let init = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
+        };
+        assert_ne!(InitCommonControlsEx(&init), 0);
+        let h = CreateWindowExW(
+            0,
+            w!("STATIC"),
+            w!("Pulse metric test"),
+            WS_POPUP | WS_CLIPCHILDREN,
+            0,
+            0,
+            980,
+            732,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!h.is_null());
+        let mut a = App::new(h, Workers::start(None));
+        let now = Instant::now();
+        a.view.snap = Some(Snapshot {
+            rows: Vec::new(),
+            cpu: None,
+            ram: Some((8 << 30, 16 << 30)),
+            at: now,
+            fallback: false,
+        });
+        for dpi in [96, 120, 144, 168, 192] {
+            a.scale(dpi);
+            a.width = a.px(980);
+            a.history = (0..=6)
+                .map(|i| (now + Duration::from_secs(i), None, Some(50.)))
+                .collect();
+            a.preview_free = None;
+            let before = a.memory_frame();
+            a.history
+                .push((now + Duration::from_secs(7), Some(38.), Some(50.01)));
+            assert_eq!(a.metric_damage_end(before), a.memory_left());
+            let before = a.memory_frame();
+            a.preview_free = Some(7 << 30);
+            assert_eq!(a.metric_damage_end(before), a.width);
+            let before = a.memory_frame();
+            a.history.last_mut().unwrap().2 = Some(50.2);
+            assert_eq!(a.metric_damage_end(before), a.width);
+            let before = a.memory_frame();
+            a.history[1].2 = None;
+            assert_eq!(a.metric_damage_end(before), a.width);
+            a.history[1].2 = Some(62.);
+            assert!(a.memory_frame().is_none());
+            a.history[1].2 = Some(50.);
+            a.history.truncate(2);
+            let before = a.memory_frame();
+            a.history
+                .push((now + Duration::from_secs(2), None, Some(50.)));
+            assert_eq!(a.metric_damage_end(before), a.width);
+        }
+        a.paused = true;
+        assert!(a.memory_frame().is_none());
+        DestroyWindow(h);
+    }
+}
+
 // Inspect the exact Win32 update region, including the holes between an
 // active row and the totals. A bounding rectangle would miss a full redraw.
 #[test]
@@ -31,7 +98,7 @@ fn watchlist_damage_tracks_active_rows_resumes_and_exits() {
         let mut sample = crate::watch::read(own.key).unwrap();
         let key = |n| Key { pid: n, born: 1 };
         // No real process lookups. Simulate the incoming samples directly.
-        a.locked = true;
+        a.session.change(WTS_SESSION_LOCK);
         a.paused = true;
         a.start_watchlist(
             (1..=8)
@@ -39,7 +106,7 @@ fn watchlist_damage_tracks_active_rows_resumes_and_exits() {
                 .collect(),
         );
         a.paused = false;
-        a.locked = false;
+        a.session.change(WTS_SESSION_UNLOCK);
         // Windows discards invalidation on a hidden parent. Keep this
         // nonactivating tool window offscreen for the region assertions.
         ShowWindow(h, SW_SHOWNOACTIVATE);

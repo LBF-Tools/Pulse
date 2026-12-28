@@ -153,6 +153,29 @@ fn wts() -> Result<usize, u32> {
     }
 }
 
+// A lower bound for approaches that cache handles and enumerate PIDs on
+// each tick. This returns neither creation times nor any resource counters.
+fn process_ids(buffer: &mut Vec<u32>) -> usize {
+    loop {
+        let capacity = u32::try_from(size_of_val(buffer.as_slice())).unwrap();
+        let mut bytes = 0;
+        // SAFETY: the initialized buffer has capacity bytes of writable space.
+        assert_ne!(
+            unsafe { K32EnumProcesses(buffer.as_mut_ptr(), capacity, &mut bytes) },
+            0
+        );
+        assert!(bytes <= capacity && bytes.is_multiple_of(4));
+        if bytes < capacity {
+            let n = bytes as usize / 4;
+            assert!(buffer[..n].contains(&std::process::id()));
+            return n;
+        }
+        // A completely filled buffer may have truncated the result.
+        assert!(!buffer.is_empty() && buffer.len() < 1 << 20);
+        buffer.resize(buffer.len() * 2, 0);
+    }
+}
+
 // Model early exits without launching processes or moving the record buffer.
 // The spare has extra rows ahead of the survivors, as it would after exits.
 #[test]
@@ -215,6 +238,61 @@ fn thread_time() -> u64 {
         0
     );
     filetime(k) + filetime(u)
+}
+
+// Use the real cadence as a complement to compare_collectors' hot loop.
+// Measure CPU continuously. Taking GetThreadTimes deltas around each short
+// query loses accounting updates that land after the end of that interval.
+// The timed loop only queries, checks the byte count and tracks elapsed time.
+#[test]
+#[ignore = "ten minutes of native process enumeration at one-second intervals"]
+fn one_hz_native_cost() {
+    let mut buffer = vec![0; INITIAL];
+    let key = Key {
+        pid: std::process::id(),
+        born: times(&open(std::process::id(), 0).unwrap()).unwrap().0,
+    };
+    let rows = parse(query(&mut buffer).unwrap(), key, Vec::new()).unwrap();
+    let process = open(key.pid, 0).unwrap();
+    let mut elapsed = Vec::with_capacity(600);
+    let mut low = usize::MAX;
+    let mut high = 0;
+    let start_process = times(&process).unwrap().1;
+    let start_thread = thread_time();
+    let start = Instant::now();
+    for i in 1..=600 {
+        let next = start + Duration::from_secs(i);
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        assert!(next.elapsed() < Duration::from_secs(1), "missed tick {i}");
+        let wall = Instant::now();
+        let data = query(&mut buffer).unwrap();
+        elapsed.push(wall.elapsed());
+        assert!(data.len() >= 256);
+        low = low.min(data.len());
+        high = high.max(data.len());
+        if i % 60 == 0 {
+            let ticks = thread_time() - start_thread;
+            let all = times(&process).unwrap().1 - start_process;
+            println!(
+                "{i} scans, {low}–{high} bytes, thread {:.3} CPU ms/query, process {:.3} CPU ms/query",
+                ticks as f64 / (10000 * i) as f64,
+                all as f64 / (10000 * i) as f64
+            );
+        }
+    }
+    let end = parse(query(&mut buffer).unwrap(), key, Vec::new()).unwrap();
+    println!(
+        "Verified rows before and after timing: {} and {}",
+        rows.len(),
+        end.len()
+    );
+    elapsed.sort_unstable();
+    println!(
+        "Native query wall time, median {:.3} ms, p95 {:.3} ms, max {:.3} ms",
+        (elapsed[299] + elapsed[300]).as_secs_f64() * 500.,
+        elapsed[569].as_secs_f64() * 1000.,
+        elapsed[599].as_secs_f64() * 1000.
+    );
 }
 
 // Compare only identities present on both sides of the documented scan.
@@ -354,7 +432,13 @@ fn compare_collectors() {
         p.read()?;
         Ok(p)
     });
+    let mut ids = vec![0; 64];
+    eprintln!(
+        "EnumProcesses: {} PIDs before timing",
+        process_ids(&mut ids)
+    );
     let mut tests = vec![
+        "EnumProcesses (PIDs only)",
         "native",
         "query only (bytes)",
         "parse only",
@@ -382,6 +466,7 @@ fn compare_collectors() {
             let cpu = thread_time();
             for _ in 0..12 {
                 count = black_box(match name {
+                    "EnumProcesses (PIDs only)" => process_ids(&mut ids),
                     "native" => {
                         rows = batch.read(key, rows).unwrap();
                         rows.len()

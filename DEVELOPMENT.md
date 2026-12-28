@@ -1,10 +1,10 @@
 # Pulse development handoff
 
-The current local development package is **0.71.0** for Windows 11 x64. Open the repository root containing `Cargo.toml`. On the development machine it is `C:\dev\github\LBF-Tools\Pulse`. Use a normal Windows desktop and a standard user account.
+The current local development package is **0.72.0** for Windows 11 x64. Open the repository root containing `Cargo.toml`. On the development machine it is `C:\dev\github\LBF-Tools\Pulse`. Use a normal Windows desktop and a standard user account.
 
 ## Start here
 
-- [README](README.md) covers controls, keyboard shortcuts, the build procedure, release notes, measurements and test limitations. See [the 0.71 evaluation](README.md#first-cpu-reading-and-watchlist-updates-in-071).
+- [README](README.md) covers controls, keyboard shortcuts, the build procedure, release notes, measurements and test limitations. See [the current 0.72 results](README.md#visible-desktop-tests-on-28-december-2026).
 - [Research and evaluation protocol](research.html) contains the original comparison with Windows Task Manager, Argus and other tools. Open it in a browser to read the test plan and sources.
 - [Release records](RELEASES.md) lists the evidence for each version, including executable sizes and SHA-256 digests. Source snapshots begin at 0.44.0.
 - [Quick start](tools/QuickStart.txt) and [validation instructions](tools/Checks.txt) travel with their respective Windows packages.
@@ -43,7 +43,23 @@ The longer Churn suite is opt-in. On a dedicated test desktop, run `-Suite Timin
 
 The native Rust code is organized under [src](src). Begin with [main.rs](src/main.rs), [collection](src/collect), [model](src/model), [workers](src/workers), [actions](src/actions), [watching](src/watch) and [UI](src/ui). Reproduction scripts and the collection benchmark live under [tools](tools).
 
-## Current validation at 0.71.0
+## Current validation at 0.72.0
+
+The [28 December follow-up](artifacts/v0.72.0/20261228/verification.txt) uses the original release executable. The [updated check kit](dist/Pulse-0.72.0-checks-20261228-win-x64.zip) adds [external desktop timing](tools/frame-timing.ps1), a [monitor test](tools/display-moves.ps1), [visible full-table cost](tools/visible-cost.ps1) and diagnostic startup tracing. Run pixel tests one at a time with the chosen display unobstructed. Use the same display for both workload conditions. The [quieter run](artifacts/v0.72.0/20261228/validated-frames-quiet.txt) and [loaded run](artifacts/v0.72.0/20261228/validated-frames-loaded.txt) met their p95 limits. Keep the earlier [544.28 ms launch result](artifacts/v0.72.0/20261228/frame-loaded.txt) and the separate [diagnostic trace](artifacts/v0.72.0/20261228/trace-summary.txt) when evaluating variability.
+
+The [fixed-rate repeat](artifacts/v0.72.0/20261228/soak.txt) still exceeded 5 CPU ms/s on a quieter desktop. The [PID-only benchmark](artifacts/v0.72.0/20261228/collectors.txt) also exceeded the budget before reading counters. The [second two-hour desktop attempt](artifacts/v0.72.0/20261228/churn.txt) stopped on lock during cycle 82. The [final repeat](artifacts/v0.72.0/20261228/churn-unlocked.txt) completed 192 cycles before lock interrupted cycle 193. It held 172 handles at every five-minute checkpoint. Run the entire test on an available desktop. These interruptions cannot be combined into a continuous run.
+
+The [verification log](artifacts/v0.72.0/verification.txt) identifies the tested binaries and archives. The [loaded run](artifacts/v0.72.0/Loaded.txt) met the five timing limits at 80.0% average desktop CPU. The [ordinary workload](artifacts/v0.72.0/Timing.txt) measured 35.1%. Keep all measurements with their workload and report failures, including incomplete trials.
+
+The [sampling fixture](artifacts/v0.72.0/sampling.txt) exercises overlapping session notifications without changing the state of Windows. The [lock observer](tools/session-check.ps1) first recorded [4,652.2 seconds locked](artifacts/v0.72.0/session-observe.txt) and timed out before unlock. The [physical repeat](artifacts/v0.72.0/20261228/session.txt) passed over 1,046.1 seconds. Both copies excluded a later process and found it after unlock, averaging 0.015 and 0.030 CPU ms/s while locked. For a dedicated trial allow at least 11 minutes locked with the machine awake and unlock before the timeout.
+
+Run `cargo test --release --locked one_hz_native_cost -- --ignored --nocapture` to time 600 native queries at one-second intervals. The [cumulative result](artifacts/v0.72.0/native-cumulative.txt) was 14.974 CPU ms per query before row parsing and painting. The [whole application](artifacts/v0.72.0/endurance.txt) averaged 18.07 CPU ms/s at a fixed 1 Hz with 4.70 MiB private at the end. The 5 ms/s target remains open. Any alternative collector must preserve discovery, identity checks and full process coverage. Use `-Suite Endurance` to evaluate it.
+
+The [live desktop test](artifacts/v0.72.0/churn-live.txt) stopped on lock during cycle 81. Repeat `-Suite Churn` on an uninterrupted desktop. The separate [worker and model test](artifacts/v0.72.0/worker-live.txt) passed 240 real child exits over 7,200.4 seconds with 7,142 snapshots and no revived identities. It ended at 4.09 MiB private and 128 handles in the test host. Run `cargo test --release --locked live_worker_churn -- --ignored --nocapture` to reproduce it without a window.
+
+Remaining [protocol](research.html#tests) work includes first launch after reboot, attributable GPU usage, sleep and wake, mixed-DPI displays, Remote Desktop, Narrator, other test systems and a matched comparison with participants. Both current displays run at 96 DPI. The [GPU measurement](artifacts/v0.72.0/20261228/gpu.txt) returned only system-wide activity. Use `tools/gpu-cost.ps1` from the source checkout to check another driver. The fixture self-checks provide no participant data.
+
+## Validation at 0.71.0
 
 The [packaged desktop run](artifacts/v0.71.0/desktop-full.txt) and [quick repeat](artifacts/v0.71.0/desktop-quick.txt) passed uninterrupted. The four timeouts in the migration notes below did not recur in either run. Preserve [the first run](artifacts/v0.71.0/desktop-first.txt) too. It missed the stalled-startup close deadline. The new logs record time to post Close and time waiting for exit separately.
 
@@ -51,7 +67,7 @@ The [loaded timing run](artifacts/v0.71.0/Loaded.txt) met all five p95 timing li
 
 The [ten-minute run](artifacts/v0.71.0/endurance.txt) and the portable package used the same executable. Process enumeration remains the main cost. The [native query alone](artifacts/v0.71.0/collectors-final.txt) exceeded 5 ms CPU per scan on this workstation. The quicker first CPU reading changes the start of sampling only. Keep the fixed one-second setting at full coverage.
 
-Repeat the [two-hour live churn test](artifacts/v0.71.0/churn-live.txt) on an uninterrupted unlocked desktop. The last checkpoint recorded 160 cycles. A new child then failed to appear and the session was found locked. The final harness checks session state at startup, at each cycle and on timeout. A lock interrupts the test. The accelerated replay passed independently.
+The [first live churn test](artifacts/v0.71.0/churn-live.txt) recorded 160 cycles. A new child then failed to appear and the session was found locked. The revised harness checks session state at startup, at each cycle and on timeout. It detected a lock during cycle 94 of the [repeat](artifacts/v0.71.0/churn-repeat.txt). The accelerated replay passed independently.
 
 The [study summary](tools/recovery-report.ps1) is ready for participant data. Keep one study per root directory. Run the fixture and report self-tests independently. Neither provides evidence about which tool people prefer or use more reliably. Defer a product comparison until the participant and hardware trials in the [research protocol](research.html#tests) are available.
 
@@ -77,4 +93,4 @@ The CPU figures cover ten minutes with concurrent instances. The measurement bui
 
 The original workspace had no commits. The new history starts with the GitHub license commit and follows release order. Commit dates record the reconstruction. Each archived source tree is preserved byte for byte alongside the license and migration documentation.
 
-On this machine, `artifacts\v0.71.0\` contains the source ZIP, executable, packages, verification log and desktop test logs. Earlier version folders and other experiments remain under `artifacts\`. The current portable build is in `dist\`. These folders and compiler outputs under `target\` are ignored by Git. Some README links require those local files. Back up the evidence separately before cleaning the workspace. A fresh clone can build the tracked source without the local evidence.
+On this machine, `artifacts\v0.72.0\` contains the source ZIP, executable, packages, verification log and desktop test logs. Earlier version folders and other experiments remain under `artifacts\`. The current portable build is in `dist\`. These folders and compiler outputs under `target\` are ignored by Git. Some README links require those local files. Back up the evidence separately before cleaning the workspace. A fresh clone can build the tracked source without the local evidence.

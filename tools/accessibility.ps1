@@ -8,6 +8,13 @@ using System.Runtime.InteropServices;
 public class AccessiblePulse {
  [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr w,uint kind,ref Guid iid,[MarshalAs(UnmanagedType.Interface)] out IAccessible acc);
  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window,int id);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+ [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+ public static bool SelectionReady(IntPtr window,IntPtr list) {
+    return Send(list,0x100c,-1,2).ToInt32()==0 && Send(list,0x100c,-1,1).ToInt32()==0
+        && IsWindowVisible(GetDlgItem(window,13)) && GetAsyncKeyState(0x10)>=0
+        && GetAsyncKeyState(0x11)>=0 && GetAsyncKeyState(0x12)>=0;
+ }
  [DllImport("user32.dll",EntryPoint="SendMessageW")] public static extern IntPtr Send(IntPtr w,int msg,int a,int b);
  [DllImport("user32.dll",EntryPoint="PostMessageW")] public static extern bool Post(IntPtr w,int msg,int a,int b);
  [DllImport("user32.dll",EntryPoint="SendMessageW",CharSet=CharSet.Unicode)] public static extern IntPtr Input(IntPtr w,int msg,int a,string b);
@@ -71,11 +78,20 @@ try {
         if ($clock.ElapsedMilliseconds -gt 5000) { throw 'Missing fixture' }
         Start-Sleep -Milliseconds 20
     }
-    [void][AccessiblePulse]::Post($edit,0x100,0x28,1)
-    [void][AccessiblePulse]::Post($list,0x100,13,1)
+    if (![AccessiblePulse]::Post($edit,0x100,0x28,1)) { throw 'Could not post Down to the search edit' }
     $clock.Restart()
-    while (![AccessiblePulse]::GetDlgItem($w,18).ToInt64()) {
-        if ($clock.ElapsedMilliseconds -gt 5000) { throw 'Missing Details' }
+    while (![AccessiblePulse]::SelectionReady($w,$list)) {
+        if ($clock.ElapsedMilliseconds -gt 5000) { throw 'Fixture did not gain selection, row focus and actions with modifiers released' }
+        Start-Sleep -Milliseconds 20
+    }
+    if (![AccessiblePulse]::Post($list,0x100,13,0x001c0001)) { throw 'Could not post Enter to the process table' }
+    $clock.Restart()
+    while (![AccessiblePulse]::IsWindowVisible([AccessiblePulse]::GetDlgItem($w,18))) {
+        if ($clock.ElapsedMilliseconds -gt 5000) {
+            $selected = [AccessiblePulse]::Send($list,0x100c,-1,2).ToInt32()
+            $expanded = [AccessiblePulse]::IsWindowVisible([AccessiblePulse]::GetDlgItem($w,14))
+            throw "Missing Details path. Selected row $selected, expanded $expanded."
+        }
         Start-Sleep -Milliseconds 20
     }
     Assert-PulseLabel 18 'Executable path'

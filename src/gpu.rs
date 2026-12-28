@@ -240,6 +240,79 @@ pub fn load(old: Option<u64>, new: Option<u64>, elapsed: Duration) -> Option<f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Sample a separately launched Pulse fixture. Require the exact Windows
+    // creation time supplied by the harness. A missing process node must
+    // never turn into a reported zero.
+    #[test]
+    #[ignore = "use tools/gpu-cost.ps1 with the Windows desktop unlocked"]
+    fn live_window_gpu() {
+        let value = |name| std::env::var(name).unwrap().parse::<u64>().unwrap();
+        let target = Key {
+            pid: u32::try_from(value("PULSE_GPU_PID")).unwrap(),
+            born: value("PULSE_GPU_BORN"),
+        };
+        let seconds = value("PULSE_GPU_SECONDS");
+        assert!((2..=3600).contains(&seconds));
+        let adapters = enumerate();
+        assert!(!adapters.is_empty(), "no hardware adapters detected");
+        let read = || {
+            adapters
+                .iter()
+                .map(|a| (a.sample(Some(target)).unwrap(), a.sample(None).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let mut previous = read();
+        let mut observations = vec![[0usize; 3]; adapters.len()];
+        let mut peaks = vec![[0.; 2]; adapters.len()];
+        let mut sums = vec![[0.; 2]; adapters.len()];
+        let start = Instant::now();
+        for tick in 1..=seconds {
+            std::thread::sleep(Duration::from_secs(tick).saturating_sub(start.elapsed()));
+            assert_eq!(crate::sessions::initial_holds(), Some((false, false)));
+            let current = read();
+            for (i, ((app, gpu), (old_app, old_gpu))) in current.iter().zip(&previous).enumerate() {
+                for (j, (new, old)) in [(app, old_app), (gpu, old_gpu)].into_iter().enumerate() {
+                    // Report the busiest engine for each complete interval.
+                    // Partial coverage could understate the actual maximum.
+                    let mut highest = Some(0.0_f64);
+                    for (&before, &after) in old.ticks.iter().zip(&new.ticks) {
+                        highest = highest
+                            .zip(load(before, after, new.at - old.at))
+                            .map(|(h, n)| h.max(n));
+                    }
+                    if let Some(rate) = highest {
+                        observations[i][j] += 1;
+                        sums[i][j] += rate;
+                        peaks[i][j] = rate.max(peaks[i][j]);
+                    }
+                }
+                if app.bytes.is_some() {
+                    observations[i][2] += 1;
+                }
+            }
+            previous = current;
+        }
+        for (i, a) in adapters.iter().enumerate() {
+            println!("Adapter {} | {} engines", i + 1, a.engines.len());
+            for (j, scope) in ["Pulse", "Whole adapter"].iter().enumerate() {
+                let n = observations[i][j];
+                if n == 0 {
+                    println!("{scope} | 0/{seconds} complete intervals | unavailable");
+                } else {
+                    println!(
+                        "{scope} | {n}/{seconds} complete intervals | busiest engine mean {:.4}% | peak {:.4}%",
+                        sums[i][j] / n as f64, peaks[i][j]
+                    );
+                }
+            }
+            println!(
+                "Pulse GPU memory | {}/{seconds} available samples",
+                observations[i][2]
+            );
+        }
+    }
+
     #[test]
     fn bounded_engine_rates() {
         let one = Duration::from_secs(1);

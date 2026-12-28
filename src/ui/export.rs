@@ -167,7 +167,6 @@ impl App {
     pub(super) fn can_export(&self) -> bool {
         (self.live_table() || self.review.is_some())
             && !self.paused
-            && !self.locked
             && self.export.is_none()
             && self.table_len() > 0
     }

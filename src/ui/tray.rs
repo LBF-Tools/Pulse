@@ -187,18 +187,18 @@ impl Meter {
 impl App {
     pub(super) unsafe fn tray_tick(&mut self, session_change: bool) {
         let Some(meter) = &mut self.tray else { return };
-        if self.locked && !session_change {
+        if self.session.held() && !session_change {
             return;
         }
         let timer_ok = if !session_change {
             true
-        } else if self.locked {
+        } else if self.session.held() {
             KillTimer(self.h, TIMER);
             true
         } else {
             SetTimer(self.h, TIMER, INTERVAL, None) != 0
         };
-        if !timer_ok || !meter.update(self.locked) {
+        if !timer_ok || !meter.update(self.session.held()) {
             self.tray = None;
             PostMessageW(self.h, FALLBACK, 0, 0);
         }
@@ -212,7 +212,7 @@ pub(super) unsafe fn handle(h: HWND, msg: u32, l: isize) {
         let hide = APP.with(|slot| {
             let mut state = slot.try_borrow_mut().ok()?;
             let a = state.as_mut()?;
-            if !a.tray_enabled || a.locked || a.tray.is_some() || IsIconic(h) == 0 {
+            if !a.tray_enabled || a.session.held() || a.tray.is_some() || IsIconic(h) == 0 {
                 return None;
             }
             a.tray = Some(Meter::start(h)?);

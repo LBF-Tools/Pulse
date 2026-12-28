@@ -9,4 +9,10 @@ $image = if ($Capture) {
 $folder = [IO.Directory]::CreateDirectory("$PSScriptRoot\..\artifacts\$([guid]::NewGuid().ToString('N'))")
 $fixture = Join-Path $folder.FullName ([PulseSmoke]::FixtureName)
 Add-Type -Path "$PSScriptRoot\HierarchyFixture.cs" -OutputAssembly $fixture -OutputType ConsoleApplication
-[PulseSmoke]::Run((Resolve-Path -LiteralPath $Exe).Path, $Seconds, $image, $fixture, $CheckPaint.IsPresent)
+try {
+    [PulseSmoke]::Run((Resolve-Path -LiteralPath $Exe).Path, $Seconds, $image, $fixture, $CheckPaint.IsPresent)
+} catch {
+    # Keep the failing native-control check in the log on intermittent errors.
+    Write-Output $_.Exception.GetBaseException().ToString()
+    throw
+}

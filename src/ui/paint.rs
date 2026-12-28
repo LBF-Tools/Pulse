@@ -192,6 +192,70 @@ struct Canvas<'a> {
     dc: HDC,
     compact: bool,
 }
+// A flat memory chart depends on both labels and the two ends of the line.
+// Gaps and slopes always request a repaint. Use the same rounding as metric().
+#[derive(PartialEq)]
+pub(super) struct MemoryFrame {
+    percent: String,
+    free: String,
+    length: i32,
+    height: i32,
+}
+
+fn chart_height(percent: f64, pixels: i32) -> i32 {
+    (percent.clamp(0., 100.) * pixels as f64 / 100.).round() as i32
+}
+
+fn chart_offset(age: f64, width: i32, span: f64) -> i32 {
+    (age * width as f64 / span).round() as i32
+}
+
+impl App {
+    fn free_memory(&self) -> Option<u64> {
+        self.preview_free
+            .or_else(|| self.view.snap.as_ref()?.ram.map(|m| m.0))
+    }
+
+    pub(super) fn memory_frame(&self) -> Option<MemoryFrame> {
+        if self.history.len() < 2 || self.stale() || self.watch.is_some() || self.panel.is_some() {
+            return None;
+        }
+        let &(now, _, Some(percent)) = self.history.last()? else {
+            return None;
+        };
+        let pixels = self.px(34);
+        let height = chart_height(percent, pixels);
+        if !self
+            .history
+            .iter()
+            .all(|p| p.2.is_some_and(|v| chart_height(v, pixels) == height))
+        {
+            return None;
+        }
+        let age = now
+            .saturating_duration_since(self.history[0].0)
+            .as_secs_f64();
+        let width = self.card_width() - self.px(6) - self.px(144);
+        Some(MemoryFrame {
+            percent: format!("{percent:.1}%"),
+            free: format!("{:.1} GiB free", self.free_memory()? as f64 / 1073741824.),
+            length: chart_offset(age, width, age.clamp(5., 60.)),
+            height,
+        })
+    }
+
+    fn memory_left(&self) -> i32 {
+        self.width - self.px(18) - self.card_width()
+    }
+
+    pub(super) fn metric_damage_end(&self, before: Option<MemoryFrame>) -> i32 {
+        if before.is_some() && before == self.memory_frame() {
+            self.memory_left()
+        } else {
+            self.width
+        }
+    }
+}
 impl Canvas<'_> {
     unsafe fn label(&self, s: &str, x: i32, y: i32, width: i32, font: usize, c: u32) {
         draw(
@@ -244,10 +308,7 @@ impl Canvas<'_> {
         let base = p(49);
         self.fill(left, base, right - left, 1, t.line);
         if !cpu && (a.manual_table() || !a.stale()) {
-            if let Some(free) = a
-                .preview_free
-                .or_else(|| a.view.snap.as_ref()?.ram.map(|m| m.0))
-            {
+            if let Some(free) = a.free_memory() {
                 self.label(
                     &format!("{:.1} GiB free", free as f64 / 1073741824.),
                     x,
@@ -288,8 +349,8 @@ impl Canvas<'_> {
             };
             let age = now.saturating_duration_since(at).as_secs_f64();
             points.push(POINT {
-                x: right - (age * (right - left) as f64 / span).round() as i32,
-                y: base - (v.clamp(0., 100.) * p(34) as f64 / 100.).round() as i32,
+                x: right - chart_offset(age, right - left, span),
+                y: base - chart_height(v, p(34)),
             });
         }
         flush(&mut points);
@@ -818,7 +879,9 @@ impl Canvas<'_> {
             if damage.right > a.metric_left() {
                 let card = a.card_width();
                 self.metric(a.metric_left(), card, true);
-                self.metric(w - p(18) - card, card, false);
+                if damage.right > a.memory_left() {
+                    self.metric(a.memory_left(), card, false);
+                }
             }
         }
         if damage.bottom <= p(OVERVIEW) {

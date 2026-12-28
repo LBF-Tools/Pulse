@@ -3,6 +3,40 @@ use crate::model::Row;
 use std::{collections::BTreeMap, ptr::null_mut};
 use windows_sys::Win32::System::RemoteDesktop::*;
 
+// A process started in a locked or disconnected session won't receive
+// the original notification. Read just these flags once, off the UI thread.
+pub fn initial_holds() -> Option<(bool, bool)> {
+    let mut buffer = null_mut();
+    let mut bytes = 0;
+    unsafe {
+        if WTSQuerySessionInformationW(
+            WTS_CURRENT_SERVER_HANDLE,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut buffer,
+            &mut bytes,
+        ) == 0
+            || buffer.is_null()
+        {
+            return None;
+        }
+        let flags = if bytes as usize >= size_of::<WTSINFOEXW>() {
+            let info = &*buffer.cast::<WTSINFOEXW>();
+            (info.Level == 1).then(|| {
+                let state = &info.Data.WTSInfoExLevel1;
+                (
+                    state.SessionFlags as u32 == WTS_SESSIONSTATE_LOCK,
+                    state.SessionState == WTSDisconnected,
+                )
+            })
+        } else {
+            None
+        };
+        WTSFreeMemory(buffer.cast());
+        flags
+    }
+}
+
 pub struct Session {
     pub id: u32,
     pub user: String,
