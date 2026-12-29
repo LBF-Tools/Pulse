@@ -27,6 +27,13 @@ public static partial class PulseSmoke {
         bounds=areas.ToArray();
     }
 
+    // Raise only our disposable fixture on arrival. Release HWND_TOPMOST
+    // without activating it and before checking visibility or reading pixels.
+    static void PlaceFixture(IntPtr w,int x,int y){
+        Check(SetWindowPos(w,new IntPtr(-1),x,y,0,0,0x11),"place frame fixture");
+        Check(SetWindowPos(w,new IntPtr(-2),0,0,0,0,0x13),"release frame fixture");
+    }
+
     static Action<IntPtr,IntPtr> FrameProbe(int display){
         if(display==0)return CheckFrame;
         IntPtr[] monitors;Rectangle[] bounds;
@@ -48,8 +55,7 @@ public static partial class PulseSmoke {
                 // Release HWND_TOPMOST before reading pixels. Never activate
                 // the window or lift it again if the user covers the test.
                 Check(w!=placed,"fixture moved off the requested display");
-                Check(SetWindowPos(w,new IntPtr(-1),x,y,0,0,0x11),"place frame fixture");
-                Check(SetWindowPos(w,new IntPtr(-2),0,0,0,0,0x13),"release frame fixture");
+                PlaceFixture(w,x,y);
                 placed=w;
                 Check(MonitorFromWindow(w,0)==target,"fixture did not reach requested display");
             }
@@ -386,8 +392,10 @@ public static partial class PulseSmoke {
                     // Never move another window or retry a content mismatch.
                     var positions=new[]{new Point(dx/2,dy/2),new Point(dx/8,dy/8),
                         new Point(7*dx/8,dy/8),new Point(dx/8,3*dy/4),new Point(7*dx/8,3*dy/4)};
-                    foreach(var offset in positions){
-                        Check(SetWindowPos(w,IntPtr.Zero,area.X+offset.X,area.Y+offset.Y,0,0,0x11),"move to display");
+                    for(int p=0;p<positions.Length;p++){
+                        var offset=positions[p];
+                        if(p==0)PlaceFixture(w,area.X+offset.X,area.Y+offset.Y);
+                        else Check(SetWindowPos(w,IntPtr.Zero,area.X+offset.X,area.Y+offset.Y,0,0,0x15),"move to display");
                         Wait(()=>MonitorFromWindow(w,0)==monitors[i] && selected(),"move lost selection");
                         Rectangle rows,field,unused;
                         FrameAreas(list,edit,out rows,out field);

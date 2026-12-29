@@ -408,15 +408,7 @@ fn held_working_set() {
         spare = collector.native(std::mem::take(&mut spare)).unwrap();
         spare.iter().find(|r| r.key == key).unwrap().memory.unwrap()
     };
-    let reference = || {
-        let mut m = PROCESS_MEMORY_COUNTERS::default();
-        let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-        assert_ne!(
-            unsafe { K32GetProcessMemoryInfo(process.0, &mut m, size) },
-            0
-        );
-        m.WorkingSetSize as u64
-    };
+    let reference = || working_set(process.0).unwrap();
     for _ in 0..3 {
         native();
     }
@@ -451,10 +443,110 @@ fn held_working_set() {
     black_box(&pages);
 }
 
+// Invert the bracket for suspect rows only. Hold a verified handle across
+// one shared native query. A missing instance is inconclusive, never a pass.
+#[derive(Default, Debug, PartialEq)]
+struct Rechecks {
+    within: usize,
+    repeated: usize,
+    incomplete: usize,
+}
+
+fn recheck_memory(c: &mut Collector, suspects: &[Key]) -> Rechecks {
+    let mut result = Rechecks {
+        incomplete: suspects.len(),
+        ..Default::default()
+    };
+    let handles: Vec<_> = suspects
+        .iter()
+        .filter_map(|&key| {
+            let h = crate::actions::verified(key, PROCESS_SYNCHRONIZE).ok()?;
+            Some((key, h))
+        })
+        .collect();
+    if handles.is_empty() {
+        return result;
+    }
+    let before: Vec<_> = handles.iter().map(|(_, h)| working_set(h.0)).collect();
+    let rows = c.native(Vec::new()).unwrap();
+    for ((key, h), a) in handles.into_iter().zip(before) {
+        let Some((a, b)) = a.zip(working_set(h.0)) else {
+            continue;
+        };
+        if unsafe { WaitForSingleObject(h.0, 0) } != WAIT_TIMEOUT {
+            continue;
+        }
+        let Some(v) = rows.iter().find(|r| r.key == key).and_then(|r| r.memory) else {
+            continue;
+        };
+        result.incomplete -= 1;
+        if working_set_miss(a, v, b) == 0 {
+            result.within += 1;
+        } else {
+            result.repeated += 1;
+        }
+    }
+    result
+}
+
+#[test]
+#[ignore = "controlled transient working set on a Windows desktop"]
+fn transient_working_set() {
+    use windows_sys::Win32::System::Memory::*;
+    const SIZE: usize = 16 * 1024 * 1024;
+    assert!(
+        ram().unwrap().0 >= 512 * 1024 * 1024,
+        "insufficient available memory"
+    );
+    let pid = std::process::id();
+    let h = open(pid, 0).unwrap();
+    let key = Key {
+        pid,
+        born: times(&h).unwrap().0,
+    };
+    let mut c = Collector::default();
+    let mut rows = Vec::new();
+    let mut sample = || {
+        rows = c.native(std::mem::take(&mut rows)).unwrap();
+        rows.iter().find(|r| r.key == key).unwrap().memory.unwrap()
+    };
+    sample();
+    let before = sample();
+    // SAFETY: touch one byte per page in our own committed allocation,
+    // then release the whole region before the second native observation.
+    let mid = unsafe {
+        let p = VirtualAlloc(null(), SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        assert!(!p.is_null());
+        for i in (0..SIZE).step_by(4096) {
+            p.cast::<u8>().add(i).write_volatile(1);
+        }
+        let mid = working_set(h.0);
+        assert_ne!(VirtualFree(p, 0, MEM_RELEASE), 0);
+        mid.unwrap()
+    };
+    let after = sample();
+    let miss = working_set_miss(before, mid, after);
+    assert!(miss > 0, "test spike did not cross the tolerance");
+    let reused = Key {
+        born: key.born + 1,
+        ..key
+    };
+    let result = recheck_memory(&mut c, &[key, reused]);
+    println!("16 MiB spike | {miss} bytes beyond tolerance | {result:?}");
+    assert_eq!(
+        result,
+        Rechecks {
+            within: 1,
+            repeated: 0,
+            incomplete: 1
+        }
+    );
+}
+
 // Compare only identities present on both sides of the documented scan.
 // Emit aggregate counts so no process names or PIDs enter the test log.
 #[test]
-#[ignore = "ten one-second collector comparisons on the running desktop"]
+#[ignore = "one-second collector comparisons on the running desktop"]
 fn bracket_collectors() {
     use std::collections::HashMap;
     let mut c = Collector::default();
@@ -464,8 +556,12 @@ fn bracket_collectors() {
     let mut totals = [0usize; 3];
     let mut verified = [0usize; 3];
     let mut elapsed = [Duration::ZERO; 3];
+    let rounds = std::env::var("PULSE_BRACKET_ROUNDS").map_or(10, |v| v.parse::<u64>().unwrap());
+    assert!((10..=3600).contains(&rounds));
+    let mut rechecks = Rechecks::default();
+    let mut largest = 0;
     let start = Instant::now();
-    for tick in 0..10 {
+    for tick in 0..rounds {
         std::thread::sleep(
             (start + Duration::from_secs(tick)).saturating_duration_since(Instant::now()),
         );
@@ -493,6 +589,7 @@ fn bracket_collectors() {
         let b = index(reference, 1, &mut totals, &mut verified);
         let z = index(after, 2, &mut totals, &mut verified);
         let mut own = false;
+        let mut suspects = Vec::new();
         for (key, row) in b {
             let (Some(first), Some(last)) = (a.get(&key), z.get(&key)) else {
                 continue;
@@ -511,15 +608,20 @@ fn bracket_collectors() {
             }
             if let (Some(l), Some(v), Some(h)) = (first.memory, row.memory, last.memory) {
                 // A working set may grow and shrink inside the bracket.
-                let tolerance = (l.max(h) / 20).max(1024 * 1024);
                 counts[2] += 1;
-                outside[2] += usize::from(
-                    !(l.min(h).saturating_sub(tolerance)..=l.max(h).saturating_add(tolerance))
-                        .contains(&v),
-                );
+                let miss = working_set_miss(l, v, h);
+                if miss > 0 {
+                    largest = largest.max(miss);
+                    suspects.push(key);
+                }
             }
         }
         assert!(own);
+        outside[2] += suspects.len();
+        let retry = recheck_memory(&mut c, &suspects);
+        rechecks.within += retry.within;
+        rechecks.repeated += retry.repeated;
+        rechecks.incomplete += retry.incomplete;
     }
     for (i, label) in ["native before", "Win32", "native after"]
         .iter()
@@ -529,7 +631,7 @@ fn bracket_collectors() {
             "{label}: {} verified / {} total rows, mean {:.2} ms wall per scan",
             verified[i],
             totals[i],
-            elapsed[i].as_secs_f64() * 100.
+            elapsed[i].as_secs_f64() * 1000. / rounds as f64
         );
     }
     for (i, label) in [
@@ -544,8 +646,14 @@ fn bracket_collectors() {
             "{label}: {} compared, {} outside bracket",
             counts[i], outside[i]
         );
-        assert!(counts[i] >= 10);
+        assert!(counts[i] >= rounds as usize);
     }
+    println!("{rounds} rounds | largest excess {largest} bytes | {rechecks:?}");
+    assert_eq!(
+        rechecks.within + rechecks.repeated + rechecks.incomplete,
+        outside[2]
+    );
+    assert_eq!(rechecks.repeated, 0);
     assert_eq!(outside[0], 0);
     assert_eq!(outside[1], 0);
 }

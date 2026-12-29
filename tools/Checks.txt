@@ -69,6 +69,8 @@ pass -Display 1 or another one-based index from the display test. The
 time to reposition a test window is included in the launch measurement.
 The display check moves and restores a disposable window across at least
 two monitors. Only runs with distinct DPI values test a scale change.
+It raises the test window once on arrival without activating it, releases
+topmost placement, then checks exposure and compares the desktop pixels.
 Neither test changes Windows settings. Keep failures in the trial log.
 
 Live CPU sorting and selection across snapshots

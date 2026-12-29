@@ -248,23 +248,64 @@ struct Batch {
     words: Vec<u64>,
     small_scans: u8,
     io: bool,
+    memory_verified: bool,
 }
 #[derive(Debug, PartialEq, Eq)]
 enum Failure {
     Unavailable,
     InvalidLayout,
 }
+
+fn working_set(process: HANDLE) -> Option<u64> {
+    let mut m = PROCESS_MEMORY_COUNTERS::default();
+    let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    (unsafe { K32GetProcessMemoryInfo(process, &mut m, size) } != 0)
+        .then_some(m.WorkingSetSize as u64)
+}
+
+// Unlike cumulative counters, residency can move in either direction.
+// Keep the same tolerance for the startup check and the desktop comparison.
+fn working_set_miss(a: u64, value: u64, b: u64) -> u64 {
+    let tolerance = (a.max(b) / 20).max(1024 * 1024);
+    value
+        .abs_diff(value.clamp(a.min(b), a.max(b)))
+        .saturating_sub(tolerance)
+}
+
+fn verify_working_set(bounds: Option<(u64, u64)>, own: Option<u64>) -> Result<(), Failure> {
+    match (bounds, own) {
+        (Some((a, b)), Some(v)) if v > 0 && working_set_miss(a, v, b) == 0 => Ok(()),
+        // A transient spike or failed reference read isn't evidence of a
+        // permanent layout change. Use Win32 for now and retry later.
+        _ => Err(Failure::Unavailable),
+    }
+}
+
 impl Batch {
     fn read(&mut self, key: Key, spare: Vec<Row>) -> Result<Vec<Row>, Failure> {
         let first = self.words.is_empty();
         if first {
             grow(&mut self.words, INITIAL).ok_or(Failure::Unavailable)?;
         }
+        // Check the x64 working set field once, bracketing the actual query
+        // before parsing rows or shrinking the allocation changes residency.
+        let reference = || working_set(unsafe { GetCurrentProcess() });
+        let before = if self.memory_verified {
+            None
+        } else {
+            reference()
+        };
         checkpoint!("query_start");
         let data = query(&mut self.words).ok_or(Failure::Unavailable)?;
         checkpoint!("query_end");
+        let bounds = before.and_then(|a| reference().map(|b| (a, b)));
         let used = data.len();
         let rows = parse_records(data, key, spare, self.io).ok_or(Failure::InvalidLayout)?;
+        if !self.memory_verified {
+            let own = rows.iter().find(|r| r.key == key).and_then(|r| r.memory);
+            verify_working_set(bounds, own)?;
+            self.memory_verified = true;
+        }
         // Only resize after parsing. Embedded name offsets are relative
         // to the original allocation returned by Windows.
         self.trim(used, first);
@@ -338,15 +379,8 @@ fn documented_rows(io: bool) -> Option<Vec<Row>> {
                             }
                         }
                     }
-                    let mut m = PROCESS_MEMORY_COUNTERS::default();
-                    if row.key.born != 0
-                        && K32GetProcessMemoryInfo(
-                            h.0,
-                            &mut m,
-                            size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-                        ) != 0
-                    {
-                        row.memory = Some(m.WorkingSetSize as u64)
+                    if row.key.born != 0 {
+                        row.memory = working_set(h.0);
                     }
                 }
                 rows.push(row);
@@ -503,6 +537,35 @@ mod tests {
     }
 
     #[test]
+    fn residency_check_accepts_growth_and_shrinkage_with_bounded_drift() {
+        const MIB: u64 = 1024 * 1024;
+        for (a, b) in [(5 * MIB, 7 * MIB), (7 * MIB, 5 * MIB)] {
+            assert_eq!(verify_working_set(Some((a, b)), Some(4 * MIB)), Ok(()));
+            assert_eq!(working_set_miss(a, 8 * MIB + 1, b), 1);
+            assert_eq!(working_set_miss(a, 4 * MIB - 1, b), 1);
+        }
+        assert_eq!(working_set_miss(40 * MIB, 42 * MIB, 40 * MIB), 0);
+        assert_eq!(working_set_miss(40 * MIB, 42 * MIB + 1, 40 * MIB), 1);
+        assert_eq!(working_set_miss(u64::MAX, u64::MAX, 0), 0);
+    }
+
+    #[test]
+    fn unverified_residency_falls_back_without_permanently_disabling_native() {
+        for (bounds, own) in [
+            (None, Some(12)),
+            (Some((1, 2)), None),
+            (Some((1, 2)), Some(0)),
+            (Some((1, 2)), Some(10_000_000)),
+        ] {
+            let reason = verify_working_set(bounds, own).unwrap_err();
+            assert!(matches!(
+                Source::failed(reason, Instant::now()),
+                Source::RetryAt(_)
+            ));
+        }
+    }
+
+    #[test]
     fn batch_resizes_after_parsing_and_ignores_short_dips() {
         let mut b = Batch::default();
         grow(&mut b.words, INITIAL).unwrap();
@@ -535,6 +598,7 @@ mod tests {
             ..Default::default()
         };
         let rows = b.read(key, Vec::new()).unwrap();
+        assert!(b.memory_verified);
         assert!(rows.iter().any(|r| r.key == key && r.threads > 0));
         assert!(b.words.len() > 4 && b.words.len() <= LIMIT);
     }

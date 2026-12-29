@@ -1,10 +1,10 @@
-# Pulse 0.74
+# Pulse 0.75
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Extract the [portable ZIP](dist/Pulse-0.74.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+Extract the [portable ZIP](dist/Pulse-0.75.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
 
 To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
 
@@ -653,7 +653,7 @@ Other pages keep their own update schedules and can update the underlying snapsh
 
 Minimizing the window, locking Windows, disconnecting the session or suspending the machine pauses process collection. Sampling resumes once the window is restored and the session is connected, awake and unlocked. Pulse also checks the session state at startup when Windows session notifications are available. In Pause list the graphs restart after resume. Press **F5** in either held mode to refresh the process data. The first sample after resume begins a new CPU interval. Processes that exit between samples can be missed. System idle PID 0 is excluded. The system CPU summary is unavailable above 64 logical processors in this version.
 
-Native collection validates the Windows x64 record layout and checks Pulse's own PID and creation time. If a query fails, Pulse switches to Tool Help and per-process queries, where some readings may be unavailable. It tries the native query again on the first scheduled scan after 30 seconds. If a returned batch fails layout or identity validation, Pulse discards it and stays in compatibility mode for the rest of the session.
+Native collection validates the Windows x64 record layout and checks Pulse's own PID and creation time. At the start of native collection, it also compares its own working set against two Windows readings. If this check or the query fails, Pulse switches to Tool Help and per-process queries, where some readings may be unavailable. It tries the native query again on the first scheduled scan after 30 seconds. If a returned batch fails layout or identity validation, Pulse discards it and stays in compatibility mode for the rest of the session.
 
 ## Monitoring from the Windows tray
 
@@ -749,7 +749,7 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-For a PC without Rust, extract the [updated validation kit](dist/Pulse-0.74.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`. To preserve the existing portable release and create a dated kit, add `-Supplement 20261229`.
+For a PC without Rust, extract the [updated validation kit](dist/Pulse-0.75.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`. To preserve the existing portable release and create a dated kit, add `-Supplement 20261229`.
 
 Timing and Loaded use aggregate Windows counters on systems with up to 64 logical processors in one group. Check the observed mean and fraction of half-second intervals within 75–85% before interpreting a loaded run. Loaded is opt-in. The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
 
@@ -795,6 +795,54 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Working set validation in 0.75
+
+[Portable Windows app](dist/Pulse-0.75.0-win-x64.zip) | [Test kit](dist/Pulse-0.75.0-checks-win-x64.zip) | [Original plan](DEVELOPMENT.md#original-plan-status) | [Verification](artifacts/v0.75.0/verification.txt) | [Source](artifacts/v0.75.0/source.zip)
+
+Pulse reads its own working set with Win32 immediately before and after the first native query. It accepts a positive native reading between those values, allowing the larger of 1 MiB or 5% of the higher reading for drift. If either reference is missing or the value fails the check, Pulse discards the batch and uses the compatibility collector. It retries after 30 seconds. Once the check passes, subsequent scans reuse that result.
+
+The [comparison test](src/collect/benchmark.rs) now rechecks outliers by holding a handle to the same process instance across a fresh native query. Exited, inaccessible or replaced instances count as inconclusive. A repeated discrepancy fails the test. The report retains the original number of misses and the largest excess over tolerance without saving process names or IDs.
+
+In the [120-round run](artifacts/v0.75.0/bracket_collectors.txt), 35,920 verified instances had readings for each counter across the three scans. All CPU times and transfer totals were within bounds. Seven working sets exceeded tolerance, by up to 19,316,122 bytes. All seven passed the immediate follow-up. No recheck was inconclusive.
+
+A [16 MiB allocation](artifacts/v0.75.0/transient_working_set.txt) made and released between snapshots put the middle reading 15 MiB beyond tolerance. The follow-up matched, and a deliberately different creation time was inconclusive. All 20 [held-memory comparisons](artifacts/v0.75.0/held_working_set.txt) fell inside their brackets. This reproduces a possible explanation for the 0.74 outlier. The original process was never identified.
+
+Run these from the source directory in PowerShell. The live comparison defaults to 10 rounds and accepts 10 through 3,600. The two controlled tests require 512 MiB of available memory.
+
+```powershell
+cargo test --release --locked working_set -- --ignored --nocapture --test-threads=1
+$env:PULSE_BRACKET_ROUNDS = '120'
+try { cargo test --release --locked bracket_collectors -- --ignored --nocapture }
+finally { Remove-Item Env:PULSE_BRACKET_ROUNDS }
+```
+
+The [model suite](artifacts/v0.75.0/model.txt) passed 229 standard tests, 360 native layouts and three simulated two-hour runs. A [clean rebuild](artifacts/v0.75.0/verification.txt) produced the same executable code. All 22 [packaged desktop checks](artifacts/v0.75.0/desktop.txt) passed, including 1,120 live resize comparisons, selection safety, stalled startup, hung-window recovery and simulated suspend and resume.
+
+### Visible timing on 0.75
+
+All seven [field checks](artifacts/v0.75.0/field/commands.csv) completed on [Windows 11 build 26100.4351](artifacts/v0.75.0/field/environment.json) without elevation. The [display test](artifacts/v0.75.0/field/displays.txt) raised the disposable window once on arrival and released topmost placement before checking exposure. All ten moves and restores preserved selection and matched desktop pixels. Both displays were 1920 by 1080 at 96 DPI. The [accessibility client](artifacts/v0.75.0/uia.txt) identified the selected row by name and PID through MSAA and UI Automation.
+
+Times below are p95 in milliseconds through a matching desktop frame, including repositioning and capture. The [ordinary run](artifacts/v0.75.0/field/frames.txt) averaged 45.7% CPU. Search exceeded the 250 ms idle threshold in this workload. An idle test is still needed. The [loaded run](artifacts/v0.75.0/field/frames-loaded.txt) averaged 80.0%, with 41 of 76 intervals in the requested range. All loaded p95 values met their limits. The slowest loaded search took 534.60 ms.
+
+| Measurement | Trials per condition | Ordinary | Loaded | Loaded limit |
+| --- | ---: | ---: | ---: | ---: |
+| Launch through typed search | 50 | 268.91 | 383.59 | 500 |
+| First positive CPU for busy PID | 50 | 409.95 | 485.12 | 1,500 |
+| Filter | 100 | 34.13 | 48.88 | 100 |
+| Select | 100 | 17.48 | 17.64 | 100 |
+| Reverse PID sort | 100 | 17.47 | 17.23 | 100 |
+| Live CPU sort | 100 | 17.45 | 17.95 | 100 |
+
+The separate [ordinary CPU sort](artifacts/v0.75.0/field/cpu-sort.txt) averaged 40.6% system CPU and the [loaded CPU sort](artifacts/v0.75.0/field/cpu-sort-loaded.txt) averaged 79.4%. All 200 selections followed the busy instance. The [timing summary](artifacts/v0.75.0/metrics.txt) checks all 22 distributions against their raw observations. The [single launch](artifacts/v0.75.0/one-shot.txt) took 230.53 ms six hours after boot.
+
+In a separate [alternating comparison](artifacts/v0.75.0/paired-launch.txt) at 14.1% CPU, each version ran 50 times. Typed search on 0.75 reached a median of 93.81 ms, p95 of 140.07 ms and maximum of 157.47 ms. On 0.74 those values were 93.58, 142.20 and 159.52 ms. The two samples are close.
+
+### Fixed refresh cost on 0.75
+
+The [short paired profile](artifacts/v0.75.0/profile.txt) reversed launch order across two 45-second intervals. With a one-second refresh, 0.75 averaged 12.82 and 11.78 CPU ms/s against 12.82 and 13.17 for 0.74. The working set check runs on the initial batch and leaves the regular sampling interval unchanged.
+
+The [first visible trial](artifacts/v0.75.0/visible.txt) averaged 3.32 CPU ms/s through four minutes before the list was covered at second 287. The next attempts stopped [before measurement](artifacts/v0.75.0/visible-repeat.txt) and [at second 23](artifacts/v0.75.0/visible-final.txt). A [separate observer](artifacts/v0.75.0/observation-default.txt) recorded the full ten minutes without requiring exposure. It averaged 4.82 CPU ms/s and ended with 3.90 MiB private and a 16.18 MiB working set. All 600 exposure checks failed, so that run cannot establish visible performance. A [final strict trial](artifacts/v0.75.0/visible-corner.txt) changed only the starting position of the test window. It stopped on obstruction at second 94. The visible ten-minute target remains open.
 
 ## Selection across refreshes in 0.74
 
