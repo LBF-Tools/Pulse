@@ -6,6 +6,8 @@ try {
     if (!$Supplement) { & "$PSScriptRoot\package.ps1" }
     cargo build --offline --release --locked --features startup-trace --target-dir target/trace
     if ($LASTEXITCODE) { throw 'Diagnostic build failed' }
+    cargo build --offline --release --locked --manifest-path tools/snapshot-probe/Cargo.toml --target-dir target/probe
+    if ($LASTEXITCODE) { throw 'Collector probe build failed' }
     $version = (Get-Item 'dist\Pulse.exe').VersionInfo.ProductVersion
     $trace = Get-Item 'target\trace\release\pulse.exe'
     if ($trace.VersionInfo.ProductVersion -ne $version) { throw 'Diagnostic version mismatch' }
@@ -20,11 +22,12 @@ try {
     }
     $diagnostics = [IO.Directory]::CreateDirectory((Join-Path $stage 'diagnostics'))
     Copy-Item -LiteralPath $trace.FullName -Destination (Join-Path $diagnostics.FullName 'Pulse.Trace.exe')
+    Copy-Item -LiteralPath 'target/probe/release/snapshot-probe.exe' -Destination $diagnostics.FullName
     $scripts = [IO.Directory]::CreateDirectory((Join-Path $stage 'tools'))
     foreach ($name in 'acceptance','startup','launch-filter','interactions','startup-layout','smoke','resize',
              'menus','navigation','accessibility','watchlist','sampling','manual','identity','windows','responsiveness',
              'spikes','exits','tray','endurance','churn','session-check','recovery','recovery-report',
-             'frame-timing','display-moves','startup-trace','visible-cost','first-launch','gpu-counters') {
+             'frame-timing','display-moves','startup-trace','visible-cost','first-launch','gpu-counters','field-check') {
         Copy-Item -LiteralPath "tools\$name.ps1" -Destination $scripts.FullName
     }
     foreach ($name in 'Smoke','HierarchyFixture','TreeFixture','HungFixture','WindowFixture','RecoveryFixture','TimingLoad','FrameTiming','ActivityFixture') {

@@ -313,10 +313,12 @@ public static partial class PulseSmoke {
                 Thread.Sleep(6000);
                 Action verify=()=>{
                     CheckTestDesktop("visible cost");
-                    Check(monitor!=IntPtr.Zero && MonitorFromWindow(w,0)==monitor &&
-                        !IsIconic(w) && IsWindowVisible(list) && Count(list)>0 && SearchText(edit)=="" &&
-                        Send(GetDlgItem(w,19),0x147,0,0).ToInt32()==1 &&
-                        Send(GetDlgItem(w,20),0xf0,0,0).ToInt32()==1,"full list, display or rate changed");
+                    Check(app.OwnsWindow(),"test window closed");
+                    Check(monitor!=IntPtr.Zero && MonitorFromWindow(w,0)==monitor,"fixture changed displays");
+                    Check(!IsIconic(w) && IsWindowVisible(list),"table hidden or minimized");
+                    Check(Count(list)>0 && SearchText(edit)=="","empty or filtered list");
+                    Check(Send(GetDlgItem(w,19),0x147,0,0).ToInt32()==1,"refresh rate changed");
+                    Check(Send(GetDlgItem(w,20),0xf0,0,0).ToInt32()==1,"left the List view");
                     CheckFrame(list,IntPtr.Zero);
                 };
                 verify();
@@ -325,8 +327,14 @@ public static partial class PulseSmoke {
                 Check(GetSystemTimes(out idle,out kernel,out user) && GetActiveProcessorCount(0xffff)<=64,"system CPU");
                 app.Begin();
                 var clock=Stopwatch.StartNew();
-                for(int at=Math.Min(seconds,60);;at=Math.Min(seconds,at+60)){
+                Rectangle rows,unused;
+                FrameAreas(list,IntPtr.Zero,out rows,out unused);
+                for(int at=1;at<=seconds;at++){
                     Thread.Sleep(Math.Max(0,at*1000-(int)clock.ElapsedMilliseconds));
+                    Check(clock.ElapsedMilliseconds-at*1000<1000,"missed visibility check at second "+at);
+                    CheckTestDesktop("visible second "+at);
+                    Check(Exposed(list,rows,out unused),"list covered at second "+at);
+                    if(at%60!=0 && at!=seconds)continue;
                     verify();
                     ulong a,b,c;
                     Check(GetSystemTimes(out a,out b,out c) && a>=idle && b>=kernel && c>=user,"CPU sample");
@@ -337,6 +345,7 @@ public static partial class PulseSmoke {
                     if(at==seconds)break;
                 }
                 app.Resources("End");
+                Console.WriteLine("PASS {0} one-second exposure checks, with desktop pixel matches at startup, each minute and completion.",seconds);
             }
         }finally{SetThreadDpiAwarenessContext(old);}
     }

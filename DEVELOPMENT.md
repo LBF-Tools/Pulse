@@ -1,10 +1,10 @@
 # Pulse development handoff
 
-The current local development package is **0.73.0** for Windows 11 x64. Open the repository root containing `Cargo.toml`. On the development machine it is `C:\dev\github\LBF-Tools\Pulse`. Use a normal Windows desktop and a standard user account.
+The current local development package is **0.74.0** for Windows 11 x64. Open the repository root containing `Cargo.toml`. On the development machine it is `C:\dev\github\LBF-Tools\Pulse`. Use a normal Windows desktop and a standard user account.
 
 ## Start here
 
-- [README](README.md) covers controls, keyboard shortcuts, the build procedure, release notes, measurements and test limitations. See the [29 December results](README.md#acceptance-follow-up-on-29-december-2026).
+- [README](README.md) covers controls, keyboard shortcuts, the build procedure, release notes, measurements and test limitations. See the [0.74 results](README.md#selection-across-refreshes-in-074).
 - [Research and evaluation protocol](research.html) contains the original comparison with Windows Task Manager, Argus and other tools. Open it in a browser to read the test plan and sources.
 - [Release records](RELEASES.md) lists the evidence for each version, including executable sizes and SHA-256 digests. Source snapshots begin at 0.44.0.
 - [Quick start](tools/QuickStart.txt) and [validation instructions](tools/Checks.txt) travel with their respective Windows packages.
@@ -51,19 +51,23 @@ The [development sequence](research.html#next) ends with a decision about expand
 
 | Target | Current evidence | Remaining gap |
 | --- | --- | --- |
-| Searchable list | [Typed search on 0.73](README.md#warm-launches-and-live-interactions) reached p95 of 140.46 ms at 15.3% CPU and 205.83 ms under load. | Verify idle and first launch immediately after boot. The [one-shot result](artifacts/v0.73.0/20261229/first.txt) lacked a desktop match and a verified launch history. |
-| First useful CPU reading | A known busy PID appeared with positive CPU at p95 of 271.71 ms in the [ordinary run](artifacts/v0.73.0/20261229/frames-ordinary.txt) and 352.63 ms [under load](artifacts/v0.73.0/20261229/frames-loaded-repeat.txt). | Repeat at idle and across the other system configurations. |
-| Filter, select and sort | [CPU sorting](README.md#keeping-a-busy-process-selected) retained the busy process in 200 of 200 trials including 100 under load. | Confirm idle and loaded comparisons with the other tools using the same display and permissions. |
-| Fixed 1 Hz table | [Ten minutes](artifacts/v0.73.0/20261229/gpu.txt) averaged 13.46 CPU ms/s with 3.95 MiB private. The [1 Hz comparison](README.md#collector-coverage-at-one-second) measured both collection paths. | CPU exceeds 5 ms/s. A [covered window](artifacts/v0.73.0/20261229/visible-kit.txt) prevented continuous visibility evidence. Per-process GPU counters remain unavailable. |
-| Minimized, locked and endurance | [Minimized](artifacts/v0.73.0/endurance.txt) and [locked startup](artifacts/v0.73.0/locked.txt) met the resource limit. [Strict churn](artifacts/v0.73.0/strict-long.txt) passed 240 lifetimes in two uninterrupted hours. [Resumed churn](artifacts/v0.73.0/churn-repeat.txt) passed after two real RDP disconnects. | Physical sleep and wake, and a live move between monitors with different DPI. Simulated events and separate 96 and 120 DPI sessions cover only part of this. |
-| Distribution | [Portable release](artifacts/v0.73.0/packages-final.txt) is 1,020,203 bytes unpacked and 510,303 bytes compressed, within 3 MiB. | Unsigned. Verify on a separate clean Windows install. |
-| Correctness and recovery | [Model checks](artifacts/v0.73.0/20261229/model-final.txt) passed. The [native accessibility probe](artifacts/v0.73.0/20261229/uia-integrated.txt) verified the selected name and PID with both Windows accessibility interfaces. | Narrator speech, genuine high-contrast settings, and measured recovery by six to eight participants. |
+| Searchable list | [Typed search on 0.74](README.md#visible-timing-on-074) reached p95 of 183.26 ms at 20.0% CPU and 264.70 ms under load. | Verify idle and first launch immediately after boot. The [one-shot result](artifacts/v0.73.0/20261229/first.txt) lacked a desktop match and a verified launch history. |
+| First useful CPU reading | A known busy PID appeared with positive CPU at p95 of 289.31 ms in the [ordinary run](artifacts/v0.74.0/field/frames.txt) and 407.71 ms [under load](artifacts/v0.74.0/field/frames-loaded.txt). | Repeat at idle and across the other system configurations. |
+| Filter, select and sort | [CPU sorting](README.md#visible-timing-on-074) retained the busy process in 300 of 300 trials including 100 under load. | Confirm idle and loaded comparisons with the other tools using the same display and permissions. |
+| Fixed 1 Hz table | [Ten minutes](artifacts/v0.74.0/visible-final.txt) passed 600 exposure checks, averaging 12.06 CPU ms/s with 4.20 MiB private at the end. [Separate measurements](README.md#resource-checks-on-074) cover Auto and GPU availability. | CPU exceeds 5 ms/s, with 11.80 in kernel mode. Per-process GPU counters remain unavailable. Repeat on an isolated desktop. |
+| Minimized, locked and endurance | [Minimized and simulated lock on 0.74](artifacts/v0.74.0/endurance.txt) and [locked startup on 0.73](artifacts/v0.73.0/locked.txt) met the resource limit. [Strict churn](artifacts/v0.73.0/strict-long.txt) passed 240 lifetimes in two uninterrupted hours. [Resumed churn](artifacts/v0.73.0/churn-repeat.txt) passed after two real RDP disconnects. | Physical sleep and wake, and a live move between monitors with different DPI. The [display test](artifacts/v0.74.0/field/displays.txt) stopped on an obstructed monitor. |
+| Distribution | [Portable release](artifacts/v0.74.0/packages-final.txt) is 1,020,715 bytes unpacked and 510,499 bytes compressed, within 3 MiB. | Unsigned. Verify on a separate clean Windows install. |
+| Correctness and recovery | [Model checks](artifacts/v0.74.0/model-verified.txt) passed, including clearing a selection when a PID lacks a creation time on refresh. The [native accessibility probe](artifacts/v0.74.0/uia.txt) verified the selected name and PID with both Windows accessibility interfaces. | One live working-set outlier, Narrator speech, genuine high-contrast settings and measured recovery by six to eight participants. |
 
-Use the [dated kit](dist/Pulse-0.73.0-checks-20261229-win-x64.zip) on the proposed four-core, 8 GB laptop and a newer Windows build. The current [basic query probe](artifacts/v0.73.0/20261229/basic-support.txt) returned an unsupported information class. Use an isolated test machine for disk contention and low-memory trials. Keep system-wide WPR/WPA profiling separate from timed tests and keep traces private.
+Use the [0.74 kit](dist/Pulse-0.74.0-checks-win-x64.zip) and [field check](README.md#testing-another-windows-machine) on the proposed four-core, 8 GB laptop and a newer Windows build. The current [basic query probe](artifacts/v0.73.0/20261229/basic-support.txt) returned an unsupported information class. Use an isolated test machine for disk contention and low-memory trials. Keep system-wide WPR/WPA profiling separate from timed tests and keep traces private.
 
 The [study harness](tools/recovery.ps1) counterbalances Pulse, Windows Task Manager, FastTask and Argus. Check `tools/recovery-report.ps1` for errors and incomplete trials. Add `-Paired` for within-person outcomes and median completion-time differences. No participant observations were available on 29 December. The fixture checks cannot support a claim that one product is faster for people.
 
-## Current validation at 0.73.0
+## Current validation at 0.74.0
+
+The [verification record](artifacts/v0.74.0/verification.txt) identifies the app, diagnostic binaries, package and source archive. The [field runner](tools/field-check.ps1) preserves the environment and separate command results. The [sleep observer](tools/session-check.ps1) requires time in sleep or hibernation and an unlocked return. Its simulated path runs in the desktop suite. Keep the physical test separate.
+
+## Validation at 0.73.0
 
 The [verification record](artifacts/v0.73.0/verification.txt) identifies the release, validation kit and source snapshot. Run `cargo test --release --locked live_worker_churn -- --ignored --nocapture` to check two hours of real process lifetimes and scan timing. This excludes the short interval for the first CPU delta from the timing summary.
 

@@ -1,6 +1,74 @@
 use super::*;
 
 #[test]
+fn fallback_refresh_clears_the_native_selection_and_actions() {
+    use crate::model::Row;
+    unsafe {
+        let init = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
+        };
+        assert_ne!(InitCommonControlsEx(&init), 0);
+        let h = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            w!("Pulse selection test"),
+            WS_POPUP | WS_CLIPCHILDREN,
+            -30000,
+            -30000,
+            980,
+            732,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!h.is_null());
+        let mut a = App::new(h, Workers::start(None));
+        ShowWindow(h, SW_SHOWNOACTIVATE);
+        let start = Instant::now();
+        let sample = |tick, born| {
+            Update::Sample(
+                Snapshot {
+                    rows: vec![Row {
+                        key: Key { pid: 1234, born },
+                        name: "fixture.exe".into(),
+                        search: "fixture.exe".into(),
+                        ..Default::default()
+                    }],
+                    cpu: None,
+                    ram: None,
+                    at: start + Duration::from_secs(tick),
+                    fallback: true,
+                },
+                None,
+            )
+        };
+        a.rebuild(sample(0, 0));
+        a.select(Some(0));
+        a.sync();
+        a.rebuild(Update::Sort);
+        assert_eq!(a.selected_position(), Some(0));
+        assert_ne!(IsWindowVisible(a.c(ACTIONS)), 0);
+        a.rebuild(sample(1, 0));
+        assert_eq!(a.selected_position(), None);
+        assert_eq!(a.selected, None);
+        assert_eq!(IsWindowVisible(a.c(ACTIONS)), 0);
+        assert!(a.notice.as_ref().unwrap().0.contains("creation time"));
+        a.rebuild(sample(2, 1));
+        assert_eq!(a.selected_position(), None);
+        a.select(Some(0));
+        a.sync();
+        a.rebuild(sample(3, 1));
+        assert_eq!(a.selected_position(), Some(0));
+        a.rebuild(sample(4, 2));
+        assert_eq!(a.selected_position(), None);
+        assert_eq!(IsWindowVisible(a.c(ACTIONS)), 0);
+        DestroyWindow(h);
+    }
+}
+
+#[test]
 fn memory_damage_follows_labels_endpoints_and_gaps() {
     unsafe {
         let init = INITCOMMONCONTROLSEX {

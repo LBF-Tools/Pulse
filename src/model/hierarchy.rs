@@ -14,6 +14,9 @@ pub enum Mode {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Identity {
     Process(Key),
+    // A row without a creation time is only identifiable within this scan.
+    // Sorting it or opening a menu must not make its PID a lasting identity.
+    Unverified(u32, std::time::Instant),
     App(String),
 }
 
@@ -252,16 +255,27 @@ impl View {
             self.hierarchy.representatives.get(i - rows.len()).copied()
         }
     }
+    pub fn process_identity(&self, key: Key) -> Option<Identity> {
+        Some(if key.born == 0 {
+            Identity::Unverified(key.pid, self.snap.as_ref()?.at)
+        } else {
+            Identity::Process(key)
+        })
+    }
     pub fn identity(&self, pos: usize) -> Option<Identity> {
         if let Some(r) = self.row(pos) {
-            Some(Identity::Process(r.key))
+            self.process_identity(r.key)
         } else {
             self.display(pos).map(|r| Identity::App(r.search.clone()))
         }
     }
     pub fn find(&self, id: &Identity) -> Option<usize> {
         match id {
-            Identity::Process(k) => self.locate(*k),
+            Identity::Process(k) if k.born != 0 => self.locate(*k),
+            Identity::Unverified(pid, at) if self.snap.as_ref()?.at == *at => {
+                self.locate(Key { pid: *pid, born: 0 })
+            }
+            Identity::Process(_) | Identity::Unverified(..) => None,
             Identity::App(name) => (0..self.order.len()).find(|&i| {
                 self.row(i).is_none() && self.display(i).is_some_and(|r| r.search == *name)
             }),
@@ -462,6 +476,33 @@ mod tests {
         };
         view.rebuild();
         view
+    }
+    #[test]
+    fn missing_creation_time_limits_selection_to_one_snapshot() {
+        for mode in [Mode::List, Mode::Tree, Mode::Apps] {
+            let mut v = make(
+                mode,
+                vec![entry(10, 0, 0, "a.exe"), entry(20, 0, 2, "b.exe")],
+            );
+            let id = v.identity(0).unwrap();
+            let verified = v.identity(1).unwrap();
+            assert_eq!(v.find(&Identity::Process(Key { pid: 10, born: 0 })), None);
+            v.desc = true;
+            v.rebuild();
+            assert_eq!(v.find(&id), Some(1));
+            assert_eq!(v.find(&verified), Some(0));
+            let snap = v.snap.as_mut().unwrap();
+            snap.at += std::time::Duration::from_secs(1);
+            v.rebuild();
+            // Even the same executable name cannot establish continuity.
+            assert_eq!(v.find(&id), None);
+            assert_ne!(v.identity(1), Some(id));
+            assert_eq!(v.find(&verified), Some(0));
+            let next = v.identity(1).unwrap();
+            v.snap.as_mut().unwrap().rows[0].key.born = 3;
+            v.rebuild();
+            assert_eq!(v.find(&next), None);
+        }
     }
     #[test]
     fn file_filters_match_instances_and_keep_context() {

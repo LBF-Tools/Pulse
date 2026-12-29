@@ -7,6 +7,23 @@ simulating a two-second stall. Use Pulse.exe for ordinary monitoring.
 Quick check
   powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Quick
 
+Compare machines using the extracted kit
+  powershell.exe -NoProfile -File .\tools\field-check.ps1 -Display 1
+
+Run the single launch check below first if this is the first use after
+boot. The field check records the Windows build, power plan, privilege,
+memory, process count, session and contrast settings. It runs the native
+and Win32 collector probe, accessibility, visible launches, interactions
+and live CPU sorting. Keep the chosen display unobstructed. Results and
+individual failures stay in a new artifacts\field-* folder each time.
+The probe logs counts and durations without process names or IDs.
+
+Use -Loaded to repeat the timings with controlled load, -Displays for
+monitor moves and -VisibleCost for a ten-minute fixed-rate test. These
+options can be combined. Only use -Displays with two or more monitors.
+Use -Quick for a rehearsal. Review observed CPU, individual errors and
+limits before classifying a result. No setting or power plan is changed.
+
 Optional native UI Automation check from an x64 Visual Studio developer shell
   powershell.exe -NoProfile -File .\tools\accessibility.ps1 -Exe .\Pulse.exe -NativeUIA
 
@@ -68,8 +85,9 @@ Visible full table at one refresh per second
   powershell.exe -NoProfile -File .\tools\visible-cost.ps1 -Exe .\Pulse.exe
 
 Use -Display to choose a monitor as above. Leave the window visible for
-ten minutes. The test checks the unfiltered list, fixed rate and desktop
-pixels after warm-up and at each minute. It measures only the app's CPU.
+ten minutes. The test checks exposure at nine points every second. It
+checks the unfiltered list, fixed rate and desktop pixels after warm-up,
+at each minute and at completion. It measures only the app's CPU.
 
 Startup breakdown with the separate diagnostic executable
   powershell.exe -NoProfile -File .\tools\startup-trace.ps1 -Exe .\diagnostics\Pulse.Trace.exe -Runs 50 -Summary
@@ -101,6 +119,17 @@ must remain absent from both held lists until unlock. The test only
 observes the session. It never locks the desktop or changes power policy.
 Use -TimeoutSeconds to change the observation window. Use -Simulate for
 a five-second fixture check. Only a physical run can verify locked startup.
+
+Observe a normal sleep and wake on a dedicated test desktop
+  powershell.exe -NoProfile -File .\tools\session-check.ps1 -Exe .\Pulse.exe -Sleep
+
+Wait for the prompt, then let Windows sleep or hibernate for at least
+five seconds and return to the unlocked desktop. The observer compares
+Windows interrupt time with active time, verifies the selected Pulse row,
+and checks discovery and removal of a new child. It never requests sleep.
+The default timeout is 30 minutes. A timeout or a standby mode that does
+not advance the sleep clock is incomplete. Add -Simulate for notifications
+to the test window only. Simulation cannot verify a physical transition.
 
 Allow the test windows to run and close themselves. The desktop checks
 open menus, resize windows, create disposable children and simulate a

@@ -931,7 +931,7 @@ impl App {
         let mut old_memory = None;
         let switching = matches!(update, Update::Mode(..));
         let old = match &update {
-            Update::Mode(_, Some(target)) => Some(Identity::Process(*target)),
+            Update::Mode(_, Some(target)) => self.view.process_identity(*target),
             _ => self.selected_id(),
         };
         let top = send(self.list, LVM_GETTOPINDEX, 0, 0) as usize;
@@ -1033,7 +1033,9 @@ impl App {
             }
         }
         if sample && index.is_none() {
-            if let Some(Identity::Process(key)) = &old {
+            if matches!(old, Some(Identity::Unverified(..))) {
+                self.note("Selection cleared. Process creation time unavailable.");
+            } else if let Some(Identity::Process(key)) = &old {
                 let present = self
                     .view
                     .snap

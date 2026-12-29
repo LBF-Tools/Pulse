@@ -422,6 +422,78 @@ public static partial class PulseSmoke {
             " Repeat on an unlocked test desktop.");
     }
 
+    [DllImport("api-ms-win-core-realtime-l1-1-1.dll")] static extern void QueryInterruptTime(out ulong ticks);
+    [DllImport("kernel32")] static extern bool QueryUnbiasedInterruptTime(out ulong ticks);
+    // Bracket the active clock with two interrupt-time reads. A busy test
+    // host, a debugger pause or a clock adjustment cannot by itself confirm
+    // sleep. Compare the lower bound now with the upper bound at startup.
+    static ulong SleepClock(bool upper){
+        ulong before,active,after;
+        QueryInterruptTime(out before);
+        Check(QueryUnbiasedInterruptTime(out active),"active clock unavailable");
+        QueryInterruptTime(out after);
+        ulong wall=upper?after:before;
+        return wall>active?wall-active:0;
+    }
+
+    public static bool ObserveSleep(string exe,string fixture,int timeout,bool simulate){
+        CheckTestDesktop("sleep observation startup");
+        using(var app=new Meter()){
+            app.Open(exe);
+            var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+            string query="pid:"+app.Id;
+            SetText(edit,12,0,query);
+            Wait(()=>Count(list)==1,"missing pre-sleep row");
+            Check(Post(edit,0x100,0x28,1),"select pre-sleep row");
+            Wait(()=>Selected(list)==0,"missing selection before sleep");
+            var baseline=SleepClock(true);
+            var clock=Stopwatch.StartNew();
+            if(simulate){
+                Send(w,0x218,4,0);
+                Thread.Sleep(1250);
+                Send(w,0x218,18,0);
+            }else{
+                Console.WriteLine("Waiting for at least 5 seconds of Windows sleep or hibernation and an unlocked desktop. No power action will be requested.");
+                for(;;){
+                    Thread.Sleep(500);
+                    if(clock.Elapsed.TotalSeconds>=timeout)return false;
+                    Check(app.OwnsWindow(),"fixture exited while waiting for sleep");
+                    ulong now=SleepClock(false);
+                    if(now>=baseline && now-baseline>=50000000 && DesktopLocked()==false){
+                        Console.WriteLine("Windows sleep clock advanced by at least {0:F2} s",(now-baseline)/1e7);
+                        break;
+                    }
+                }
+            }
+            CheckTestDesktop("resume");
+            Check(app.OwnsWindow() && SearchText(edit)==query && Count(list)==1 && Selected(list)==0,
+                "resume changed the selected fixture");
+            using(var child=Process.Start(new ProcessStartInfo(fixture,"alert"){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+            })){
+                try{
+                    Check(FixtureReply(child,"post-resume fixture")=="ready","post-resume child startup");
+                    SetText(edit,12,0,"pid:"+child.Id);
+                    var timer=Stopwatch.StartNew();
+                    Wait(()=>Count(list)==1,"no new process discovered after resume");
+                    Console.WriteLine("New child visible after {0} ms",timer.ElapsedMilliseconds);
+                    Check(Post(edit,0x100,0x28,1),"select post-resume child");
+                    Wait(()=>Selected(list)==0 && IsWindowVisible(GetDlgItem(w,13)) &&
+                        IsWindowEnabled(GetDlgItem(w,13)),"new process not actionable");
+                }finally{
+                    child.StandardInput.Close();
+                    if(!child.WaitForExit(3000))child.Kill();
+                }
+                Wait(()=>Count(list)==0 && Selected(list)<0 && !IsWindowVisible(GetDlgItem(w,13)),
+                    "stale selection or action after child exit");
+            }
+            CheckTestDesktop("sleep observation completion");
+            Console.WriteLine(simulate?"PASS simulated suspend and resume only. Selection, discovery and exit verified.":
+                "PASS observed sleep and resume. Selection, discovery and exit verified.");
+            return true;
+        }
+    }
+
     // Observe an ordinary session lock. Never lock, unlock or inhibit sleep.
     // A timeout or short observation cannot count as a ten-minute pass.
     public static void ObserveLock(string exe,string fixture,int timeout,bool simulate){

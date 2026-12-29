@@ -385,6 +385,72 @@ fn one_hz_native_cost() {
     );
 }
 
+// The system-wide comparison can catch a process allocating and freeing
+// memory inside one bracket. Hold our own pages across each set of reads
+// to check the native offset and units independently of other processes.
+#[test]
+#[ignore = "controlled working set comparison on a Windows desktop"]
+fn held_working_set() {
+    const MIB: u64 = 1024 * 1024;
+    assert!(
+        ram().unwrap().0 >= 512 * MIB,
+        "insufficient available memory"
+    );
+    let pid = std::process::id();
+    let process = open(pid, 0).unwrap();
+    let key = Key {
+        pid,
+        born: times(&process).unwrap().0,
+    };
+    let mut collector = Collector::default();
+    let mut spare = Vec::new();
+    let mut native = || {
+        spare = collector.native(std::mem::take(&mut spare)).unwrap();
+        spare.iter().find(|r| r.key == key).unwrap().memory.unwrap()
+    };
+    let reference = || {
+        let mut m = PROCESS_MEMORY_COUNTERS::default();
+        let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        assert_ne!(
+            unsafe { K32GetProcessMemoryInfo(process.0, &mut m, size) },
+            0
+        );
+        m.WorkingSetSize as u64
+    };
+    for _ in 0..3 {
+        native();
+    }
+    let base = reference();
+    let mut pages = Vec::new();
+    for step in 0..=3 {
+        if step > 0 {
+            let mut chunk = vec![0u8; 4 * MIB as usize];
+            for byte in chunk.iter_mut().step_by(4096) {
+                *byte = step;
+            }
+            pages.push(chunk);
+        }
+        let mut worst = 0;
+        for _ in 0..5 {
+            let before = native();
+            let mid = reference();
+            let after = native();
+            let miss = mid.abs_diff(mid.clamp(before.min(after), before.max(after)));
+            worst = worst.max(miss);
+            assert!(
+                miss <= MIB,
+                "held working set outside bracket by {miss} bytes"
+            );
+        }
+        println!(
+            "{} MiB held | 5 comparisons | largest miss {worst} bytes",
+            step * 4
+        );
+    }
+    assert!(reference() >= base + 8 * MIB, "growth was not resident");
+    black_box(&pages);
+}
+
 // Compare only identities present on both sides of the documented scan.
 // Emit aggregate counts so no process names or PIDs enter the test log.
 #[test]

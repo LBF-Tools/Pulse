@@ -2,6 +2,7 @@
 param(
     [string]$Exe = "$PSScriptRoot\..\target\release\pulse.exe",
     [ValidateRange(10,14400)][int]$TimeoutSeconds = 1800,
+    [switch]$Sleep,
     [switch]$Simulate
 )
 $ErrorActionPreference = 'Stop'
@@ -12,4 +13,10 @@ $fixture = Join-Path $folder.FullName 'PulseSessionFixture.exe'
 Add-Type -Path "$PSScriptRoot\HierarchyFixture.cs" -OutputAssembly $fixture -OutputType ConsoleApplication
 $binary = (Resolve-Path -LiteralPath $Exe).Path
 "Pulse $((Get-Item $binary).VersionInfo.ProductVersion), SHA-256 $((Get-FileHash $binary).Hash)"
-[PulseSmoke]::ObserveLock($binary,$fixture,$TimeoutSeconds,$Simulate.IsPresent)
+if ($Sleep) {
+    if (![PulseSmoke]::ObserveSleep($binary,$fixture,$TimeoutSeconds,$Simulate.IsPresent)) {
+        throw 'INCOMPLETE. No qualifying sleep and unlocked resume observed.'
+    }
+} else {
+    [PulseSmoke]::ObserveLock($binary,$fixture,$TimeoutSeconds,$Simulate.IsPresent)
+}

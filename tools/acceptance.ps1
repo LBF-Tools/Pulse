@@ -117,6 +117,7 @@ try {
         }
         Invoke-PulseDesktopCheck 'recovery' @('-SelfTest')
         Invoke-PulseDesktopCheck 'recovery-report' @('-SelfTest')
+        Invoke-PulseDesktopCheck 'session-check' @('-Sleep','-Simulate')
     }
     if ($Suite -in 'All','Endurance') {
         $seconds = if ($Quick) { '30' } else { '600' }
