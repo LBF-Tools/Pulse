@@ -3,6 +3,7 @@
 [CmdletBinding(DefaultParameterSetName='Report')]
 param(
     [Parameter(ParameterSetName='Report')][string]$Root,
+    [Parameter(ParameterSetName='Report')][switch]$Paired,
     [Parameter(Mandatory,ParameterSetName='Test')][switch]$SelfTest
 )
 $ErrorActionPreference='Stop'
@@ -17,7 +18,7 @@ function Get-TrialMedian($Values) {
     $upper=[Math]::Floor($sorted.Count/2)
     ($sorted[$lower]+$sorted[$upper])/2
 }
-function Get-TrialSummary($Records) {
+function Get-TrialSummary($Records,[switch]$Compare) {
     $seen=@{}
     foreach($r in $Records) {
         foreach($field in 'participant','round','confidence','elapsed_ms') {
@@ -36,6 +37,45 @@ function Get-TrialSummary($Records) {
         $seen[$key]=$true
     }
     $participants=@($Records | ForEach-Object {$_.participant} | Sort-Object -Unique)
+    if ($Compare) {
+        # Match anonymous participants within each task. Missing observations,
+        # unsuccessful responses and time differences have distinct denominators.
+        foreach ($other in $tools[1..3]) {
+            foreach ($task in $tasks) {
+                $matched=0
+                $pulseOnly=0
+                $otherOnly=0
+                $neither=0
+                $delta=@(foreach ($p in $participants) {
+                    $rows=@($Records | Where-Object { $_.participant -eq $p -and $_.task -eq $task })
+                    $a=$rows | Where-Object tool -eq 'Pulse'
+                    $b=$rows | Where-Object tool -eq $other
+                    if (!$a -or !$b) { continue }
+                    $matched++
+                    if ($a.outcome -eq 'completed' -and $b.outcome -eq 'completed') {
+                        [long]$a.elapsed_ms - [long]$b.elapsed_ms
+                    } elseif ($a.outcome -eq 'completed') { $pulseOnly++ }
+                    elseif ($b.outcome -eq 'completed') { $otherOnly++ }
+                    else { $neither++ }
+                })
+                [pscustomobject][ordered]@{
+                    Other=$other
+                    Task=$task
+                    MissingPair=$participants.Count-$matched
+                    Matched=$matched
+                    PulseOnlyCompleted=$pulseOnly
+                    OtherOnlyCompleted=$otherOnly
+                    NeitherCompleted=$neither
+                    BothCompleted=$delta.Count
+                    PulseFaster=@($delta | Where-Object { $_ -lt 0 }).Count
+                    Tied=@($delta | Where-Object { $_ -eq 0 }).Count
+                    OtherFaster=@($delta | Where-Object { $_ -gt 0 }).Count
+                    MedianPulseMinusOtherMs=Get-TrialMedian $delta
+                }
+            }
+        }
+        return
+    }
     foreach($tool in $tools) {
         foreach($task in $tasks) {
             $rows=@($Records | Where-Object {$_.tool -eq $tool -and $_.task -eq $task})
@@ -70,7 +110,17 @@ if ($SelfTest) {
         $cpu.Skipped -ne 1 -or $cpu.Completed -ne 2) {throw 'Recovery aggregation failed'}
     try {Get-TrialSummary ($records+$records) | Out-Null; throw 'Duplicate was accepted'}
     catch {if ($_.Exception.Message -notlike 'Duplicate participant/*') {throw}}
-    'PASS recovery summary, missing rounds, medians and duplicate detection. No observations saved.'
+    $controls=@(foreach($p in 1..4) {
+        [pscustomobject]@{participant=$p;round=@(2,1,3,4)[$p-1];task='CPU';tool='Windows Task Manager';
+            elapsed_ms=@(200,100,150,400)[$p-1];confidence=3;outcome=@('completed','completed','timeout','completed')[$p-1]}
+    })
+    $pairs=@(Get-TrialSummary ($records+$controls) -Compare)
+    $cpu=$pairs[1]
+    if ($pairs.Count -ne 9 -or $cpu.Matched -ne 4 -or $cpu.BothCompleted -ne 2 -or
+        $cpu.NeitherCompleted -ne 1 -or $cpu.OtherOnlyCompleted -ne 1 -or
+        $cpu.MedianPulseMinusOtherMs -ne -50 -or $cpu.PulseFaster -ne 1 -or $cpu.Tied -ne 1 -or
+        $pairs[4].MissingPair -ne 4 -or $null -ne $pairs[4].MedianPulseMinusOtherMs) {throw 'Paired comparison failed'}
+    'PASS recovery summary, paired outcomes, missing rounds, medians and duplicate detection. No observations saved.'
     return
 }
 if (!(Test-Path -LiteralPath $Root -PathType Container)) {throw "Study folder not found: $Root"}
@@ -83,4 +133,4 @@ $records=@(foreach($folder in Get-ChildItem -LiteralPath $Root -Directory -Filte
     }
 })
 if (!$records.Count) {Write-Warning 'No participant trials found. Fixture self-tests are excluded.';return}
-Get-TrialSummary $records
+Get-TrialSummary $records -Compare:$Paired

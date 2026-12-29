@@ -8,6 +8,8 @@ Versions are listed in development order. Each row describes the original local 
 
 The [28 December validation update](artifacts/v0.72.0/20261228/verification.txt) preserves the 0.72.0 executable and original archives. The dated kit and source snapshot add desktop pixel timing, monitor moves, visible cost and collector benchmarks. The [source snapshot](artifacts/v0.72.0/20261228/source.zip) includes the Rust GPU probe.
 
+The [29 December validation update](artifacts/v0.73.0/20261229/verification.txt) retains the original 0.73.0 portable application. The [dated kit](dist/Pulse-0.73.0-checks-20261229-win-x64.zip) includes a new diagnostic executable, CPU-sort checks, a single-launch measurement, selected-row accessibility checks, independent GPU counters and paired recovery summaries.
+
 The original files are kept locally in `artifacts\v<version>\` and are excluded from Git. To check a build in PowerShell, replace the example version with the one you need.
 
 ```powershell

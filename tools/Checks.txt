@@ -7,6 +7,13 @@ simulating a two-second stall. Use Pulse.exe for ordinary monitoring.
 Quick check
   powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Quick
 
+Optional native UI Automation check from an x64 Visual Studio developer shell
+  powershell.exe -NoProfile -File .\tools\accessibility.ps1 -Exe .\Pulse.exe -NativeUIA
+
+Only this optional check requires MSVC and the Windows SDK. The standard
+desktop suite uses Microsoft Active Accessibility. Both inspect a selected
+test row, including its PID. Verify spoken output with Narrator separately.
+
 Full desktop and ten-minute resource checks
   powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt
 
@@ -22,6 +29,14 @@ load stops after the timing checks or four minutes, whichever comes first.
 Timing observes the existing workload. Both report the measured mean and
 the number of half-second intervals within 75-85%. Use one processor
 group with at most 64 logical processors for these two suites.
+
+Single observation after a normal reboot
+  powershell.exe -NoProfile -File .\tools\first-launch.ps1 -Exe .\Pulse.exe
+
+Run this before opening or inspecting Pulse. It performs one launch,
+without warm-up, and hashes the executable afterward. Record any other
+launches since boot. A single observation cannot establish a percentile
+or prove the file cache was cold. This script never restarts Windows.
 
 Visible desktop timing and monitor moves (separate runs)
   powershell.exe -NoProfile -File .\tools\frame-timing.ps1 -Exe .\Pulse.exe
@@ -39,6 +54,16 @@ The display check moves and restores a disposable window across at least
 two monitors. Only runs with distinct DPI values test a scale change.
 Neither test changes Windows settings. Keep failures in the trial log.
 
+Live CPU sorting and selection across snapshots
+  powershell.exe -NoProfile -File .\tools\frame-timing.ps1 -Exe .\Pulse.exe -CpuSort
+
+Run again with -Loaded using the same display. A busy test host supplies
+the target PID. Pulse must retain it through scrolling, filtering, CPU
+sorting and fresh samples. Use -PaintOnly without -Display on a covered
+desktop to measure Win32 paint separately. When a display is specified,
+the fixture is placed there once without activation. It releases topmost
+status before checking pixels and stops if another window covers the test.
+
 Visible full table at one refresh per second
   powershell.exe -NoProfile -File .\tools\visible-cost.ps1 -Exe .\Pulse.exe
 
@@ -48,6 +73,17 @@ pixels after warm-up and at each minute. It measures only the app's CPU.
 
 Startup breakdown with the separate diagnostic executable
   powershell.exe -NoProfile -File .\tools\startup-trace.ps1 -Exe .\diagnostics\Pulse.Trace.exe -Runs 50 -Summary
+
+Omit -Summary for individual microsecond offsets. The nested timings
+overlap. Do not sum the query, enumeration and total scan durations.
+
+Independent GPU counter coverage
+  powershell.exe -NoProfile -File .\tools\gpu-counters.ps1 -Exe .\Pulse.exe -PulseId 1234
+
+Use the actual PID of your open Pulse test instance. This check needs
+the English GPU Engine and GPU Process Memory performance counters. A
+temporary Direct3D 11 control must produce advancing engine readings.
+Absent Pulse instances mean unknown GPU usage. No other PID is logged.
 
 Ten-minute watchlist check with eight disposable children
   powershell.exe -NoProfile -File .\tools\watchlist.ps1 -Exe .\Pulse.exe -Seconds 600
@@ -137,5 +173,10 @@ one result in the study but no observation for that tool and task.
 CompletedMedianMs includes only successful trials. ConfidenceMedian
 includes all recorded responses. The report rejects duplicate trials.
 Use -SelfTest to check the calculations without writing participant data.
+
+Add -Paired to compare the same participants on the same task. Only
+trials completed with both tools enter MedianPulseMinusOtherMs. Negative
+values favor Pulse. Review missing pairs, one-sided completions and the
+unpaired error counts before interpreting the median.
 
 This local development build and the scripts are unsigned.

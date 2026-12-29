@@ -4,7 +4,7 @@ The current local development package is **0.73.0** for Windows 11 x64. Open the
 
 ## Start here
 
-- [README](README.md) covers controls, keyboard shortcuts, the build procedure, release notes, measurements and test limitations. See [the current 0.73 results](README.md#fixed-refresh-timing-in-073).
+- [README](README.md) covers controls, keyboard shortcuts, the build procedure, release notes, measurements and test limitations. See the [29 December results](README.md#acceptance-follow-up-on-29-december-2026).
 - [Research and evaluation protocol](research.html) contains the original comparison with Windows Task Manager, Argus and other tools. Open it in a browser to read the test plan and sources.
 - [Release records](RELEASES.md) lists the evidence for each version, including executable sizes and SHA-256 digests. Source snapshots begin at 0.44.0.
 - [Quick start](tools/QuickStart.txt) and [validation instructions](tools/Checks.txt) travel with their respective Windows packages.
@@ -44,6 +44,24 @@ The longer Churn suite is opt-in. On a dedicated test desktop, run `-Suite Timin
 - Ctrl+P pins a process instance. Ctrl+Shift+Enter watches up to eight pins. An idle watchlist tracks a fixed set of processes. Its cost cannot stand in for system-wide discovery.
 
 The native Rust code is organized under [src](src). Begin with [main.rs](src/main.rs), [collection](src/collect), [model](src/model), [workers](src/workers), [actions](src/actions), [watching](src/watch) and [UI](src/ui). Reproduction scripts and the collection benchmark live under [tools](tools).
+
+## Original plan status
+
+The [development sequence](research.html#next) ends with a decision about expanding Pulse. The native list, both collectors, identity checks, safe close and confirmed termination are implemented. The [acceptance protocol](research.html#tests) also requires external measurements and a human comparison. Keep the expansion decision open until those results and the fixed-rate CPU target are available.
+
+| Target | Current evidence | Remaining gap |
+| --- | --- | --- |
+| Searchable list | [Typed search on 0.73](README.md#warm-launches-and-live-interactions) reached p95 of 140.46 ms at 15.3% CPU and 205.83 ms under load. | Verify idle and first launch immediately after boot. The [one-shot result](artifacts/v0.73.0/20261229/first.txt) lacked a desktop match and a verified launch history. |
+| First useful CPU reading | A known busy PID appeared with positive CPU at p95 of 271.71 ms in the [ordinary run](artifacts/v0.73.0/20261229/frames-ordinary.txt) and 352.63 ms [under load](artifacts/v0.73.0/20261229/frames-loaded-repeat.txt). | Repeat at idle and across the other system configurations. |
+| Filter, select and sort | [CPU sorting](README.md#keeping-a-busy-process-selected) retained the busy process in 200 of 200 trials including 100 under load. | Confirm idle and loaded comparisons with the other tools using the same display and permissions. |
+| Fixed 1 Hz table | [Ten minutes](artifacts/v0.73.0/20261229/gpu.txt) averaged 13.46 CPU ms/s with 3.95 MiB private. The [1 Hz comparison](README.md#collector-coverage-at-one-second) measured both collection paths. | CPU exceeds 5 ms/s. A [covered window](artifacts/v0.73.0/20261229/visible-kit.txt) prevented continuous visibility evidence. Per-process GPU counters remain unavailable. |
+| Minimized, locked and endurance | [Minimized](artifacts/v0.73.0/endurance.txt) and [locked startup](artifacts/v0.73.0/locked.txt) met the resource limit. [Strict churn](artifacts/v0.73.0/strict-long.txt) passed 240 lifetimes in two uninterrupted hours. [Resumed churn](artifacts/v0.73.0/churn-repeat.txt) passed after two real RDP disconnects. | Physical sleep and wake, and a live move between monitors with different DPI. Simulated events and separate 96 and 120 DPI sessions cover only part of this. |
+| Distribution | [Portable release](artifacts/v0.73.0/packages-final.txt) is 1,020,203 bytes unpacked and 510,303 bytes compressed, within 3 MiB. | Unsigned. Verify on a separate clean Windows install. |
+| Correctness and recovery | [Model checks](artifacts/v0.73.0/20261229/model-final.txt) passed. The [native accessibility probe](artifacts/v0.73.0/20261229/uia-integrated.txt) verified the selected name and PID with both Windows accessibility interfaces. | Narrator speech, genuine high-contrast settings, and measured recovery by six to eight participants. |
+
+Use the [dated kit](dist/Pulse-0.73.0-checks-20261229-win-x64.zip) on the proposed four-core, 8 GB laptop and a newer Windows build. The current [basic query probe](artifacts/v0.73.0/20261229/basic-support.txt) returned an unsupported information class. Use an isolated test machine for disk contention and low-memory trials. Keep system-wide WPR/WPA profiling separate from timed tests and keep traces private.
+
+The [study harness](tools/recovery.ps1) counterbalances Pulse, Windows Task Manager, FastTask and Argus. Check `tools/recovery-report.ps1` for errors and incomplete trials. Add `-Paired` for within-person outcomes and median completion-time differences. No participant observations were available on 29 December. The fixture checks cannot support a claim that one product is faster for people.
 
 ## Current validation at 0.73.0
 

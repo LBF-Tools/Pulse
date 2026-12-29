@@ -35,15 +35,22 @@ public static partial class PulseSmoke {
         var area=bounds[display-1];
         var target=monitors[display-1];
         Console.WriteLine("Display {0} | {1} x {2} | launch times include repositioning when needed",display,area.Width,area.Height);
+        IntPtr placed=IntPtr.Zero;
         return (list,edit)=>{
             var w=GetAncestor(list,2);
             Check(w!=IntPtr.Zero,"missing fixture window");
-            if(MonitorFromWindow(w,0)!=target){
+            if(w!=placed || MonitorFromWindow(w,0)!=target){
                 Rectangle frame;
                 Check(GetWindowRect(w,out frame),"fixture bounds");
                 int x=area.X+Math.Max(0,(area.Width-(frame.Width-frame.X))/2);
                 int y=area.Y+Math.Max(0,(area.Height-(frame.Height-frame.Y))/2);
-                Check(SetWindowPos(w,IntPtr.Zero,x,y,0,0,0x15),"move frame fixture");
+                // Place the fixture once on the explicitly chosen test display.
+                // Release HWND_TOPMOST before reading pixels. Never activate
+                // the window or lift it again if the user covers the test.
+                Check(w!=placed,"fixture moved off the requested display");
+                Check(SetWindowPos(w,new IntPtr(-1),x,y,0,0,0x11),"place frame fixture");
+                Check(SetWindowPos(w,new IntPtr(-2),0,0,0,0,0x13),"release frame fixture");
+                placed=w;
                 Check(MonitorFromWindow(w,0)==target,"fixture did not reach requested display");
             }
             CheckFrame(list,edit);
@@ -138,6 +145,109 @@ public static partial class PulseSmoke {
         int n=values.Length;
         Console.WriteLine("{0} | n={1} | median {2:F2} ms | p95 {3:F2} ms | max {4:F2} ms",label,n,
             (values[(n-1)/2]+values[n/2])/2,values[(int)Math.Ceiling(n*.95)-1],values[n-1]);
+    }
+
+    // Keep an identifiable row busy while live snapshots can change its
+    // rank. Restrict each selection to the test host, then verify the same
+    // instance survives removal of the filter, scrolling and CPU sorting.
+    public static void CpuSortTiming(string exe,int samples,int display,bool paintOnly){
+        var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            CheckTestDesktop("CPU sort start");
+            Action<IntPtr,IntPtr> probe=paintOnly?null:FrameProbe(display);
+            using(var app=new Meter())
+            using(var host=Process.GetCurrentProcess())
+            using(var stop=new ManualResetEventSlim(false)){
+                app.Open(exe);
+                var w=app.Window;var edit=GetDlgItem(w,10);var list=GetDlgItem(w,11);
+                var head=Send(list,0x101f,0,0);
+                string query="pid:"+host.Id;
+                var spin=new Thread(()=>{
+                    var limit=Stopwatch.StartNew();
+                    while(!stop.IsSet && limit.Elapsed.TotalSeconds<230)Thread.SpinWait(2500);
+                });
+                spin.IsBackground=true;
+                spin.Start();
+                try{
+                    SetText(edit,12,0,query+" cpu>0%");
+                    Wait(()=>Count(list)==1,"busy test host missing");
+                    Action<string> filter=q=>Check(SetText(edit,12,0,q)!=IntPtr.Zero,"CPU filter");
+                    Action<bool> paint=withEdit=>{
+                        Check(RedrawWindow(w,IntPtr.Zero,IntPtr.Zero,0x180),"finish CPU interaction paint");
+                        Send(w,0,0,0);
+                        if(probe!=null)probe(list,withEdit?edit:IntPtr.Zero);
+                    };
+                    int column=Send(list,0x101d,0,0).ToInt32()+Send(list,0x101d,1,0).ToInt32();
+                    Check(head!=IntPtr.Zero && column>0 && Send(list,0x101d,2,0).ToInt32()>20,"missing CPU column");
+                    int pt=(10<<16)|(column+12);
+                    Action sort=()=>{Send(head,0x201,1,pt);Send(head,0x202,0,pt);paint(false);};
+                    var filters=new double[samples];var selects=new double[samples];var sorts=new double[samples];
+                    int moved=0,previous=-1;
+                    for(int i=-2;i<samples;i++){
+                        CheckTestDesktop("CPU sorting");
+                        Check(spin.IsAlive&&app.OwnsWindow(),"CPU fixture expired");
+                        filter("pid:4294967295");
+                        filter("");
+                        Check(Count(list)>20&&Selected(list)<0,"clear previous CPU selection");
+                        Send(list,0x1013,Count(list)/2,0);
+                        Check(Send(list,0x1027,0,0).ToInt32()>0,"scroll before filtering");
+                        paint(false);
+                        var t=Stopwatch.StartNew();
+                        filter(query);
+                        Check(Count(list)==1 && Selected(list)<0 && SearchText(edit)==query,"exact host filter");
+                        paint(true);
+                        double filtered=t.Elapsed.TotalMilliseconds;
+                        t.Restart();
+                        FirstUse(w,edit,0x28,()=>Selected(list)==0 && IsWindowVisible(GetDlgItem(w,13)),exe);
+                        if(probe!=null)probe(list,IntPtr.Zero);
+                        double selected=t.Elapsed.TotalMilliseconds;
+                        filter("");
+                        Check(Selected(list)>=0 && Count(list)>20,"selected host missing after clear");
+                        Send(list,0x1013,Count(list)-1,0);
+                        paint(false);
+                        t.Restart();
+                        sort();
+                        double sorted=t.Elapsed.TotalMilliseconds;
+                        int rank=Selected(list);
+                        Check(rank>=0,"CPU sort lost selection");
+                        if(previous>=0 && Math.Abs(rank-previous)>Count(list)/4)moved++;
+                        previous=rank;
+                        // Leave several selected rows across real sampling
+                        // deadlines. Waiting is outside the input timings.
+                        if(i>=0 && i%25==0)Thread.Sleep(1100);
+                        filter(query+" cpu>0%");
+                        Check(Count(list)==1&&Selected(list)==0&&IsWindowVisible(GetDlgItem(w,13)),
+                            "wrong or missing busy host after CPU sort at sample "+i);
+                        if(i>=0){filters[i]=filtered;selects[i]=selected;sorts[i]=sorted;}
+                    }
+                    Check(moved>0,"CPU header never moved the busy host between ends of the table");
+                    CheckTestDesktop("CPU sort end");
+                    ReportFrames("Exact PID filter after scroll",filters);
+                    ReportFrames("Select test host",selects);
+                    ReportFrames("CPU sort with live selection",sorts);
+                    Console.WriteLine("PASS {0} verified selections, {1} large rank changes including warm-up",samples,moved);
+                }finally{stop.Set();spin.Join();}
+            }
+        }finally{SetThreadDpiAwarenessContext(old);}
+    }
+
+    // Exactly one launch. Preserve Win32 timings even if an overlay obscures
+    // the desktop. Do not warm the executable or discard a first observation.
+    public static void FirstLaunch(string exe,int display){
+        var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            CheckTestDesktop("first launch");
+            var probe=FrameProbe(display);
+            Exception failure=null;
+            var times=MeasureStartup(exe,true,false,(list,edit)=>{
+                try{probe(list,edit);}catch(Exception e){failure=e;}
+            });
+            Console.WriteLine("Process start {0:F2} ms | window {1:F2} ms | populated list {2:F2} ms | filtered paint {3:F2} ms",
+                times[2],times[3],times[0],times[4]);
+            if(failure!=null)throw new Exception("No verified desktop frame: "+failure.Message);
+            CheckTestDesktop("first launch completion");
+            Console.WriteLine("Typed search through desktop match {0:F2} ms | n=1",times[1]);
+        }finally{SetThreadDpiAwarenessContext(old);}
     }
 
     public static void FrameTiming(string exe,int runs,int samples,int display){

@@ -1,5 +1,18 @@
-param([string]$Exe = "$PSScriptRoot\..\target\release\pulse.exe")
+param(
+    [string]$Exe = "$PSScriptRoot\..\target\release\pulse.exe",
+    [switch]$NativeUIA
+)
 $ErrorActionPreference='Stop'
+if ($NativeUIA) {
+    $compiler=(Get-Command cl.exe -CommandType Application | Select-Object -First 1).Source
+    $dir=[IO.Directory]::CreateDirectory("$PSScriptRoot\..\artifacts\uia-$([guid]::NewGuid().ToString('N'))")
+    $probe=Join-Path $dir.FullName 'SelectionProbe.exe'
+    Push-Location $dir.FullName
+    try {
+        & $compiler /nologo /EHsc /std:c++17 /O2 "$PSScriptRoot\SelectionProbe.cpp" user32.lib ole32.lib oleaut32.lib
+        if ($LASTEXITCODE -or !(Test-Path -LiteralPath $probe)) { throw 'Unable to build selection probe.' }
+    } finally { Pop-Location }
+}
 Add-Type -AssemblyName Accessibility
 Add-Type -ReferencedAssemblies Accessibility -TypeDefinition @"
 using Accessibility;
@@ -14,6 +27,22 @@ public class AccessiblePulse {
     return Send(list,0x100c,-1,2).ToInt32()==0 && Send(list,0x100c,-1,1).ToInt32()==0
         && IsWindowVisible(GetDlgItem(window,13)) && GetAsyncKeyState(0x10)>=0
         && GetAsyncKeyState(0x11)>=0 && GetAsyncKeyState(0x12)>=0;
+ }
+ // Test the row exposed to assistive technology independently of the
+ // list-view messages used to drive selection. Do not log other rows.
+ public static void CheckSelection(IntPtr list,int pid,string name) {
+    Guid g=typeof(IAccessible).GUID; IAccessible a;
+    int hr=AccessibleObjectFromWindow(list,0xfffffffc,ref g,out a);
+    if(hr!=0)Marshal.ThrowExceptionForHR(hr);
+    var child=a.accSelection;
+    if(!(child is int)||(int)child<=0||Convert.ToInt32(a.get_accRole(child))!=34||
+       (Convert.ToInt32(a.get_accState(child))&2)==0||
+       !String.Equals(a.get_accName(child),name,StringComparison.OrdinalIgnoreCase))
+        throw new Exception("The selected process is missing from the accessible list.");
+    var text=a.get_accDescription(child)??String.Empty;
+    if(!text.StartsWith("PID: "+pid+",",StringComparison.Ordinal)||
+       !text.Contains("CPU: ")||!text.Contains("Working set: ")||!text.Contains("Threads: "))
+        throw new Exception("The accessible row is missing the expected PID or counter labels.");
  }
  [DllImport("user32.dll",EntryPoint="SendMessageW")] public static extern IntPtr Send(IntPtr w,int msg,int a,int b);
  [DllImport("user32.dll",EntryPoint="PostMessageW")] public static extern bool Post(IntPtr w,int msg,int a,int b);
@@ -83,6 +112,12 @@ try {
     while (![AccessiblePulse]::SelectionReady($w,$list)) {
         if ($clock.ElapsedMilliseconds -gt 5000) { throw 'Fixture did not gain selection, row focus and actions with modifiers released' }
         Start-Sleep -Milliseconds 20
+    }
+    [AccessiblePulse]::CheckSelection($list,$p.Id,[IO.Path]::GetFileName($runner.FileName))
+    'PASS Microsoft Active Accessibility selected row, process name, exact PID and counter labels.'
+    if ($NativeUIA) {
+        & $probe $p.Id ([IO.Path]::GetFileName($runner.FileName))
+        if ($LASTEXITCODE) { throw "Native UI Automation selection check failed with code $LASTEXITCODE." }
     }
     if (![AccessiblePulse]::Post($list,0x100,13,0x001c0001)) { throw 'Could not post Enter to the process table' }
     $clock.Restart()

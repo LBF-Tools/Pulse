@@ -240,6 +240,96 @@ fn thread_time() -> u64 {
     filetime(k) + filetime(u)
 }
 
+// Run each adapter in its own test process. Compare identical full scans,
+// including system readings and deltas. Keep resource probes out of the
+// collector's thread CPU and wall-clock measurements as far as practical.
+fn fixed_rate_profile(compatibility: bool) {
+    fn resources() -> (usize, u32) {
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+        let mut handles = 0;
+        unsafe {
+            let this = GetCurrentProcess();
+            assert_ne!(GetProcessHandleCount(this, &mut handles), 0);
+            assert_ne!(
+                K32GetProcessMemoryInfo(
+                    this,
+                    std::ptr::from_mut(&mut counters).cast(),
+                    size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+                ),
+                0
+            );
+        }
+        (counters.PrivateUsage, handles)
+    }
+
+    let adapter = if compatibility { "Win32" } else { "native" };
+    let mut collector = Collector::default();
+    if compatibility {
+        collector.mode = Source::Compatibility;
+    }
+    let mut spare = collector.sample(Vec::new()).unwrap().rows;
+    let mut durations = Vec::with_capacity(120);
+    let mut rows = 0;
+    let mut known = 0;
+    let mut metrics = 0;
+    let baseline = resources();
+    let mut peak = baseline;
+    let cpu = thread_time();
+    let start = Instant::now();
+    for tick in 1..=120 {
+        let due = start + Duration::from_secs(tick);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        assert!(due.elapsed() < Duration::from_secs(1), "missed tick {tick}");
+        let before = Instant::now();
+        let snapshot = collector.sample(spare).expect("collector failed");
+        durations.push(before.elapsed());
+        assert_eq!(snapshot.fallback, compatibility, "collector changed");
+        spare = snapshot.rows;
+        let mut own = false;
+        for r in &spare {
+            rows += 1;
+            known += usize::from(r.key.born != 0);
+            if r.key.born != 0 && r.cpu.is_some() && r.memory.is_some() {
+                metrics += 1;
+                own |= r.key.pid == std::process::id();
+            }
+        }
+        assert!(own, "missing own CPU or working set at tick {tick}");
+        let (bytes, handles) = resources();
+        peak.0 = peak.0.max(bytes);
+        peak.1 = peak.1.max(handles);
+    }
+    let cost = thread_time() - cpu;
+    let seconds = start.elapsed().as_secs_f64();
+    let end = resources();
+    durations.sort_unstable();
+    let ms = |d: Duration| d.as_secs_f64() * 1000.;
+    println!("{adapter} | 120 scans in {seconds:.3} s | {rows} rows | {known} verified | {metrics} with CPU and working set");
+    println!(
+        "Thread CPU {:.3} ms/s including checks | scan wall ms p50 {:.3} p95 {:.3} max {:.3}",
+        cost as f64 / 10000. / seconds,
+        ms(durations[59] + durations[60]) / 2.,
+        ms(durations[113]),
+        ms(durations[119])
+    );
+    println!(
+        "Host private bytes start/peak/end {}/{}/{} | handles {}/{}/{}",
+        baseline.0, peak.0, end.0, baseline.1, peak.1, end.1
+    );
+}
+
+#[test]
+#[ignore = "two minutes of isolated 1 Hz native collection"]
+fn fixed_rate_native() {
+    fixed_rate_profile(false);
+}
+
+#[test]
+#[ignore = "two minutes of isolated 1 Hz Win32 collection"]
+fn fixed_rate_win32() {
+    fixed_rate_profile(true);
+}
+
 // Use the real cadence as a complement to compare_collectors' hot loop.
 // Measure CPU continuously. Taking GetThreadTimes deltas around each short
 // query loses accounting updates that land after the end of that interval.

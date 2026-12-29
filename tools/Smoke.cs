@@ -99,8 +99,11 @@ public static partial class PulseSmoke {
     static void Inspect(IntPtr w){
         var list=GetDlgItem(w,11);
         Wait(()=>Selected(list)>=0&&IsWindowVisible(GetDlgItem(w,13))&&MenuClosed(w),"select process and finish menu");
-        Check(Post(list,0x100,13,0x001c0001),"post Details key");
-        try { Wait(()=>IsWindowVisible(GetDlgItem(w,14)),"open details via Enter"); }
+        // This is setup for layout and process tests. A user holding Ctrl
+        // changes Enter to Watch. Drive the Details command directly here.
+        // The accessibility and first-use checks still exercise Enter.
+        Check(Post(w,0x111,14,0),"post Details command");
+        try { Wait(()=>IsWindowVisible(GetDlgItem(w,14)),"open details for selected process"); }
         catch {
             Console.WriteLine("Details timeout | rows {0}, selected {1}, actions {2}, menu closed {3}, enabled {4}",
                 Count(list),Selected(list),IsWindowVisible(GetDlgItem(w,13)),MenuClosed(w),IsWindowEnabled(w));
@@ -2530,9 +2533,11 @@ public static partial class PulseSmoke {
                         Wait(()=>Count(list)==1,"one process");
                         Send(w,0x111,22,0);
                         Thread.Sleep(1250);
-                        Post(GetDlgItem(w,36),0xf5,0,0);
-                        Wait(()=>ProcessMenu(w)!=IntPtr.Zero,"open filters");
-                        Post(w,0x102,'n',1);
+                        Check(Post(GetDlgItem(w,36),0xf5,0,0),"post filter button");
+                        IntPtr filters=IntPtr.Zero;
+                        Wait(()=>(filters=ProcessMenu(w))!=IntPtr.Zero,"open filters");
+                        AwaitPopup(w,filters,"Not responding filter menu");
+                        Check(Post(w,0x102,'n',1),"post Not responding accelerator");
                         Wait(()=>SearchText(edit)=="is:hung","Not responding preset");
                         SetText(edit,12,0,filter+" is:hung");
                         Wait(()=>Count(list)==0,"responsive application");

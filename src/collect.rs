@@ -260,7 +260,9 @@ impl Batch {
         if first {
             grow(&mut self.words, INITIAL).ok_or(Failure::Unavailable)?;
         }
+        checkpoint!("query_start");
         let data = query(&mut self.words).ok_or(Failure::Unavailable)?;
+        checkpoint!("query_end");
         let used = data.len();
         let rows = parse_records(data, key, spare, self.io).ok_or(Failure::InvalidLayout)?;
         // Only resize after parsing. Embedded name offsets are relative
@@ -446,8 +448,10 @@ impl Collector {
         } else {
             documented_rows(self.io)?
         };
+        checkpoint!("enumerated");
         let at = Instant::now();
         let cpu = self.deltas.update(&mut rows, at, system.cores, system.cpu);
+        checkpoint!("deltas");
         Some(Snapshot {
             rows,
             cpu,

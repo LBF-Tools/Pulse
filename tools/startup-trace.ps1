@@ -66,7 +66,7 @@ try {
             foreach ($required in 'entry','window','nav_ready','columns','visuals','layout','scan','scanned','paint') {
                 if (!$times.ContainsKey($required)) { throw "Missing $required in $image trace. Rebuild with startup-trace." }
             }
-            $samples[$image] += [pscustomobject][ordered]@{
+            $stages = [ordered]@{
                 'Launch to main' = $times.entry
                 'Main to window' = $times.window
                 'Create controls' = $times.nav_ready - $times.window
@@ -79,6 +79,23 @@ try {
                 'Main to populated paint' = $times.paint
                 'Launch to populated paint' = $times.entry + $times.paint
             }
+            # Old diagnostic executables lack these markers. Keep missing
+            # stages out of their summaries rather than treating them as zero.
+            foreach ($pair in @(
+                @('Enumeration and parsing','scan','enumerated'),
+                @('Native process query','query_start','query_end'),
+                @('Counter deltas','enumerated','deltas'),
+                @('Publish snapshot','publish_start','published'),
+                @('Sort rows','sort_start','sorted'),
+                @('Populated list draw','paint_start','paint')
+            )) {
+                if ($times.ContainsKey($pair[1]) -and $times.ContainsKey($pair[2])) {
+                    $duration = $times[$pair[2]] - $times[$pair[1]]
+                    if ($duration -lt 0) { throw "Out-of-order trace for $($pair[0])" }
+                    $stages[$pair[0]] = $duration
+                }
+            }
+            $samples[$image] += [pscustomobject]$stages
         }
         [array]::Reverse($paths)
     }
@@ -86,10 +103,11 @@ try {
         foreach ($image in $samples.Keys | Sort-Object) {
             "$image | $Runs launches | elapsed ms"
             foreach ($name in $samples[$image][0].PSObject.Properties.Name) {
-                $values = @($samples[$image] | ForEach-Object { $_.$name } | Sort-Object)
+                $values = @($samples[$image] | Where-Object { $null -ne $_.$name } | ForEach-Object { $_.$name } | Sort-Object)
+                if ($values.Count -ne $Runs) { "$name incomplete ($($values.Count)/$Runs)"; continue }
                 $mid = ($values[[math]::Floor(($Runs-1)/2)] + $values[[math]::Floor($Runs/2)]) / 2000.0
                 $p95 = $values[[math]::Ceiling(.95*$Runs)-1] / 1000.0
-                "{0,-35} median {1,8:F2}   p95 {2,8:F2}" -f $name,$mid,$p95
+                "{0,-35} median {1,8:F3}   p95 {2,8:F3}   max {3,8:F3}" -f $name,$mid,$p95,($values[-1]/1000.0)
             }
         }
     }

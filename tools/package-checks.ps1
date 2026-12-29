@@ -1,30 +1,36 @@
 # Self-contained Windows desktop validation kit, kept out of the app ZIP.
+param([ValidatePattern('^[0-9]{8}$')][string]$Supplement)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
-    & "$PSScriptRoot\package.ps1"
+    if (!$Supplement) { & "$PSScriptRoot\package.ps1" }
     cargo build --offline --release --locked --features startup-trace --target-dir target/trace
     if ($LASTEXITCODE) { throw 'Diagnostic build failed' }
     $version = (Get-Item 'dist\Pulse.exe').VersionInfo.ProductVersion
     $trace = Get-Item 'target\trace\release\pulse.exe'
     if ($trace.VersionInfo.ProductVersion -ne $version) { throw 'Diagnostic version mismatch' }
     $app = (Resolve-Path "dist\Pulse-$version-win-x64.zip").Path
-    $kit = Join-Path $PWD "dist\Pulse-$version-checks-win-x64.zip"
+    $suffix = if ($Supplement) { "-$Supplement" } else { '' }
+    $kit = Join-Path $PWD "dist\Pulse-$version-checks$suffix-win-x64.zip"
     $stage = Join-Path $PWD "artifacts\checks-$([guid]::NewGuid().ToString('N'))"
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($app,$stage)
+    if ((Get-FileHash "$stage\Pulse.exe").Hash -ne (Get-FileHash 'dist\Pulse.exe').Hash) {
+        throw 'Portable archive differs from the release executable.'
+    }
     $diagnostics = [IO.Directory]::CreateDirectory((Join-Path $stage 'diagnostics'))
     Copy-Item -LiteralPath $trace.FullName -Destination (Join-Path $diagnostics.FullName 'Pulse.Trace.exe')
     $scripts = [IO.Directory]::CreateDirectory((Join-Path $stage 'tools'))
     foreach ($name in 'acceptance','startup','launch-filter','interactions','startup-layout','smoke','resize',
              'menus','navigation','accessibility','watchlist','sampling','manual','identity','windows','responsiveness',
              'spikes','exits','tray','endurance','churn','session-check','recovery','recovery-report',
-             'frame-timing','display-moves','startup-trace','visible-cost') {
+             'frame-timing','display-moves','startup-trace','visible-cost','first-launch','gpu-counters') {
         Copy-Item -LiteralPath "tools\$name.ps1" -Destination $scripts.FullName
     }
-    foreach ($name in 'Smoke','HierarchyFixture','TreeFixture','HungFixture','WindowFixture','RecoveryFixture','TimingLoad','FrameTiming') {
+    foreach ($name in 'Smoke','HierarchyFixture','TreeFixture','HungFixture','WindowFixture','RecoveryFixture','TimingLoad','FrameTiming','ActivityFixture') {
         Copy-Item -LiteralPath "tools\$name.cs" -Destination $scripts.FullName
     }
+    Copy-Item -LiteralPath 'tools\SelectionProbe.cpp' -Destination $scripts.FullName
     Copy-Item -LiteralPath 'tools\Checks.txt' -Destination $stage
     $archive = "$stage.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($stage,$archive)

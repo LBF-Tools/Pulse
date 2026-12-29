@@ -426,9 +426,9 @@ impl Workers {
                     adaptive.wake(start);
                     between.clear();
                 }
-                let notify = write
-                    .lock()
-                    .unwrap()
+                checkpoint!("publish_start");
+                let mut slot = write.lock().unwrap();
+                let notify = slot
                     .replace(Sample {
                         manual: pace.holds_rows(),
                         started: start,
@@ -438,6 +438,8 @@ impl Workers {
                         auto_seconds: adaptive.seconds,
                     })
                     .is_none();
+                checkpoint!("published");
+                drop(slot);
                 // Before attach, leave the first sample in the slot. The UI
                 // consumes it after attaching, before showing the window.
                 if notify {

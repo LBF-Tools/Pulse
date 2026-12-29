@@ -749,7 +749,7 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-For a PC without Rust, extract the [validation kit](dist/Pulse-0.73.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`.
+For a PC without Rust, extract the [updated validation kit](dist/Pulse-0.73.0-checks-20261229-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`. To preserve the existing portable release and create a dated kit, add `-Supplement 20261229`.
 
 Timing and Loaded use aggregate Windows counters on systems with up to 64 logical processors in one group. Check the observed mean and fraction of half-second intervals within 75–85% before interpreting a loaded run. Loaded is opt-in. The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
 
@@ -795,6 +795,58 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Acceptance follow-up on 29 December 2026
+
+[Original protocol](research.html#tests) · [Current checklist](DEVELOPMENT.md#original-plan-status) · [Updated tests](dist/Pulse-0.73.0-checks-20261229-win-x64.zip) · [Verification](artifacts/v0.73.0/20261229/verification.txt) · [Source](artifacts/v0.73.0/20261229/source.zip)
+
+The test kit retains the original 0.73.0 release executable. The [updated diagnostic build](tools/startup-trace.ps1) times the system query, enumeration, deltas, publication, sorting and list drawing separately. Across [50 diagnostic launches](artifacts/v0.73.0/20261229/trace-final.txt), the median native query took 6.068 ms, counter deltas 0.043 ms, sorting 0.036 ms and list drawing 1.876 ms. Median publication time was below the one-microsecond reporting resolution. Launch through populated paint reached 390.019 ms at p95. The stages overlap.
+
+The [first observation](artifacts/v0.73.0/20261229/first.txt) came more than two hours after Windows boot. The list populated in 85.76 ms and the filter painted in 100.23 ms. The search box was covered during pixel verification. Prior launches and file cache state were unknown. The [single-launch script](tools/first-launch.ps1) performs no warm-up and reads the executable digest after the measurement.
+
+The [final desktop suite](artifacts/v0.73.0/20261229/desktop-checked.txt) passed 21 checks, including 1,120 live resize comparisons. The [first suite](artifacts/v0.73.0/20261229/desktop-final.txt) timed out opening the Not responding preset. The harness now waits for the menu to track input. The [second suite](artifacts/v0.73.0/20261229/desktop-repeat.txt) timed out opening Details in three setups. Those setups now use the Details command directly. The accessibility check continues to send Enter from the list. The logs do not establish which events caused the original timeouts.
+
+### Warm launches and live interactions
+
+The table gives p95 milliseconds through a matching desktop frame on display 2. Each condition used 50 fresh launches for typed search, 50 for the first positive CPU reading on a known busy PID and 100 trials per live action. Measurements include window placement when needed, capture and comparison. The logs include individual times, medians and maxima.
+
+| Workload | Typed search | Busy PID | Filter | Select | Reverse PID sort |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Observed, 15.3% CPU](artifacts/v0.73.0/20261229/frames-ordinary.txt) | 140.46 | 271.71 | 35.10 | 18.73 | 18.00 |
+| [Loaded, 79.4% CPU](artifacts/v0.73.0/20261229/frames-loaded-repeat.txt) | 205.83 | 352.63 | 34.49 | 18.14 | 17.43 |
+
+The loaded repeat met all five limits, with 61 of 70 intervals within 75–85% CPU. The observed workload was above idle. An [interrupted loaded run](artifacts/v0.73.0/20261229/frames-loaded-final.txt) completed both launch tests before the search box became obscured during interactions.
+
+### Keeping a busy process selected
+
+The [CPU sorting test](tools/frame-timing.ps1) scrolls a live table, filters to the test host, selects the result, restores the full table, scrolls and reverses CPU order. It then narrows the filter to the same busy PID and checks that selection and actions survived. Every 25th trial keeps the selection across a sampling deadline. The table shows p95 milliseconds through a desktop pixel match over 100 trials per condition on display 2.
+
+| Workload | Exact PID filter | Selection | CPU sort | Correct selections |
+| --- | ---: | ---: | ---: | ---: |
+| [Observed, 23.2% CPU](artifacts/v0.73.0/20261229/cpu-frames2.txt) | 34.19 | 17.08 | 17.40 | 100/100 |
+| [Loaded, 80.1% CPU](artifacts/v0.73.0/20261229/cpu-loaded.txt) | 33.73 | 17.82 | 18.16 | 100/100 |
+
+The loaded test recorded 25 of 33 half-second intervals within 75–85%. Both tests met the interaction limits. The ordinary workload was above idle. An [earlier attempt](artifacts/v0.73.0/20261229/cpu-frames.txt) stopped on a covered list. The [accessibility check](artifacts/v0.73.0/20261229/msaa-final.txt) confirmed the selected item, name, PID and three counter labels through Microsoft Active Accessibility. It cannot certify speech output.
+
+The [native UI Automation client](tools/SelectionProbe.cpp) also [verified the name and exact PID cell](artifacts/v0.73.0/20261229/uia-checked.txt) on the single selected item. Run `powershell.exe -NoProfile -File tools/accessibility.ps1 -NativeUIA -Exe dist/Pulse.exe` from an x64 Visual Studio developer shell. The standard desktop suite needs no C++ compiler.
+
+### Collector coverage at one second
+
+Run each command separately so each collector gets a fresh test host. Each runs for two minutes and reports row observations, cumulative thread CPU time including checks, elapsed scan times and test-host resources. A process needs two consecutive readings to have a CPU rate.
+
+```powershell
+cargo test --offline --locked --release collect::benchmark::fixed_rate_native -- --exact --ignored --nocapture
+cargo test --offline --locked --release collect::benchmark::fixed_rate_win32 -- --exact --ignored --nocapture
+```
+
+| Collector | Verified / observed | CPU and working set | CPU ms/s | Scan p95 ms | Peak private bytes | Peak handles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Native](artifacts/v0.73.0/20261229/collector-native.txt) | 43,505 / 43,505 | 42,377 | 14.061 | 12.601 | 2,854,912 | 118 |
+| [Win32](artifacts/v0.73.0/20261229/collector-win32.txt) | 26,626 / 45,850 | 25,510 | 19.918 | 31.214 | 2,367,488 | 118 |
+
+These are separate runs with changing system activity. The [bracket checks](artifacts/v0.73.0/20261229/model-final.txt) found no violations in 1,767 comparisons each for CPU time, transfer totals and working set. All 225 standard tests, the three replay sizes and 360 layouts passed.
+
+The [ten-minute GPU probe](artifacts/v0.73.0/20261229/gpu.txt) obtained 600 complete adapter intervals and no complete Pulse intervals. An [independent performance-counter check](artifacts/v0.73.0/20261229/gpu-control.txt) found engine and memory instances in all 30 readings for a Direct3D control, with advancement in three intervals. Pulse had no instances in those readings. Process GPU use remains unknown.
 
 ## Fixed refresh timing in 0.73
 

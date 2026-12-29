@@ -456,6 +456,7 @@ impl View {
             .then(a.key.cmp(&b.key))
             .then_with(|| a.search.cmp(&b.search))
         };
+        checkpoint!("sort_start");
         let indices = 0..rows.len() + groups.len();
         if self.frozen {
             // The previous preorder assigned dense ranks, even to hidden rows.
@@ -516,6 +517,7 @@ impl View {
             let rows = &self.snap.as_ref().unwrap().rows;
             self.sorted.sort_by_key(|&i| !rows[i].pinned);
         }
+        checkpoint!("sorted");
         self.refilter();
     }
     pub fn set_frozen(&mut self, freeze: bool) {

@@ -1692,6 +1692,10 @@ impl App {
         }
         match d.nmcd.dwDrawStage {
             CDDS_PREPAINT => {
+                #[cfg(feature = "startup-trace")]
+                if self.table_len() > 0 {
+                    checkpoint!("paint_start");
+                }
                 let head = self.header();
                 for (i, id) in self.table_columns().iter().enumerate() {
                     let r = &mut self.columns[id];
