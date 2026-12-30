@@ -10,6 +10,8 @@ The [28 December validation update](artifacts/v0.72.0/20261228/verification.txt)
 
 The [29 December validation update](artifacts/v0.73.0/20261229/verification.txt) retains the original 0.73.0 portable application. The [dated kit](dist/Pulse-0.73.0-checks-20261229-win-x64.zip) includes a new diagnostic executable, CPU-sort checks, a single-launch measurement, selected-row accessibility checks, independent GPU counters and paired recovery summaries.
 
+The [30 December validation update](artifacts/v0.76.0/20261230/verification.txt) preserves the 0.76.0 portable application. The [dated kit](dist/Pulse-0.76.0-checks-20261230-win-x64.zip) reports slow launch stages for the release and traces typed search through desktop confirmation in the diagnostic build. The [source snapshot](artifacts/v0.76.0/20261230/source.zip) includes the contrast callback regression.
+
 The [0.76.0 verification record](artifacts/v0.76.0/verification.txt) includes the package hashes, clean rebuild and contrast checks.
 
 The [0.75.0 verification record](artifacts/v0.75.0/verification.txt) includes the package digests, clean build comparison and live memory tests.

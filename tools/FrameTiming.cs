@@ -34,7 +34,7 @@ public static partial class PulseSmoke {
         Check(SetWindowPos(w,new IntPtr(-2),0,0,0,0,0x13),"release frame fixture");
     }
 
-    static Action<IntPtr,IntPtr> FrameProbe(int display,bool keepVisible=false){
+    static Action<IntPtr,IntPtr> FrameProbe(int display,bool keepVisible=false,bool quiet=false){
         Check(!keepVisible||display>0,"choose a monitor for always on top");
         if(display==0)return CheckFrame;
         IntPtr[] monitors;Rectangle[] bounds;
@@ -42,7 +42,7 @@ public static partial class PulseSmoke {
         Check(display>0&&display<=monitors.Length,"requested display unavailable");
         var area=bounds[display-1];
         var target=monitors[display-1];
-        Console.WriteLine("Display {0} | {1} x {2} | launch times include repositioning when needed",display,area.Width,area.Height);
+        if(!quiet)Console.WriteLine("Display {0} | {1} x {2} | launch times include repositioning when needed",display,area.Width,area.Height);
         IntPtr placed=IntPtr.Zero;
         return (list,edit)=>{
             var w=GetAncestor(list,2);
@@ -273,6 +273,46 @@ public static partial class PulseSmoke {
         }finally{SetThreadDpiAwarenessContext(old);}
     }
 
+    // Keep launch phases from one process together. The only values sent
+    // back to the caller are clock readings and fixed stage names.
+    public static string SearchTrace(string exe,int display,string log){
+        var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try{
+            CheckTestDesktop("search trace");
+            var probe=FrameProbe(display,false,true);
+            var trace=new LaunchTrace(log);
+            var t=MeasureStartup(exe,true,false,probe,trace);
+            string line=System.IO.File.ReadAllText(log).Trim();
+            int space=line.IndexOf(' ');
+            Check(space>4&&line.StartsWith("qpc="),"missing launch timestamp");
+            long ticks=Int64.Parse(line.Substring(4,space-4));
+            double entry=(ticks-trace.Begin)*1000000.0/Stopwatch.Frequency;
+            Check(entry>=0&&entry<=t[1]*1000,"entry outside measurement");
+            return String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "spawn={0:F0} entry={1:F0} window_seen={2:F0} rows_seen={3:F0} input={4:F0} filtered={5:F0} desktop={6:F0} {7}",
+                t[2]*1000,entry,t[3]*1000,t[0]*1000,trace.Input*1000,t[4]*1000,t[1]*1000,line.Substring(space+1));
+        }finally{SetThreadDpiAwarenessContext(old);}
+    }
+
+    // Keep observations paired. Separate percentile ranks can refer to
+    // different launches, especially when desktop readback is delayed.
+    static void SlowLaunches(string label,double[][] trials){
+        var order=new int[trials.Length];
+        int over250=0,over500=0;
+        for(int i=0;i<trials.Length;i++){
+            order[i]=i;
+            if(trials[i][1]>250)over250++;
+            if(trials[i][1]>500)over500++;
+        }
+        Array.Sort(order,(a,b)=>trials[b][1].CompareTo(trials[a][1]));
+        Console.WriteLine("{0} | over 250 ms {1}/{3} | over 500 ms {2}/{3}",label,over250,over500,trials.Length);
+        for(int j=0;j<Math.Min(3,order.Length);j++){
+            var t=trials[order[j]];
+            Console.WriteLine("{0} #{1} (ms) | start return {2:F2} | until window seen {3:F2} | until rows seen {4:F2} | search and paint {5:F2} | desktop match {6:F2} | total {7:F2}",
+                label,order[j]+1,t[2],t[3]-t[2],t[0]-t[3],t[4]-t[0],t[1]-t[4],t[1]);
+        }
+    }
+
     public static void FrameTiming(string exe,int runs,int samples,int display){
         var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
@@ -283,8 +323,10 @@ public static partial class PulseSmoke {
             var spawn=new double[runs];
             var paint=new double[runs];
             var overhead=new double[runs];
+            var trials=new double[runs][];
             for(int i=0;i<runs;i++){
                 var stages=MeasureStartup(exe,true,false,probe);
+                trials[i]=stages;
                 launches[i]=stages[1];
                 spawn[i]=stages[2];
                 paint[i]=stages[4];
@@ -294,6 +336,7 @@ public static partial class PulseSmoke {
             ReportFrames("Launch through Win32 search paint",paint);
             ReportFrames("Paint to desktop match including capture",overhead);
             ReportFrames("Launch through typed search",launches);
+            SlowLaunches("Typed search",trials);
             ReportFrames("Busy PID",BusyTimes(exe,runs,null,probe));
             var live=MeasureInteractions(exe,samples,true,probe);
             ReportFrames("Filter",live[0]);
@@ -308,17 +351,21 @@ public static partial class PulseSmoke {
         try{
             var paths=new[]{exe,baseline};
             var times=new[]{new double[runs],new double[runs]};
+            var trials=new[]{new double[runs][],new double[runs][]};
             var probe=FrameProbe(display);
             foreach(var path in paths)MeasureStartup(path,true,false,probe);
             for(int i=0;i<runs;i++){
                 CheckTestDesktop("paired launch");
                 for(int j=0;j<2;j++){
                     int index=(i+j)%2;
-                    times[index][i]=MeasureStartup(paths[index],true,false,probe)[1];
+                    trials[index][i]=MeasureStartup(paths[index],true,false,probe);
+                    times[index][i]=trials[index][i][1];
                 }
             }
             ReportFrames("Current typed search",times[0]);
             ReportFrames("Baseline typed search",times[1]);
+            SlowLaunches("Current",trials[0]);
+            SlowLaunches("Baseline",trials[1]);
         }finally{SetThreadDpiAwarenessContext(old);}
     }
 

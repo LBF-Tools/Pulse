@@ -44,6 +44,21 @@ fn highlighted_labels_are_visible_in_both_contrast_polarities() {
         };
         for (window, label) in [(0, 0xffffff), (0xffffff, 0)] {
             a.theme = Palette::high_contrast(window, label, label, window);
+            // Contrast themes use native list drawing. Only the diagnostic
+            // may request a completion callback, never item notifications.
+            let mut draw = NMLVCUSTOMDRAW::default();
+            draw.nmcd.dwDrawStage = CDDS_PREPAINT;
+            assert_eq!(a.draw_cell(&mut draw), 0);
+            a.view.order.push(0);
+            let expected = if cfg!(feature = "startup-trace") {
+                CDRF_NOTIFYPOSTPAINT as isize
+            } else {
+                0
+            };
+            assert_eq!(a.draw_cell(&mut draw), expected);
+            draw.nmcd.dwDrawStage = CDDS_POSTPAINT;
+            assert_eq!(a.draw_cell(&mut draw), 0);
+            a.view.order.clear();
             let canvas = Canvas {
                 a: &a,
                 dc,

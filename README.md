@@ -749,7 +749,7 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-For a PC without Rust, extract the [updated validation kit](dist/Pulse-0.76.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`. To preserve the existing portable release and create a dated kit, add `-Supplement 20261229`.
+For a PC without Rust, extract the [updated validation kit](dist/Pulse-0.76.0-checks-20261230-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`. To preserve the existing portable release and create a dated kit, add `-Supplement 20261230`.
 
 Timing and Loaded use aggregate Windows counters on systems with up to 64 logical processors in one group. Check the observed mean and fraction of half-second intervals within 75–85% before interpreting a loaded run. Loaded is opt-in. The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
 
@@ -777,6 +777,7 @@ For a breakdown of launch time, build a separate diagnostic executable and run i
 cargo build --release --locked --features startup-trace --target-dir target/trace
 .\tools\startup-trace.ps1 -Runs 5
 .\tools\startup-trace.ps1 -Runs 24 -Summary
+.\tools\startup-trace.ps1 -Search -Display 1 -Runs 50 -Summary -ShowSamples
 .\tools\launch-filter.ps1 -Trace .\target\trace\release\pulse.exe -Runs 20 -Capture
 ```
 
@@ -786,7 +787,7 @@ The endurance fixture runs Auto with foreground policy, fixed one-second refresh
 
 The package script builds from the local Cargo cache, checks the executable version and verifies every file in the ZIP. Run the initial Cargo build before packaging to populate the cache.
 
-Raw output is in microseconds. The launcher measures `spawn` from the start request until Windows returns a process object, and `entry` from that same request until Pulse enters Rust `main`. These intervals overlap. All remaining event times are relative to `main`. The collector records `scan` and `scanned`. The UI records `rows` when it applies the snapshot, `show` when Windows returns from showing the window and `paint` at the first nonempty list's custom post-paint callback. Recording stops at that callback, so some launches finish tracing before the other events. The diagnostic build writes only stage names and times to the temporary file supplied by the script. With `-Summary`, the script reports median and 95th percentile durations in milliseconds. Use `-Baseline` with a second diagnostic build containing the same checkpoints to alternate the launch order. The first process scan runs concurrently with window creation and is included in elapsed time. The first populated paint measures the app’s drawing work up to the callback. Windows may present the frame later. The standard build omits the tracing code.
+Raw output is in microseconds. The launcher measures `spawn` from the start request until Windows returns a process object, and `entry` from that same request until Pulse enters Rust `main`. These intervals overlap. With `-Search`, the launcher also timestamps `window_seen`, `rows_seen`, `input`, `filtered` and `desktop` from the start request. Pulse’s own events are relative to `main`. The collector records `scan` and `scanned`. The UI records `rows` when it applies the snapshot, `show` when Windows returns from showing the window and `paint` at the first nonempty list's custom post-paint callback. By default, recording stops at that callback, so some launches finish tracing before the other events. The diagnostic build writes only stage names and times to the temporary file supplied by the script. With `-Summary`, the script reports median and 95th percentile durations in milliseconds. Use `-Baseline` with a second diagnostic build containing the same checkpoints to alternate the launch order. The first process scan runs concurrently with window creation and is included in elapsed time. The first populated paint measures the app’s drawing work up to the callback. Windows may present the frame later. The standard build omits the tracing code.
 
 Run `./tools/profile.ps1 -Seconds 30` to measure the default List view with refresh fixed at one second. The script reads kernel and user CPU time together and reports their sum as total CPU time. It also separates the UI thread's cycles from the rest of the process. The kernel and user figures include all threads. They cannot identify a specific Windows call or thread. Add `-Baseline` with another Pulse executable to run both together, twice, swapping launch order. The windows are staggered by 400 ms and warm up for at least three seconds. Keep both windows open and avoid interacting with them during the measurement. CPU cycles vary with processor frequency, so compare them on the same machine and report CPU time separately.
 
@@ -795,6 +796,27 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Diagnosing slow launches on 0.76
+
+[30 December validation kit](dist/Pulse-0.76.0-checks-20261230-win-x64.zip) | [Verification](artifacts/v0.76.0/20261230/verification.txt) | [Source](artifacts/v0.76.0/20261230/source.zip)
+
+The portable application is unchanged. The [desktop test](tools/frame-timing.ps1) now reports how long each of the three slowest launches spent in successive stages. A slow return from process creation can overlap work inside Pulse. These timings show when the test saw each milestone. They cannot identify which Windows component caused a delay.
+
+The following p95 measurements used the portable 0.76.0 executable on display 1. Each run covered 50 warm launches, 50 busy process checks and 100 trials per interaction. The times include placing the window and matching desktop pixels.
+
+| Workload | Typed search | Busy PID | Filter | Select | Reverse PID sort |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Observed, 61.3% CPU](artifacts/v0.76.0/20261230/frames.txt) | 324.85 ms | 1,176.81 ms | 61.27 ms | 18.26 ms | 19.34 ms |
+| [Loaded, 80.0% CPU](artifacts/v0.76.0/20261230/frames-loaded.txt) | 1,214.31 ms | 552.39 ms | 36.34 ms | 18.94 ms | 19.36 ms |
+
+Seven loaded searches exceeded 500 ms. Four of them crossed that threshold before process creation returned, and six crossed it before desktop capture. For the three slowest, process creation alone took 2,055, 824 and 597 ms to return. From the first observed rows to confirmation of filtered paint took 19, 17 and 13 ms respectively. The loaded run met the busy PID and interaction budgets. The ordinary run was too busy to establish idle performance.
+
+The kit also includes a [diagnostic search trace](tools/startup-trace.ps1). Use `-Search -Summary -ShowSamples` with the matching diagnostic executable. Add `-Loaded` for controlled CPU load. The launcher posts one character to the test window and waits for matching desktop pixels before requesting the trace file. Each sample links the launch to the filter handler, list paint and desktop check using the same Windows performance counter. The slowest three rows show consecutive intervals from the same launch. The other summary rows overlap and their percentiles can come from different launches.
+
+In 50 [ordinary diagnostic trials](artifacts/v0.76.0/20261230/search.txt) at 39.8% CPU, visible search reached p95 of 215.66 ms. In 50 [loaded diagnostic trials](artifacts/v0.76.0/20261230/search-loaded.txt) at 79.8% CPU, it reached 266.29 ms. The slowest loaded trial took 428.16 ms, including 148.84 ms to enter Rust, 181.19 ms in sampler thread creation and 3.67 ms applying the filter. These runs happened separately from the release trials. The difference cannot establish a speedup or explain every slow launch.
+
+The [model suite](artifacts/v0.76.0/20261230/model.txt) and [diagnostic tests](artifacts/v0.76.0/20261230/tests-trace.txt) each passed 230 standard tests. The model suite also passed 360 layouts and the three replay sizes. CPU time and transfer totals stayed within bounds for 3,368 comparisons each. All four initial working-set discrepancies matched on immediate recheck. The [stalled collector checks](artifacts/v0.76.0/20261230/launch-filter.txt) passed. The [ordinary](artifacts/v0.76.0/20261230/visible-primary.txt) and [topmost](artifacts/v0.76.0/20261230/visible-topmost.txt) resource trials stopped at the visibility check before measurement.
 
 ## High contrast selections in 0.76
 

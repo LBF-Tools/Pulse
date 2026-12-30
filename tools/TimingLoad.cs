@@ -87,8 +87,9 @@ public sealed class TimingLoad : IDisposable {
     }
 
     // Read after Dispose, once no thread can append more samples.
-    public string Summary(){
+    public string Summary(bool allowShort=false){
         if(failure!=null)throw new Exception(failure);
+        if(allowShort&&samples.Count==0)return "Run too short for a half-second CPU observation.";
         if(samples.Count==0)throw new Exception("No system CPU samples");
         double sum=0;
         int inBand=0;

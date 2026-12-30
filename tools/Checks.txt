@@ -105,6 +105,18 @@ Startup breakdown with the separate diagnostic executable
 Omit -Summary for individual microsecond offsets. The nested timings
 overlap. Do not sum the query, enumeration and total scan durations.
 
+Typed search from launch through matching desktop pixels
+  powershell.exe -NoProfile -File .\tools\startup-trace.ps1 -Exe .\diagnostics\Pulse.Trace.exe -Search -Display 1 -Runs 50 -Summary -ShowSamples
+
+Use the diagnostic executable from this kit. Keep the display clear.
+Omit -Display to keep Windows placement. Add -Loaded for the bounded
+CPU load described above. -ShowSamples keeps the raw records alongside
+the summary. The three slowest searches show consecutive intervals from
+the same launch. The trace file is written only after the desktop match.
+The instrumented build is for diagnosis. Use frame-timing.ps1 on Pulse.exe
+to check the release. It reports slow launches and counts over both
+thresholds. Compare the appropriate threshold with the measured workload.
+
 Independent GPU counter coverage
   powershell.exe -NoProfile -File .\tools\gpu-counters.ps1 -Exe .\Pulse.exe -PulseId 1234
 

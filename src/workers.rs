@@ -244,6 +244,7 @@ impl Workers {
         let preview = probe.clone();
         let spare: Arc<Mutex<Vec<Row>>> = Arc::default();
         let recycle = spare.clone();
+        checkpoint!("spawn_worker");
         thread::spawn(move || {
             let mut source = Collector::default();
             let mut mode = initial_mode;

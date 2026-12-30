@@ -1687,15 +1687,24 @@ impl App {
     }
     pub(super) unsafe fn draw_cell(&mut self, d: &mut NMLVCUSTOMDRAW) -> isize {
         let t = self.theme;
+        #[cfg(feature = "startup-trace")]
+        match d.nmcd.dwDrawStage {
+            CDDS_PREPAINT if self.table_len() > 0 => {
+                checkpoint!("paint_start");
+                // Native contrast rendering needs no item callbacks, but
+                // the diagnostic still needs the end of this paint.
+                if t.contrast {
+                    return CDRF_NOTIFYPOSTPAINT as isize;
+                }
+            }
+            CDDS_POSTPAINT if self.table_len() > 0 => checkpoint!("paint"),
+            _ => {}
+        }
         if t.contrast {
             return 0;
         }
         match d.nmcd.dwDrawStage {
             CDDS_PREPAINT => {
-                #[cfg(feature = "startup-trace")]
-                if self.table_len() > 0 {
-                    checkpoint!("paint_start");
-                }
                 let head = self.header();
                 for (i, id) in self.table_columns().iter().enumerate() {
                     let r = &mut self.columns[id];
@@ -1707,10 +1716,6 @@ impl App {
             CDDS_POSTPAINT => {
                 // Remove the native column dividers that extend past short lists.
                 let count = self.table_len();
-                #[cfg(feature = "startup-trace")]
-                if count > 0 {
-                    checkpoint!("paint");
-                }
                 if count > send(self.list, LVM_GETCOUNTPERPAGE, 0, 0) as usize {
                     return 0;
                 }

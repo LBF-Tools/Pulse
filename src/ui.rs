@@ -1542,8 +1542,10 @@ impl App {
             SHOW_TREE | PARENT => self.jump_to_tree(id == PARENT),
             CLEAR => self.set_search(""),
             SEARCH => {
+                checkpoint!("filter_start");
                 self.read_search();
                 self.rebuild(Update::Filter);
+                checkpoint!("filter_end");
                 return;
             }
             REFRESH_NOW => {
@@ -2918,6 +2920,10 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
     if m == crate::startup::STALL_STATUS {
         return crate::startup::stall_status();
     }
+    #[cfg(feature = "startup-trace")]
+    if m == crate::startup::SEARCH_CAPTURED {
+        return crate::startup::search_captured();
+    }
     if m == WM_COMMAND
         && w == NAV
         && APP.with(|slot| {
@@ -3172,6 +3178,7 @@ pub unsafe fn run() {
     let memory = mode.as_ref().is_some_and(|s| s == "--memory");
     let monitor = memory || grid || traffic || mode.as_ref().is_some_and(|s| s == "--monitor");
     let file = mode.filter(|s| s == "--file").and_then(|_| args.next());
+    checkpoint!("arguments");
     // Let the first scan overlap common controls and top-level window creation.
     let workers = Workers::start((!monitor && watch_ids.is_none()).then_some(Pace::Auto));
     checkpoint!("workers");
@@ -3284,6 +3291,7 @@ pub unsafe fn run() {
             app.install_tips();
         }
     });
+    checkpoint!("tips");
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
         if matches!(

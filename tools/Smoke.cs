@@ -5457,24 +5457,38 @@ public static partial class PulseSmoke {
     public static double[] Startup(string exe,bool search,bool inspect){
         return MeasureStartup(exe,search,inspect,null);
     }
-    static double[] MeasureStartup(string exe,bool search,bool inspect,Action<IntPtr,IntPtr> screen){
+    sealed class LaunchTrace {
+        public readonly string Log;
+        public LaunchTrace(string log){Log=log;}
+        public long Begin;
+        public double Input;
+    }
+    static double LaunchMs(long begin){
+        return (Stopwatch.GetTimestamp()-begin)*1000.0/Stopwatch.Frequency;
+    }
+    static double[] MeasureStartup(string exe,bool search,bool inspect,Action<IntPtr,IntPtr> screen,LaunchTrace trace=null){
         using(var p=new Process()){
             p.StartInfo=new ProcessStartInfo(exe){UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden};
-            var t=Stopwatch.StartNew();
+            if(trace!=null){
+                p.StartInfo.EnvironmentVariables["PULSE_STARTUP_LOG"]=trace.Log;
+                p.StartInfo.EnvironmentVariables["PULSE_TRACE_SEARCH"]="1";
+            }
+            long begin=Stopwatch.GetTimestamp();
             p.Start();
-            var spawn=t.Elapsed.TotalMilliseconds;
+            var spawn=LaunchMs(begin);
             IntPtr w=IntPtr.Zero;
             try{
                 Wait(()=>(w=LaunchWindow(p.Id))!=IntPtr.Zero,"window missing");
-                var visible=t.Elapsed.TotalMilliseconds;
+                var visible=LaunchMs(begin);
                 var list=GetDlgItem(w,11);
                 Wait(()=>Count(list)>0,"no data");
-                var ready=t.Elapsed.TotalMilliseconds;
+                var ready=LaunchMs(begin);
                 if(!search)return new[]{ready,spawn,visible};
                 var edit=GetDlgItem(w,10);
                 int all=Count(list);
                 // Pulse itself matches. Post a character through the message loop
                 // so this works without injecting keyboard input into other apps.
+                if(trace!=null){trace.Begin=begin;trace.Input=LaunchMs(begin);}
                 Check(Post(edit,0x102,'p',1),"post search character");
                 var text=new System.Text.StringBuilder(8);
                 Wait(()=>{
@@ -5487,10 +5501,13 @@ public static partial class PulseSmoke {
                     // to respond again in case it was still drawing the rows.
                     return Count(list)==matches;
                 },"first search did not settle");
-                var filtered=t.Elapsed.TotalMilliseconds;
+                var filtered=LaunchMs(begin);
                 if(screen!=null){
                     screen(list,edit);
-                    return new[]{ready,t.Elapsed.TotalMilliseconds,spawn,visible,filtered};
+                    var desktop=LaunchMs(begin);
+                    if(trace!=null)Check(Send(w,0x8000+601,0,0).ToInt64()==1,
+                        "No search trace. Use the matching diagnostic build.");
+                    return new[]{ready,desktop,spawn,visible,filtered};
                 }
                 if(!inspect)return new[]{ready,filtered,spawn,visible};
                 Check(SetText(edit,12,0,"pid:"+p.Id)!=IntPtr.Zero && Count(list)==1,"select Pulse by PID");
