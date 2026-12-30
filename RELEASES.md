@@ -12,6 +12,8 @@ The [29 December validation update](artifacts/v0.73.0/20261229/verification.txt)
 
 The [30 December validation update](artifacts/v0.76.0/20261230/verification.txt) preserves the 0.76.0 portable application. The [dated kit](dist/Pulse-0.76.0-checks-20261230-win-x64.zip) reports slow launch stages for the release and traces typed search through desktop confirmation in the diagnostic build. The [source snapshot](artifacts/v0.76.0/20261230/source.zip) includes the contrast callback regression.
 
+The [0.77.0 verification record](artifacts/v0.77.0/verification.txt) includes the release and kit hashes, the thread pool fallback test and paired startup results.
+
 The [0.76.0 verification record](artifacts/v0.76.0/verification.txt) includes the package hashes, clean rebuild and contrast checks.
 
 The [0.75.0 verification record](artifacts/v0.75.0/verification.txt) includes the package digests, clean build comparison and live memory tests.
@@ -102,6 +104,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.74.0 | Source | Scope unverified selections to one snapshot and package cross-machine checks | 1,014,272 | `07fb47f315d6567e23eb1bc1c3482d6c1db58c73a98b4057b8d67f902c78d28c` |
 | 0.75.0 | Source | Verify native working sets and recheck live outliers by process identity | 1,015,296 | `58595d4be4844d3bed961dd6aace704acfa89191b68f76cb38244239ada9a86e` |
 | 0.76.0 | Source | Preserve selected text and the processor cursor in Windows contrast themes | 1,014,272 | `3b7ff84808f473f7bc4e449ee88febeb022b409ff24e0a0d808916a23a00c43d` |
+| 0.77.0 | Source | Start the sampler on the Windows thread pool while building the window | 1,014,784 | `29bbcaf159923fe07c39cff26ada0ac0550fc0ef433943fd6307ce96d3ed53e8` |
 
 ## Earliest build evidence
 

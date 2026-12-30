@@ -37,16 +37,35 @@ try {
         if ($status -ne 0) { throw "Check failed. See $log" }
     }
     $failedChecks = [Collections.Generic.List[string]]::new()
+    function Assert-PulseDesktop([string]$Step) {
+        # Churn has its own session clock, including opt-in pause/resume.
+        if ($Suite -eq 'Churn') { return }
+        if (!('PulseSmoke' -as [type])) {
+            $refs = 'System.Drawing'
+            if ($PSEdition -eq 'Core') {
+                $refs = (Get-ChildItem -Path "$PSHOME/ref/*.dll","$PSHOME/System.Drawing.Common.dll","$PSHOME/System.Private.Windows.*.dll").FullName
+            }
+            Add-Type -ReferencedAssemblies $refs -Path "$PSScriptRoot\Smoke.cs"
+        }
+        try { [PulseSmoke]::CheckTestDesktop($Step) }
+        catch {
+            Write-PulseResult "INCOMPLETE $($_.Exception.GetBaseException().Message)"
+            throw "Desktop unavailable. See $log"
+        }
+    }
     function Invoke-PulseDesktopCheck([string]$Name,[string[]]$Options) {
+        Assert-PulseDesktop "before $Name"
         # Every desktop fixture owns its own process. Preserve its exit code
         # and continue with independent checks so failures do not hide others.
         $arguments = @('-NoProfile','-File',"tools\$Name.ps1")
         if ($Name -notin 'recovery','recovery-report') { $arguments += @('-Exe',$exe) }
         try { Invoke-PulseCheck $shell ($arguments + $Options) }
         catch {
+            Assert-PulseDesktop $Name
             $failedChecks.Add("$Name $($Options -join ' ')".Trim())
             Write-PulseResult "FAILED $Name | $($_.Exception.Message)"
         }
+        Assert-PulseDesktop "after $Name"
     }
     Write-PulseResult ("Pulse {0} checks | {1:o} | quick = {2} | {3} | {4} logical processors" -f $Suite,(Get-Date),$Quick.IsPresent,[Environment]::OSVersion.Version,[Environment]::ProcessorCount)
     Write-PulseResult "Log file $log"
@@ -70,6 +89,7 @@ try {
         }
     }
     if ($Suite -ne 'Model') {
+        Assert-PulseDesktop "$Suite startup"
         if ($Prebuilt) {
             $exe = (Resolve-Path -LiteralPath 'Pulse.exe').Path
         } else {
@@ -92,6 +112,7 @@ try {
         $samples = if ($Quick) { '10' } else { '100' }
         $load = $null
         if ($Suite -in 'Timing','Loaded') {
+            Assert-PulseDesktop "before timing"
             if (!('TimingLoad' -as [type])) { Add-Type -Path "$PSScriptRoot\TimingLoad.cs" }
             $load = [TimingLoad]::new($Suite -eq 'Loaded')
         }

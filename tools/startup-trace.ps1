@@ -131,9 +131,24 @@ try {
             }
             # Old diagnostic executables lack these markers. Keep missing
             # stages out of their summaries rather than treating them as zero.
+            if ($times.ContainsKey('submit_worker')) {
+                if (!$times.ContainsKey('workers') -or !$times.ContainsKey('sampler_entry') -or
+                    $times.workers -lt $times.submit_worker -or $times.sampler_entry -lt $times.submit_worker) {
+                    throw 'Missing or out-of-order sampler launch.'
+                }
+                $stages['Submit sampler launch'] = $times.workers - $times.submit_worker
+                $stages['Submit to sampler entry'] = $times.sampler_entry - $times.submit_worker
+                if ($times.ContainsKey('pool_entry')) {
+                    if ($times.pool_entry -lt $times.submit_worker -or $times.pool_entry -gt $times.sampler_entry) {
+                        throw 'Out-of-order thread pool callback.'
+                    }
+                    $stages['Pool callback to sampler entry'] = $times.sampler_entry - $times.pool_entry
+                }
+            } elseif ($times.ContainsKey('spawn_worker')) {
+                $stages['Create sampler thread'] = $times.workers - $times.spawn_worker
+            }
             foreach ($pair in @(
                 @('Read launch arguments','main','arguments'),
-                @('Create sampler thread','spawn_worker','workers'),
                 @('Register session notifications','layout','session'),
                 @('Install tooltips','update','tips'),
                 @('Enumeration and parsing','scan','enumerated'),

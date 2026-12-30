@@ -415,7 +415,7 @@ public static partial class PulseSmoke {
             return flags==0;
         }finally{WTSFreeMemory(data);}
     }
-    static void CheckTestDesktop(string step){
+    public static void CheckTestDesktop(string step){
         var locked=DesktopLocked();
         if(locked!=false)throw new Exception("Measurement interrupted during "+step+
             (locked==true?": desktop locked. Pulse pauses sampling on lock.":": unknown Windows lock state.")+

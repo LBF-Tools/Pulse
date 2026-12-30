@@ -7,6 +7,10 @@ simulating a two-second stall. Use Pulse.exe for ordinary monitoring.
 Quick check
   powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt -Quick
 
+Keep the desktop unlocked. The suite stops with INCOMPLETE if it detects
+a locked or disconnected session before or after a desktop fixture. Run
+the suite again on an unlocked desktop. Churn uses its own session clock.
+
 Compare machines using the extracted kit
   powershell.exe -NoProfile -File .\tools\field-check.ps1 -Display 1
 

@@ -1,10 +1,10 @@
-# Pulse 0.76
+# Pulse 0.77
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Extract the [portable ZIP](dist/Pulse-0.76.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+Extract the [portable ZIP](dist/Pulse-0.77.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
 
 To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
 
@@ -749,7 +749,7 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-For a PC without Rust, extract the [updated validation kit](dist/Pulse-0.76.0-checks-20261230-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`. To preserve the existing portable release and create a dated kit, add `-Supplement 20261230`.
+For a PC without Rust, extract the [updated validation kit](dist/Pulse-0.77.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`. To preserve the existing portable release and create a dated kit, add `-Supplement 20261230`.
 
 Timing and Loaded use aggregate Windows counters on systems with up to 64 logical processors in one group. Check the observed mean and fraction of half-second intervals within 75–85% before interpreting a loaded run. Loaded is opt-in. The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
 
@@ -796,6 +796,55 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Starting the sampler in 0.77
+
+[Portable Windows app](dist/Pulse-0.77.0-win-x64.zip) | [Validation kit](dist/Pulse-0.77.0-checks-win-x64.zip) | [Verification](artifacts/v0.77.0/verification.txt) | [Source](artifacts/v0.77.0/source.zip)
+
+Pulse now [queues the sampler](src/workers.rs) on the Windows thread pool while the main thread builds the controls. Previously the main thread waited for Windows to create a dedicated sampler thread. If [submission](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-trysubmitthreadpoolcallback) fails, Pulse still uses the dedicated thread. The callback tells Windows that [it can run for the session](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-callbackmayrunlong). Sampling intervals, process identity checks and the work required for a useful CPU reading are unchanged.
+
+The [launch trace](tools/startup-trace.ps1) now reports submission time on the UI thread and elapsed time from submission to the first sampler instruction. These intervals overlap. A 0.76 baseline reports thread creation time instead. The [first experiment](artifacts/v0.77.0/initial.txt) queued a callback just to start another thread. This produced a window quickly but delayed the first rows. In the [second experiment](artifacts/v0.77.0/pool.txt), the callback ran the collector itself. Across 25 alternating diagnostic launches per build, median time from entering Rust to drawing the first populated list fell from 110.47 to 78.33 ms.
+
+### Paired results on 0.77
+
+The [packaged diagnostic builds](artifacts/v0.77.0/trace-pair.txt) ran 50 times each, alternating launch order. From entering Rust to drawing a populated list, median time fell from 125.91 to 98.03 ms and p95 from 257.33 to 154.24 ms. Version 0.77 was faster in 37 pairs for that interval. Submitting the sampler took 0.21 ms at the median. Thread creation on the 0.76 UI thread took 22.75 ms at the median.
+
+The following runs used **portable release executables** on display 1. They include process creation, posting a character, filtered rows, placement and desktop pixel comparison. Each row represents 50 pairs. The ordinary run was busy, so the 250 ms idle target remains untested.
+
+| Desktop load | 0.76 median / p95 | 0.77 median / p95 | Faster on 0.77 | Over 500 ms on 0.76 / 0.77 |
+| --- | ---: | ---: | ---: | ---: |
+| [Observed, 70.8% CPU](artifacts/v0.77.0/paired.txt) | 738.93 / 2,288.50 ms | 580.64 / 2,193.49 ms | 26 of 50 | 33 / 33 |
+| [Loaded, 80.1% CPU](artifacts/v0.77.0/paired-loaded.txt) | 783.63 / 1,948.11 ms | 672.43 / 1,499.19 ms | 34 of 50 | 42 / 36 |
+
+The loaded run missed 500 ms. CPU was in the 75–85% band for 91 of 187 half-second observations. The two slowest stages varied by launch. In the slowest 0.77 launch Windows took 1,056.72 ms to return the process handle. In the next slowest, another 969.03 ms elapsed between that return and the first window observation. Compare results within a run because background activity changed substantially between trials.
+
+The [model suite](artifacts/v0.77.0/model.txt) passed 231 standard tests, 360 control layouts and all three replay sizes. The new regression exercises both the real pool and a rejected submission. CPU time and transfer totals stayed within bounds for 4,576 comparisons each. All seven initial working-set discrepancies matched on immediate recheck. The [final package checks](artifacts/v0.77.0/final-kit.txt) verified all 50 kit entries. The app ZIP is 510,844 bytes and the unpacked portable payload is 1,021,227 bytes.
+
+A [fresh build](artifacts/v0.77.0/clean-code.txt) produced the same executable code section. The [diagnostic test build](artifacts/v0.77.0/clean-tests.txt) passed 231 tests. The [sampler regression](artifacts/v0.77.0/sampler-test.txt) verified that each path ran once off the calling thread and released its sender.
+
+Windows locked after the paired runs. The [additional frame test](artifacts/v0.77.0/frames-loaded.txt) and [loaded search trace](artifacts/v0.77.0/trace-loaded.txt) stopped before measurement. The [initial desktop suite](artifacts/v0.77.0/desktop.txt) ran while locked. Six of 22 commands returned success, including 1,120 resize comparisons. The other 16 failed. The run cannot establish interactive correctness. The [final validation kit](artifacts/v0.77.0/final-kit.txt) checks the session before and after each desktop fixture. Both [Windows PowerShell](artifacts/v0.77.0/gate-powershell.exe.txt) and [PowerShell 7](artifacts/v0.77.0/gate-pwsh.exe.txt) stopped before the first fixture and logged `INCOMPLETE` while locked. The churn test keeps its separate pause and resume policy.
+
+The [physical lock trial](artifacts/v0.77.0/locked.txt) launched Pulse while Windows was locked. The last intact checkpoint at 546.6 seconds shows 3.86 MiB private memory and 159 handles. The original summary recorded 0.1548 CPU ms/s over 605.43 seconds, but the end of the raw log was lost. Repeat the ten-minute test and verify resume on physical unlock before counting this result.
+
+### Desktop checks after restart on 0.77
+
+The [single observation](artifacts/v0.77.0/first-after.txt) reached a visible search in 181.62 ms about 43 minutes after boot. Prior launches and cache state were unknown. The [loaded diagnostic run](artifacts/v0.77.0/trace-repeat.txt) recorded p95 of 130.71 ms to populated paint and 204.85 ms to visible search across 50 launches at 81.2% mean CPU.
+
+In the [first loaded portable run](artifacts/v0.77.0/frames-repeat.txt) at 79.8% mean CPU, p95 was 221.13 ms to visible search and 333.80 ms to the first positive CPU reading. All 50 searches finished within 250 ms. The interaction test then stopped because the list was covered or off screen. Windows returned the process handle in 3.57 ms at p95, far sooner than in several pre-restart launches. The same executable produced both sets of results, so the faster timings after restart cannot be attributed to the sampler change alone.
+
+Both repeats completed on the [same Windows 11 desktop](artifacts/v0.77.0/host-after.json). Each cell gives median / p95 / maximum in milliseconds through desktop pixel confirmation. There were 50 launches per startup measure and 100 samples per interaction.
+
+| Measure | [Ordinary, 28.3% CPU](artifacts/v0.77.0/frames-ordinary.txt) | [Loaded, 79.9% CPU](artifacts/v0.77.0/frames-retry.txt) |
+| --- | ---: | ---: |
+| Visible typed search | 102.83 / 122.84 / 140.61 | 127.21 / 178.31 / 187.52 |
+| First positive CPU reading | 220.69 / 225.62 / 233.59 | 220.18 / 228.14 / 241.91 |
+| Filter | 33.39 / 36.06 / 66.49 | 33.02 / 35.35 / 65.78 |
+| Select | 16.75 / 18.56 / 30.19 | 16.89 / 18.03 / 33.56 |
+| Reverse PID order | 16.71 / 18.63 / 51.51 | 16.54 / 17.37 / 19.09 |
+
+The loaded repeat met the timing targets. CPU was in the requested 75–85% range for 36 of 58 intervals. The ordinary desktop was busy enough to leave the idle trial open. In separate CPU sorts with live updates, the same busy process stayed selected through all 200 changes. The [ordinary run](artifacts/v0.77.0/sort.txt) at 15.9% CPU measured 16.86 / 18.52 / 19.65 ms. The [loaded run](artifacts/v0.77.0/sort-loaded.txt) at 79.4% CPU measured 16.78 / 21.23 / 34.90 ms.
+
+The [unlocked quick suite](artifacts/v0.77.0/desktop-repeat.txt) passed 20 of 22 commands, including 1,120 live resize comparisons. The paused search timed out and a live thread-count filter failed to remove a changed row. The [interaction](artifacts/v0.77.0/interactions-retry.txt) and [smoke](artifacts/v0.77.0/smoke-retry.txt) reruns both passed unchanged. The cause of the two failures is unresolved. The [30-second endurance check](artifacts/v0.77.0/endurance-repeat.txt) confirmed that minimized and simulated-lock windows excluded a new process until restore or unlock, then showed it.
 
 ## Fixed-rate CPU cost on 0.76
 

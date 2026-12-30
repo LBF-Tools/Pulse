@@ -13,6 +13,9 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::HWND,
+    System::Threading::{
+        CallbackMayRunLong, TrySubmitThreadpoolCallback, PTP_CALLBACK_INSTANCE, PTP_SIMPLE_CALLBACK,
+    },
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 
@@ -233,6 +236,69 @@ struct ActionWorker {
     request: Sender<Request>,
     reply: Receiver<Reply>,
 }
+
+// Queue the sampler without waiting on the UI thread for thread creation.
+// The callback owns the sampler for the session, including idle waits.
+fn start_sampler<F: FnOnce() + Send + 'static>(sample: F) {
+    // SAFETY: Windows takes the callback context only on success.
+    unsafe {
+        queue_sampler(sample, |run, task| {
+            TrySubmitThreadpoolCallback(run, task, std::ptr::null()) != 0
+        });
+    }
+}
+
+// SAFETY: submit must invoke the callback exactly once with the supplied
+// pointer on success and neither retain nor use it on failure.
+unsafe fn queue_sampler<F: FnOnce() + Send + 'static>(
+    sample: F,
+    submit: impl FnOnce(PTP_SIMPLE_CALLBACK, *mut std::ffi::c_void) -> bool,
+) {
+    unsafe extern "system" fn launch<F: FnOnce() + Send + 'static>(
+        instance: PTP_CALLBACK_INSTANCE,
+        context: *mut std::ffi::c_void,
+    ) {
+        // A successful submission transfers this box to exactly one callback.
+        let sample = unsafe { Box::from_raw(context.cast::<F>()) };
+        checkpoint!("pool_entry");
+        // Windows marks this callback as long-running on either return
+        // value and retries provisioning capacity itself if necessary.
+        unsafe { CallbackMayRunLong(instance) };
+        sample();
+    }
+
+    let task = Box::into_raw(Box::new(sample));
+    checkpoint!("submit_worker");
+    if !submit(Some(launch::<F>), task.cast()) {
+        // No callback was queued. Fall back to the original direct launch.
+        let sample = unsafe { Box::from_raw(task) };
+        thread::spawn(*sample);
+    }
+}
+
+#[test]
+fn sampler_runs_once_off_the_caller_even_when_the_pool_rejects_submission() {
+    for reject in [false, true] {
+        let (send, receive) = mpsc::channel();
+        let sample = move || send.send(thread::current().id()).unwrap();
+        if reject {
+            // SAFETY: reject without retaining or using the context.
+            unsafe { queue_sampler(sample, |_, _| false) };
+        } else {
+            start_sampler(sample);
+        }
+        let timeout = Duration::from_secs(5);
+        assert_ne!(
+            receive.recv_timeout(timeout).unwrap(),
+            thread::current().id()
+        );
+        assert_eq!(
+            receive.recv_timeout(timeout),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
+}
+
 impl Workers {
     pub fn start(initial_mode: Option<Pace>) -> Self {
         let hwnd = Arc::new(OnceLock::new());
@@ -244,8 +310,8 @@ impl Workers {
         let preview = probe.clone();
         let spare: Arc<Mutex<Vec<Row>>> = Arc::default();
         let recycle = spare.clone();
-        checkpoint!("spawn_worker");
-        thread::spawn(move || {
+        start_sampler(move || {
+            checkpoint!("sampler_entry");
             let mut source = Collector::default();
             let mut mode = initial_mode;
             let mut check_windows = false;
