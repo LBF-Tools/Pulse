@@ -396,7 +396,7 @@ public static partial class PulseSmoke {
                 app.Resources("Start");
                 ulong idle,kernel,user;
                 Check(GetSystemTimes(out idle,out kernel,out user) && GetActiveProcessorCount(0xffff)<=64,"system CPU");
-                app.Begin();
+                app.Begin(splitCpu:true);
                 var clock=Stopwatch.StartNew();
                 Rectangle rows,unused;
                 FrameAreas(list,IntPtr.Zero,out rows,out unused);
@@ -407,7 +407,9 @@ public static partial class PulseSmoke {
                     Check(!IsIconic(w)&&MonitorFromWindow(w,0)==monitor,"fixture hidden or moved at second "+at);
                     if(keepVisible)Check((GetWindowStyle(w,-20)&8)!=0,"Always on top was turned off");
                     Check(Exposed(list,rows,out unused,true),"list covered at second "+at);
-                    if(at%60!=0 && at!=seconds)continue;
+                    // Keep early observations if the desktop later becomes
+                    // unavailable. Only the full requested duration can pass.
+                    if(at!=10 && at!=30 && at%60!=0 && at!=seconds)continue;
                     verify();
                     ulong a,b,c;
                     Check(GetSystemTimes(out a,out b,out c) && a>=idle && b>=kernel && c>=user,"CPU sample");
@@ -418,7 +420,7 @@ public static partial class PulseSmoke {
                     if(at==seconds)break;
                 }
                 app.Resources("End");
-                Console.WriteLine("PASS {0} one-second exposure checks, with desktop pixel matches at startup, each minute and completion.",seconds);
+                Console.WriteLine("PASS {0} one-second exposure checks, with desktop pixel matches at startup, checkpoints and completion.",seconds);
             }
         }finally{SetThreadDpiAwarenessContext(old);}
     }

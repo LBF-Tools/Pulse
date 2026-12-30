@@ -33,6 +33,7 @@ public static partial class PulseSmoke {
         Check(Send(combo,0x0147,0,0).ToInt32()==index,"select refresh rate");
     }
     [DllImport("kernel32")] static extern bool GetProcessTimes(IntPtr process,out long creation,out long exit,out long kernel,out long user);
+    [DllImport("kernel32")] static extern bool GetThreadTimes(IntPtr thread,out long creation,out long exit,out long kernel,out long user);
     [DllImport("kernel32")] static extern bool QueryProcessCycleTime(IntPtr p,out ulong cycles);
     [DllImport("kernel32")] static extern bool QueryThreadCycleTime(IntPtr t,out ulong cycles);
     [DllImport("kernel32")] static extern IntPtr OpenThread(uint rights,bool inherit,uint id);
@@ -206,7 +207,8 @@ public static partial class PulseSmoke {
             uint owner;
             return !p.HasExited && GetWindowThreadProcessId(w,out owner)!=0 && owner==p.Id;
         }
-        long kernelStart,userStart;
+        long kernelStart,userStart,uiKernelStart,uiUserStart;
+        bool splitCpu;
         ulong total,draw;
         long start;
         bool direct;
@@ -242,12 +244,16 @@ public static partial class PulseSmoke {
             Check(QueryThreadCycleTime(ui,out cycles),"UI cycles");
             return cycles;
         }
-        public void Begin(){
+        public void Begin(bool splitCpu=false){
             p.Refresh();
             start=Stopwatch.GetTimestamp();
             // Read both modes at one instant so they always add up to total CPU.
             long created,exited;
             Check(GetProcessTimes(p.Handle,out created,out exited,out kernelStart,out userStart),"initial CPU times");
+            // Keep the UI interval inside the process interval. The residual
+            // includes every other thread, including ones that have exited.
+            this.splitCpu=splitCpu;
+            if(splitCpu)Check(GetThreadTimes(ui,out created,out exited,out uiKernelStart,out uiUserStart),"initial UI times");
             Check(QueryProcessCycleTime(p.Handle,out total),"process cycles");
             Check(QueryThreadCycleTime(ui,out draw),"UI cycles");
         }
@@ -260,7 +266,8 @@ public static partial class PulseSmoke {
         public bool End(string label,bool inTray=false,bool minimized=false,bool deferCheck=false){
             p.Refresh();
             double elapsed=(Stopwatch.GetTimestamp()-start)/(double)Stopwatch.Frequency;
-            long created,exited,kernel,user;
+            long created,exited,kernel,user,uiKernel=0,uiUser=0;
+            if(splitCpu)Check(GetThreadTimes(ui,out created,out exited,out uiKernel,out uiUser),"final UI times");
             Check(GetProcessTimes(p.Handle,out created,out exited,out kernel,out user),"final CPU times");
             double kernelMs=(kernel-kernelStart)/10000.0,userMs=(user-userStart)/10000.0;
             double used=kernelMs+userMs;
@@ -274,6 +281,17 @@ public static partial class PulseSmoke {
                 label,rows,elapsed,used/elapsed,(window-draw)/1e6/elapsed,
                 ((double)(all-total)-(window-draw))/1e6/elapsed,p.PrivateMemorySize64/1048576.0,
                 kernelMs/elapsed,userMs/elapsed);
+            if(splitCpu){
+                long k=uiKernel-uiKernelStart,u=uiUser-uiUserStart;
+                long restK=kernel-kernelStart-k,restU=user-userStart-u;
+                if(k<0||u<0||restK<0||restU<0)
+                    Console.WriteLine("{0} | CPU split unavailable, inconsistent thread and process counters",label);
+                else {
+                    double scale=10000.0*elapsed;
+                    Console.WriteLine("{0} | CPU ms/s | UI kernel {1:F3} user {2:F3} | other threads kernel {3:F3} user {4:F3}",
+                        label,k/scale,u/scale,restK/scale,restU/scale);
+                }
+            }
             if(!valid){
                 string failure=label+" changed state. Exited="+p.HasExited+", minimized="+iconic+", visible="+IsWindowVisible(w)+", rows="+rows;
                 if(!deferCheck)throw new Exception(failure);
@@ -879,8 +897,8 @@ public static partial class PulseSmoke {
                     }
                 }
                 Thread.Sleep(3200);
-                app.Begin();
-                if(other!=null)other.Begin();
+                app.Begin(splitCpu:true);
+                if(other!=null)other.Begin(splitCpu:true);
                 if(interact){
                     var clock=Stopwatch.StartNew();
                     int keys=0;

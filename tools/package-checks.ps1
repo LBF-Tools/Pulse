@@ -24,7 +24,7 @@ try {
     }
     foreach ($name in 'acceptance','startup','launch-filter','interactions','startup-layout','smoke','resize',
              'menus','navigation','accessibility','watchlist','sampling','manual','identity','windows','responsiveness',
-             'spikes','exits','tray','endurance','churn','session-check','recovery','recovery-report',
+             'spikes','exits','tray','endurance','profile','churn','session-check','recovery','recovery-report',
              'frame-timing','display-moves','startup-trace','visible-cost','first-launch','gpu-counters','field-check') {
         $files["tools/$name.ps1"] = "tools/$name.ps1"
     }

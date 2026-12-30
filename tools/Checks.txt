@@ -93,7 +93,9 @@ Visible full table at one refresh per second
 Use -Display to choose a monitor as above. Leave the window visible for
 ten minutes. The test checks exposure at nine points every second. It
 checks the unfiltered list, fixed rate and desktop pixels after warm-up,
-at each minute and at completion. It measures only the app's CPU.
+at 10 and 30 seconds, each minute and at completion. Readings are
+cumulative. An interrupted or short run cannot establish the ten-minute
+average. Only the app's CPU counts toward the target.
 
 On a dedicated test monitor, add -KeepVisible -Display 2 (substitute
 the desired monitor number). This enables Pulse's Always on top command
@@ -102,6 +104,15 @@ the sampled area, if you minimize the window, change monitors or turn
 Always on top off. The log identifies this mode. With field-check.ps1,
 combine -KeepVisible with -VisibleCost and -Display. Launch and input
 timings always use the ordinary window mode.
+
+To diagnose CPU use without requiring an unobstructed display, run
+  powershell.exe -NoProfile -File .\tools\profile.ps1 -Exe .\Pulse.exe -Seconds 120
+
+Both checks show kernel and user CPU time in milliseconds per second.
+The UI thread is measured directly. Subtracting its time from process
+time estimates the cost of all other threads together. The two calls
+are sequential and Windows rounds CPU times. A zero can mean the
+interval is too short to register. Use the visible test for acceptance.
 
 Startup breakdown with the separate diagnostic executable
   powershell.exe -NoProfile -File .\tools\startup-trace.ps1 -Exe .\diagnostics\Pulse.Trace.exe -Runs 50 -Summary

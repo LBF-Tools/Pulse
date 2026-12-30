@@ -14,6 +14,8 @@ The [30 December validation update](artifacts/v0.76.0/20261230/verification.txt)
 
 The [0.77.0 verification record](artifacts/v0.77.0/verification.txt) includes the release and kit hashes, the thread pool fallback test and paired startup results.
 
+The [30 December 0.77.0 update](artifacts/v0.77.0/20261230/verification.txt) keeps the portable executable unchanged. The [dated kit](dist/Pulse-0.77.0-checks-20261230-win-x64.zip) adds the profiler, separates UI and background CPU time and records early visibility checkpoints. The [source snapshot](artifacts/v0.77.0/20261230/source.zip) includes the updated checks.
+
 The [0.76.0 verification record](artifacts/v0.76.0/verification.txt) includes the package hashes, clean rebuild and contrast checks.
 
 The [0.75.0 verification record](artifacts/v0.75.0/verification.txt) includes the package digests, clean build comparison and live memory tests.
