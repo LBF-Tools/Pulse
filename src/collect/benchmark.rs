@@ -231,13 +231,20 @@ fn profile_row_reuse() {
         );
     }
 }
-fn thread_time() -> u64 {
+// Read both modes together. Individual calls can be shorter than the Windows
+// accounting interval, so report aggregate costs over a whole trial or batch.
+fn thread_times() -> (u64, u64) {
     let [mut c, mut e, mut k, mut u] = [FILETIME::default(); 4];
     assert_ne!(
         unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u) },
         0
     );
-    filetime(k) + filetime(u)
+    (filetime(k), filetime(u))
+}
+
+fn thread_delta(start: (u64, u64)) -> (u64, u64) {
+    let end = thread_times();
+    (end.0 - start.0, end.1 - start.1)
 }
 
 // Run each adapter in its own test process. Compare identical full scans,
@@ -274,7 +281,8 @@ fn fixed_rate_profile(compatibility: bool) {
     let mut metrics = 0;
     let baseline = resources();
     let mut peak = baseline;
-    let cpu = thread_time();
+    let system_start = SystemSample::read().cpu;
+    let cpu = thread_times();
     let start = Instant::now();
     for tick in 1..=120 {
         let due = start + Duration::from_secs(tick);
@@ -299,15 +307,25 @@ fn fixed_rate_profile(compatibility: bool) {
         peak.0 = peak.0.max(bytes);
         peak.1 = peak.1.max(handles);
     }
-    let cost = thread_time() - cpu;
+    let (kernel, user) = thread_delta(cpu);
     let seconds = start.elapsed().as_secs_f64();
+    let system_end = SystemSample::read().cpu;
     let end = resources();
     durations.sort_unstable();
     let ms = |d: Duration| d.as_secs_f64() * 1000.;
     println!("{adapter} | 120 scans in {seconds:.3} s | {rows} rows | {known} verified | {metrics} with CPU and working set");
+    match system_start
+        .zip(system_end)
+        .and_then(|(a, b)| crate::model::busy_percent(a, b))
+    {
+        Some(percent) => println!("Desktop CPU over the trial {percent:.2}%"),
+        None => println!("Desktop CPU unavailable"),
+    }
     println!(
-        "Thread CPU {:.3} ms/s including checks | scan wall ms p50 {:.3} p95 {:.3} max {:.3}",
-        cost as f64 / 10000. / seconds,
+        "Thread CPU {:.3} ms/s including checks (kernel {:.3}, user {:.3}) | scan wall ms p50 {:.3} p95 {:.3} max {:.3}",
+        (kernel + user) as f64 / 10000. / seconds,
+        kernel as f64 / 10000. / seconds,
+        user as f64 / 10000. / seconds,
         ms(durations[59] + durations[60]) / 2.,
         ms(durations[113]),
         ms(durations[119])
@@ -348,7 +366,7 @@ fn one_hz_native_cost() {
     let mut low = usize::MAX;
     let mut high = 0;
     let start_process = times(&process).unwrap().1;
-    let start_thread = thread_time();
+    let start_thread = thread_times();
     let start = Instant::now();
     for i in 1..=600 {
         let next = start + Duration::from_secs(i);
@@ -361,11 +379,13 @@ fn one_hz_native_cost() {
         low = low.min(data.len());
         high = high.max(data.len());
         if i % 60 == 0 {
-            let ticks = thread_time() - start_thread;
+            let (kernel, user) = thread_delta(start_thread);
             let all = times(&process).unwrap().1 - start_process;
             println!(
-                "{i} scans, {low}–{high} bytes, thread {:.3} CPU ms/query, process {:.3} CPU ms/query",
-                ticks as f64 / (10000 * i) as f64,
+                "{i} scans, {low}–{high} bytes, thread {:.3} CPU ms/query (kernel {:.3}, user {:.3}), process {:.3} CPU ms/query",
+                (kernel + user) as f64 / (10000 * i) as f64,
+                kernel as f64 / (10000 * i) as f64,
+                user as f64 / (10000 * i) as f64,
                 all as f64 / (10000 * i) as f64
             );
         }
@@ -721,13 +741,21 @@ fn compare_collectors() {
     }
     // Rotate batches to distribute desktop activity. Accumulate CPU time
     // across repetitions because GetThreadTimes uses coarse accounting.
-    let mut totals = std::collections::BTreeMap::new();
+    #[derive(Default)]
+    struct Totals {
+        kernel: u64,
+        user: u64,
+        elapsed: f64,
+        calls: usize,
+        last_count: usize,
+    }
+    let mut totals = std::collections::BTreeMap::<_, Totals>::new();
     for _ in 0..tests.len() {
         tests.rotate_left(1);
         for &name in &tests {
             let mut count = 0;
             let start = Instant::now();
-            let cpu = thread_time();
+            let cpu = thread_times();
             for _ in 0..12 {
                 count = black_box(match name {
                     "EnumProcesses (PIDs only)" => process_ids(&mut ids),
@@ -767,20 +795,26 @@ fn compare_collectors() {
                     _ => unreachable!(),
                 });
             }
-            let ticks = thread_time() - cpu;
+            let (kernel, user) = thread_delta(cpu);
             let elapsed = start.elapsed().as_secs_f64();
-            let total = totals.entry(name).or_insert((0u64, 0., 0, 0));
-            total.0 += ticks;
-            total.1 += elapsed;
-            total.2 += 12;
-            total.3 = count;
+            let total = totals.entry(name).or_default();
+            total.kernel += kernel;
+            total.user += user;
+            total.elapsed += elapsed;
+            total.calls += 12;
+            total.last_count = count;
         }
     }
-    for (name, (ticks, elapsed, n, count)) in totals {
+    for (name, total) in totals {
+        let ms = |ticks: u64| ticks as f64 / 10000. / total.calls as f64;
         eprintln!(
-            "{name}: {:.3} ms calling thread CPU, {:.3} ms wall, last count {count}, n={n}",
-            ticks as f64 / 10000. / n as f64,
-            elapsed * 1000. / n as f64
+            "{name}: {:.3} ms calling thread CPU (kernel {:.3}, user {:.3}), {:.3} ms wall, last count {}, n={}",
+            ms(total.kernel + total.user),
+            ms(total.kernel),
+            ms(total.user),
+            total.elapsed * 1000. / total.calls as f64,
+            total.last_count,
+            total.calls,
         );
     }
 }

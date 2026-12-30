@@ -797,6 +797,29 @@ Run `./tools/filtered.ps1` to compare a company search with an unfiltered table.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
 
+## Fixed-rate CPU cost on 0.76
+
+The [ten-minute trial](artifacts/v0.76.0/20261230/resource-top-1449.txt) passed all 600 one-second visibility checks with Always on top enabled on the disposable window. The release executable refreshed the full table once a second. Minute checkpoints ranged from 514 to 558 rows and desktop CPU averaged 43.42%. Pulse averaged **12.71 CPU ms/s**, above the 5 ms/s target. Kernel time accounted for 12.34 ms/s. Private memory stayed within 25 MiB at every checkpoint, reaching 4.53 MiB at the end. Working set ended at 17.67 MiB and the handle count went from 170 to 168.
+
+To repeat on a dedicated test monitor, choose its one-based display number. The test stops if the sampled area is covered.
+
+```powershell
+powershell.exe -NoProfile -File .\tools\visible-cost.ps1 -Exe .\dist\Pulse.exe -Seconds 600 -Display 1 -KeepVisible
+```
+
+The [ordinary visible trial](artifacts/v0.76.0/20261230/resource-1438.txt) ran on display 1 with the unfiltered table refreshing once per second. Another window covered the sampled rows at second 293. The first minutes overlapped with recycling old test fixtures. At second 240 the desktop averaged 61.11% CPU and Pulse used 4.70 MiB private. Pulse had already consumed 5.64 CPU seconds, exceeding the 3 seconds allowed over ten minutes. The average to that checkpoint was 23.50 ms/s, including 20.77 in kernel mode. The test stopped before it could establish a ten-minute average.
+
+The [collector benchmarks](src/collect/benchmark.rs) now separate kernel and user CPU time. Each fixed-rate test ran in its own process for 120 seconds after warm-up. The CPU figures cover the collecting thread and its checks. Process identity requires a creation time. A CPU rate requires consecutive samples of the same process.
+
+| Method | Verified / observed | With CPU and working set | Desktop CPU | Thread CPU ms/s | Kernel / user ms/s | Scan p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Native](artifacts/v0.76.0/20261230/fixed_rate_native-cpu.txt) | 67,588 / 67,588 | 65,732 | 55.93% | 2.213 | 2.213 / 0.000 | 17.885 |
+| [Win32](artifacts/v0.76.0/20261230/fixed_rate_win32-cpu.txt) | 51,075 / 70,553 | 49,264 | 50.13% | 20.700 | 19.919 / 0.781 | 51.758 |
+
+In a separate [rotating comparison](artifacts/v0.76.0/20261230/compare_collectors-cpu.txt), 120 native queries without parsing averaged 10.286 CPU ms per call. Parsing a saved buffer averaged 0.130 CPU ms. Windows accounts for thread time in coarse increments. A zero reading means no time was recorded in that mode. The desktop workload, sampling cadence and work included differ across these tests. Only the visible test measures the whole application.
+
+Run the [fixed-rate commands](#collector-coverage-at-one-second) independently. Use `cargo test --release --offline --locked collect::benchmark::compare_collectors -- --exact --ignored --nocapture` for the rotating comparison.
+
 ## Diagnosing slow launches on 0.76
 
 [30 December validation kit](dist/Pulse-0.76.0-checks-20261230-win-x64.zip) | [Verification](artifacts/v0.76.0/20261230/verification.txt) | [Source](artifacts/v0.76.0/20261230/source.zip)
@@ -840,7 +863,7 @@ The [packaged suite](artifacts/v0.76.0/desktop.txt) passed 20 of 22 commands on 
 
 The [field test](artifacts/v0.76.0/field/commands.csv) completed five of six commands on [Windows 11 build 26100.4351](artifacts/v0.76.0/field/environment.json). The workstation had 635 processes at the start. In the [ordinary run](artifacts/v0.76.0/field/frames.txt), desktop CPU averaged 68.0%, outside the planned idle and controlled-load conditions. Across 50 launches, typed search reached a median of 260.33 ms, p95 of 804.68 ms and maximum of 1,373.02 ms. Returning from process creation alone reached p95 of 464.67 ms. The first useful CPU reading reached p95 of 741.27 ms. Filtering, selecting and reversing PID order reached p95 of 49.82, 18.24 and 33.24 ms across 100 trials each.
 
-The [live CPU sort](artifacts/v0.76.0/field/cpu-sort.txt) retained all 100 selections, with p95 of 33.78 ms at 63.1% mean system CPU. All [ten moves and restores](artifacts/v0.76.0/field/displays.txt) passed at 96 DPI. The [five-second rehearsal](artifacts/v0.76.0/visible-cost.txt) passed. In the [longer trial](artifacts/v0.76.0/field/visible.txt), another window covered the list at second 112 even with Always on top enabled. At the one-minute checkpoint Pulse averaged 16.40 CPU ms/s, including 15.10 in the kernel, with 4.39 MiB private. The ten-minute measurement remains incomplete.
+The [live CPU sort](artifacts/v0.76.0/field/cpu-sort.txt) retained all 100 selections, with p95 of 33.78 ms at 63.1% mean system CPU. All [ten moves and restores](artifacts/v0.76.0/field/displays.txt) passed at 96 DPI. The [five-second rehearsal](artifacts/v0.76.0/visible-cost.txt) passed. In the [longer trial](artifacts/v0.76.0/field/visible.txt), another window covered the list at second 112 even with Always on top enabled. At the one-minute checkpoint Pulse averaged 16.40 CPU ms/s, including 15.10 in the kernel, with 4.39 MiB private. The [later ten-minute measurement](#fixed-rate-cpu-cost-on-076) completed on display 1.
 
 In the separate [loaded run](artifacts/v0.76.0/frames-loaded.txt) on display 1, system CPU averaged 80.4%. Four of 50 searches exceeded 500 ms. Search p95 was **697.29 ms**, missing the target. The first useful CPU reading reached p95 of 549.97 ms. Filter, select and reverse PID sort reached p95 of 50.13, 18.04 and 19.24 ms respectively. The [loaded CPU sort](artifacts/v0.76.0/cpu-sort-loaded.txt) retained all 100 selections at p95 of 26.66 ms and mean system CPU of 80.6%.
 
