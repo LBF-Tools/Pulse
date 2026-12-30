@@ -10,6 +10,8 @@ The [28 December validation update](artifacts/v0.72.0/20261228/verification.txt)
 
 The [29 December validation update](artifacts/v0.73.0/20261229/verification.txt) retains the original 0.73.0 portable application. The [dated kit](dist/Pulse-0.73.0-checks-20261229-win-x64.zip) includes a new diagnostic executable, CPU-sort checks, a single-launch measurement, selected-row accessibility checks, independent GPU counters and paired recovery summaries.
 
+The [0.76.0 verification record](artifacts/v0.76.0/verification.txt) includes the package hashes, clean rebuild and contrast checks.
+
 The [0.75.0 verification record](artifacts/v0.75.0/verification.txt) includes the package digests, clean build comparison and live memory tests.
 
 The [0.74.0 verification record](artifacts/v0.74.0/verification.txt) covers the portable package, test kit, collector probe, diagnostic build and source archive.
@@ -97,6 +99,7 @@ Get-FileHash .\artifacts\v0.1.0\Pulse.exe -Algorithm SHA256
 | 0.73.0 | Source | Fixed refresh timing and resumable desktop checks | 1,013,760 | `17e1b0a196de3d508e923ce591ff7e7393475a10830a24520bd32da57bd705ef` |
 | 0.74.0 | Source | Scope unverified selections to one snapshot and package cross-machine checks | 1,014,272 | `07fb47f315d6567e23eb1bc1c3482d6c1db58c73a98b4057b8d67f902c78d28c` |
 | 0.75.0 | Source | Verify native working sets and recheck live outliers by process identity | 1,015,296 | `58595d4be4844d3bed961dd6aace704acfa89191b68f76cb38244239ada9a86e` |
+| 0.76.0 | Source | Preserve selected text and the processor cursor in Windows contrast themes | 1,014,272 | `3b7ff84808f473f7bc4e449ee88febeb022b409ff24e0a0d808916a23a00c43d` |
 
 ## Earliest build evidence
 

@@ -8,9 +8,11 @@ param(
     [switch]$Loaded,
     [switch]$Quick,
     [switch]$VisibleCost,
+    [switch]$KeepVisible,
     [switch]$Displays
 )
 $ErrorActionPreference='Stop'
+if ($KeepVisible -and (!$VisibleCost -or !$Display)) {throw '-KeepVisible needs -VisibleCost and an explicit -Display.'}
 $binary=(Resolve-Path -LiteralPath $Exe).Path
 $probePath=(Resolve-Path -LiteralPath $Probe).Path
 $folder=[IO.Directory]::CreateDirectory("$PSScriptRoot\..\artifacts\field-$(Get-Date -Format yyyyMMdd-HHmmss)-$PID").FullName
@@ -40,6 +42,7 @@ $hostInfo=[ordered]@{
     ProbeSHA256=(Get-FileHash -LiteralPath $probePath).Hash
     Quick=$Quick.IsPresent
     Loaded=$Loaded.IsPresent
+    KeepVisible=$KeepVisible.IsPresent
 }
 $hostInfo | ConvertTo-Json | Set-Content "$folder\environment.json" -Encoding UTF8
 $results=[Collections.Generic.List[object]]::new()
@@ -73,7 +76,9 @@ if ($Loaded) {
 if ($Displays) {Invoke-FieldScript 'displays' 'display-moves' @()}
 if ($VisibleCost) {
     $seconds=if($Quick){'10'}else{'600'}
-    Invoke-FieldScript 'visible' 'visible-cost' @('-Display',"$Display",'-Seconds',$seconds)
+    $options=@('-Display',"$Display",'-Seconds',$seconds)
+    if ($KeepVisible) {$options+='-KeepVisible'}
+    Invoke-FieldScript 'visible' 'visible-cost' $options
 }
 if ((Get-FileHash -LiteralPath $binary).Hash -ne $hostInfo.SHA256) {throw 'Pulse changed during testing.'}
 if ($results | Where-Object {$_.Exit -ne 0}) {throw "Incomplete checks. See $folder\commands.csv"}

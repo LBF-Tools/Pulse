@@ -91,6 +91,14 @@ ten minutes. The test checks exposure at nine points every second. It
 checks the unfiltered list, fixed rate and desktop pixels after warm-up,
 at each minute and at completion. It measures only the app's CPU.
 
+On a dedicated test monitor, add -KeepVisible -Display 2 (substitute
+the desired monitor number). This enables Pulse's Always on top command
+for the disposable window only. The test stops if another window covers
+the sampled area, if you minimize the window, change monitors or turn
+Always on top off. The log identifies this mode. With field-check.ps1,
+combine -KeepVisible with -VisibleCost and -Display. Launch and input
+timings always use the ordinary window mode.
+
 Startup breakdown with the separate diagnostic executable
   powershell.exe -NoProfile -File .\tools\startup-trace.ps1 -Exe .\diagnostics\Pulse.Trace.exe -Runs 50 -Summary
 

@@ -31,29 +31,46 @@ pub(super) struct Palette {
     pub on_accent: u32,
 }
 impl Palette {
+    // Windows pairs COLOR_HIGHLIGHT with COLOR_HIGHLIGHTTEXT. Neither
+    // ordinary text nor an accent is guaranteed to contrast with it.
+    pub fn selection_ink(&self, selected: bool, normal: u32) -> u32 {
+        if selected && self.contrast {
+            self.on_accent
+        } else {
+            normal
+        }
+    }
+
+    pub(super) fn high_contrast(bg: u32, fg: u32, highlight: u32, ink: u32) -> Self {
+        Self {
+            dark: false,
+            contrast: true,
+            bg,
+            panel: bg,
+            alt: bg,
+            text: fg,
+            muted: fg,
+            line: fg,
+            edge: fg,
+            teal: fg,
+            blue: fg,
+            amber: fg,
+            danger: fg,
+            selected: highlight,
+            accent: highlight,
+            on_accent: ink,
+        }
+    }
+
     pub fn new(dark: bool, contrast: bool) -> Self {
         if contrast {
             unsafe {
-                let bg = GetSysColor(COLOR_WINDOW);
-                let fg = GetSysColor(COLOR_WINDOWTEXT);
-                return Self {
-                    dark: false,
-                    contrast,
-                    bg,
-                    panel: bg,
-                    alt: bg,
-                    text: fg,
-                    muted: fg,
-                    line: fg,
-                    edge: fg,
-                    teal: fg,
-                    blue: fg,
-                    amber: fg,
-                    danger: fg,
-                    selected: GetSysColor(COLOR_HIGHLIGHT),
-                    accent: GetSysColor(COLOR_HIGHLIGHT),
-                    on_accent: GetSysColor(COLOR_HIGHLIGHTTEXT),
-                };
+                return Self::high_contrast(
+                    GetSysColor(COLOR_WINDOW),
+                    GetSysColor(COLOR_WINDOWTEXT),
+                    GetSysColor(COLOR_HIGHLIGHT),
+                    GetSysColor(COLOR_HIGHLIGHTTEXT),
+                );
             }
         }
         let pick = |day, night| color(if dark { night } else { day });

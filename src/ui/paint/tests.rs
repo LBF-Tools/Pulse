@@ -1,5 +1,83 @@
 use super::*;
 
+// Make ordinary text exactly the highlight colour. Missing highlight text
+// then leaves an empty tile. Exercise real GDI drawing without changing the
+// user's contrast settings, including a selection change on the same DC.
+#[test]
+fn highlighted_labels_are_visible_in_both_contrast_polarities() {
+    unsafe {
+        let init = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
+        };
+        assert_ne!(InitCommonControlsEx(&init), 0);
+        let h = CreateWindowExW(
+            0,
+            w!("STATIC"),
+            w!("Pulse contrast fixture"),
+            WS_POPUP | WS_CLIPCHILDREN,
+            0,
+            0,
+            980,
+            732,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!h.is_null());
+        let mut a = App::new(h, Workers::start(None));
+        a.scale(96);
+        a.layout();
+        let screen = GetDC(h);
+        let surface = Surface::new(screen, a.width, a.height).unwrap();
+        ReleaseDC(h, screen);
+        let dc = surface.dc;
+        let mut users = crate::ui::users::Users::default();
+        users.rows.push(crate::sessions::Usage::default());
+        let mut image = crate::ui::image_info::ImageInfo {
+            key: Key { pid: 123, born: 42 }.into(),
+            name: "test.exe".into(),
+            command: None,
+            security: false,
+            result: None,
+        };
+        for (window, label) in [(0, 0xffffff), (0xffffff, 0)] {
+            a.theme = Palette::high_contrast(window, label, label, window);
+            let canvas = Canvas {
+                a: &a,
+                dc,
+                compact: false,
+            };
+            let check = |r: RECT| {
+                let center = (r.top + r.bottom) / 2;
+                assert_eq!(GetPixel(dc, r.left + 7, center), label);
+                let mut ink = 0;
+                for y in center - 9..=center + 9 {
+                    for x in r.left + 10..r.right - 10 {
+                        let pixel = GetPixel(dc, x, y);
+                        assert_ne!(pixel, CLR_INVALID);
+                        if (pixel & 255).abs_diff(label & 255) > 128 {
+                            ink += 1;
+                        }
+                    }
+                }
+                assert!(ink > 12, "no legible text on the highlighted surface");
+            };
+            canvas.users_view(&users);
+            check(rect(18, 158, 240, 212));
+            for tab in [0, 1] {
+                image.security = tab == 1;
+                canvas.image_view(&image);
+                check(a.image_tab_rect(tab));
+                let inactive = a.image_tab_rect(1 - tab);
+                assert_eq!(GetPixel(dc, inactive.left + 7, 76), window);
+            }
+        }
+        DestroyWindow(h);
+    }
+}
+
 #[test]
 fn fallback_refresh_clears_the_native_selection_and_actions() {
     use crate::model::Row;

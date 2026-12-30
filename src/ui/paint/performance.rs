@@ -429,6 +429,7 @@ impl Canvas<'_> {
             let y = p(158) + (i - start) as i32 * p(58);
             let bottom = y + p(54);
             let selected = i == users.selected;
+            let ink = |normal| t.selection_ink(selected, normal);
             let bg = if selected { t.selected } else { t.panel };
             rounded(
                 dc,
@@ -452,7 +453,7 @@ impl Canvas<'_> {
                 session.map_or("—", |s| s.state)
             };
             let color = if label == "Active" { t.teal } else { t.muted };
-            text(name, p(32), id, y, bottom, 2, t.text, DT_LEFT);
+            text(name, p(32), id, y, bottom, 2, ink(t.text), DT_LEFT);
             text(
                 &row.id.to_string(),
                 id,
@@ -460,10 +461,10 @@ impl Canvas<'_> {
                 y,
                 bottom,
                 0,
-                t.muted,
+                ink(t.muted),
                 DT_RIGHT,
             );
-            text(label, state, procs, y, bottom, 2, color, DT_LEFT);
+            text(label, state, procs, y, bottom, 2, ink(color), DT_LEFT);
             text(
                 &row.count.to_string(),
                 procs,
@@ -471,7 +472,7 @@ impl Canvas<'_> {
                 y,
                 bottom,
                 0,
-                t.text,
+                ink(t.text),
                 DT_RIGHT,
             );
             let rate = if row.measured == 0 || stale {
@@ -481,14 +482,23 @@ impl Canvas<'_> {
             } else {
                 format!("{:.1}%", row.cpu)
             };
-            text(&rate, cpu, mem - p(10), y, bottom, 2, t.teal, DT_RIGHT);
+            text(&rate, cpu, mem - p(10), y, bottom, 2, ink(t.teal), DT_RIGHT);
             let usage = row
                 .memory
                 .filter(|_| !stale && row.count > 0)
                 .map_or_else(|| "—".into(), memory);
-            text(&usage, mem, w - p(60), y, bottom, 2, t.blue, DT_RIGHT);
+            text(&usage, mem, w - p(60), y, bottom, 2, ink(t.blue), DT_RIGHT);
             if row.count > 0 && !stale {
-                text("›", w - p(55), w - p(20), y, bottom, 1, t.teal, DT_CENTER);
+                text(
+                    "›",
+                    w - p(55),
+                    w - p(20),
+                    y,
+                    bottom,
+                    1,
+                    ink(t.teal),
+                    DT_CENTER,
+                );
             }
         }
         self.fill(p(18), h - p(57), w - p(36), 1, t.line);
@@ -622,7 +632,11 @@ impl Canvas<'_> {
                 label,
                 r,
                 a.fonts[3],
-                if active { t.teal } else { t.muted },
+                if active {
+                    t.selection_ink(true, t.teal)
+                } else {
+                    t.muted
+                },
                 DT_CENTER,
             );
         }
@@ -1000,7 +1014,7 @@ impl Canvas<'_> {
             p(94),
             2,
             if efficiency {
-                t.teal
+                t.selection_ink(true, t.teal)
             } else if new.power.is_none() {
                 t.muted
             } else {
@@ -1129,7 +1143,7 @@ impl Canvas<'_> {
                     y + p(31),
                     2,
                     if on {
-                        t.teal
+                        t.selection_ink(true, t.teal)
                     } else if available {
                         t.muted
                     } else {
@@ -1138,7 +1152,22 @@ impl Canvas<'_> {
                     DT_CENTER,
                 );
                 if on {
-                    self.fill(x + (r - x) / 3, y + p(27), (r - x) / 3, p(2), t.teal);
+                    self.fill(
+                        x + (r - x) / 3,
+                        y + p(27),
+                        (r - x) / 3,
+                        p(2),
+                        t.selection_ink(true, t.teal),
+                    );
+                }
+                // In contrast themes edge and accent are both window text.
+                // Keep the keyboard cursor distinct from enabled CPUs.
+                if t.contrast && i as usize == s.cursor {
+                    let inset = p(3);
+                    DrawFocusRect(
+                        dc,
+                        &rect(x + inset, y + inset, r - inset, y + p(31) - inset),
+                    );
                 }
             }
         } else {

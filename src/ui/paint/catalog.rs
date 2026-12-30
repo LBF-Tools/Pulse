@@ -212,7 +212,7 @@ impl Canvas<'_> {
                 );
             }
             if selected {
-                self.fill(p(18), y, p(3), p(34), t.teal);
+                self.fill(p(18), y, p(3), p(34), t.selection_ink(true, t.teal));
             }
             let pid = if row.pid > 0 {
                 row.pid.to_string()

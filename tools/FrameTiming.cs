@@ -34,7 +34,8 @@ public static partial class PulseSmoke {
         Check(SetWindowPos(w,new IntPtr(-2),0,0,0,0,0x13),"release frame fixture");
     }
 
-    static Action<IntPtr,IntPtr> FrameProbe(int display){
+    static Action<IntPtr,IntPtr> FrameProbe(int display,bool keepVisible=false){
+        Check(!keepVisible||display>0,"choose a monitor for always on top");
         if(display==0)return CheckFrame;
         IntPtr[] monitors;Rectangle[] bounds;
         GetDisplays(out monitors,out bounds);
@@ -56,6 +57,12 @@ public static partial class PulseSmoke {
                 // the window or lift it again if the user covers the test.
                 Check(w!=placed,"fixture moved off the requested display");
                 PlaceFixture(w,x,y);
+                // Only the opt-in resource test uses Pulse's Always on top
+                // command. It affects this disposable window until it closes.
+                if(keepVisible){
+                    Send(w,0x111,28,0);
+                    Check((GetWindowStyle(w,-20)&8)!=0,"Always on top unavailable");
+                }
                 placed=w;
                 Check(MonitorFromWindow(w,0)==target,"fixture did not reach requested display");
             }
@@ -86,13 +93,23 @@ public static partial class PulseSmoke {
         }
     }
 
-    static bool Exposed(IntPtr control,Rectangle area,out Rectangle desktop){
+    static bool Exposed(IntPtr control,Rectangle area,out Rectangle desktop,bool explain=false){
         var top=area.Location;
         Check(ClientToScreen(control,ref top),"control position");
         desktop=new Rectangle(top,area.Size);
         foreach(var x in new[]{desktop.Left,desktop.Left+area.Width/2,desktop.Right-1})
-            foreach(var y in new[]{desktop.Top,desktop.Top+area.Height/2,desktop.Bottom-1})
-                if(WindowFromPoint(new Point(x,y))!=control)return false;
+            foreach(var y in new[]{desktop.Top,desktop.Top+area.Height/2,desktop.Bottom-1}){
+                var hit=WindowFromPoint(new Point(x,y));
+                if(hit==control)continue;
+                if(explain){
+                    uint pid,owner;
+                    GetWindowThreadProcessId(control,out pid);
+                    GetWindowThreadProcessId(hit,out owner);
+                    string kind=hit==IntPtr.Zero?"no window":owner==pid?"fixture control":"other window";
+                    Console.WriteLine("Exposure failed at sample offset {0},{1} | {2}",x-desktop.Left,y-desktop.Top,kind);
+                }
+                return false;
+            }
         return true;
     }
 
@@ -307,14 +324,15 @@ public static partial class PulseSmoke {
 
     // Measure one full list at a fixed rate. Only the test host reads back
     // pixels. Establish the display before starting the target CPU counters.
-    public static void VisibleCost(string exe,int display,int seconds){
+    public static void VisibleCost(string exe,int display,int seconds,bool keepVisible){
         var old=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
             CheckTestDesktop("visible cost startup");
             using(var app=new Meter()){
                 app.Open(exe);
                 var w=app.Window;var list=GetDlgItem(w,11);var edit=GetDlgItem(w,10);
-                FrameProbe(display)(list,IntPtr.Zero);
+                Console.WriteLine("Always on top for this test window: {0}",keepVisible);
+                FrameProbe(display,keepVisible)(list,IntPtr.Zero);
                 var monitor=MonitorFromWindow(w,0);
                 Thread.Sleep(6000);
                 Action verify=()=>{
@@ -339,7 +357,9 @@ public static partial class PulseSmoke {
                     Thread.Sleep(Math.Max(0,at*1000-(int)clock.ElapsedMilliseconds));
                     Check(clock.ElapsedMilliseconds-at*1000<1000,"missed visibility check at second "+at);
                     CheckTestDesktop("visible second "+at);
-                    Check(Exposed(list,rows,out unused),"list covered at second "+at);
+                    Check(!IsIconic(w)&&MonitorFromWindow(w,0)==monitor,"fixture hidden or moved at second "+at);
+                    if(keepVisible)Check((GetWindowStyle(w,-20)&8)!=0,"Always on top was turned off");
+                    Check(Exposed(list,rows,out unused,true),"list covered at second "+at);
                     if(at%60!=0 && at!=seconds)continue;
                     verify();
                     ulong a,b,c;

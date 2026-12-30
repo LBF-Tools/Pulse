@@ -248,10 +248,11 @@ pub(super) unsafe fn dialog_button(h: HWND, d: &DRAWITEMSTRUCT, t: Palette, dang
     let off = d.itemState & ODS_DISABLED != 0;
     let primary = d.CtlID as i32 == IDOK && !off;
     let pressed = d.itemState & ODS_SELECTED != 0;
-    let bg = if primary {
-        if t.contrast {
-            t.selected
-        } else if pressed {
+    let highlighted = t.contrast && (primary || pressed);
+    let bg = if highlighted {
+        t.selected
+    } else if primary {
+        if pressed {
             t.blue
         } else {
             t.accent
@@ -261,7 +262,9 @@ pub(super) unsafe fn dialog_button(h: HWND, d: &DRAWITEMSTRUCT, t: Palette, dang
     } else {
         t.panel
     };
-    let fg = if off {
+    let fg = if highlighted {
+        t.on_accent
+    } else if off {
         t.muted
     } else if danger {
         t.danger

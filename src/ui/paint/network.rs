@@ -74,7 +74,11 @@ impl Canvas<'_> {
             let (l, r) = (step(i), step(i + 1));
             let active = i == n.tab;
             if active {
-                let base = mix(t.panel, t.teal, 16);
+                let base = if t.contrast {
+                    t.selected
+                } else {
+                    mix(t.panel, t.teal, 16)
+                };
                 rounded(
                     dc,
                     rect(l + p(3), p(110), r - p(3), p(144)),
@@ -90,7 +94,11 @@ impl Canvas<'_> {
                 p(107),
                 p(147),
                 2,
-                if active { t.teal } else { t.muted },
+                if active {
+                    t.selection_ink(true, t.teal)
+                } else {
+                    t.muted
+                },
                 DT_CENTER,
             );
         }
@@ -170,7 +178,9 @@ impl Canvas<'_> {
                     y,
                     w - p(36),
                     p(34),
-                    if selected {
+                    if selected && t.contrast {
+                        t.selected
+                    } else if selected {
                         mix(t.panel, t.teal, 18)
                     } else {
                         t.panel
@@ -178,7 +188,7 @@ impl Canvas<'_> {
                 );
             }
             if selected {
-                self.fill(p(18), y, p(3), p(34), t.teal);
+                self.fill(p(18), y, p(3), p(34), t.selection_ink(true, t.teal));
             }
             let local = row.local.to_string();
             let remote = row.remote.map_or_else(|| "—".into(), |v| v.to_string());
@@ -200,7 +210,7 @@ impl Canvas<'_> {
                     y,
                     y + p(34),
                     if i == 0 || i == 3 { 2 } else { 0 },
-                    color,
+                    t.selection_ink(selected, color),
                     if i == 3 { DT_RIGHT } else { DT_LEFT },
                 );
             }

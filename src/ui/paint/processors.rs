@@ -167,7 +167,11 @@ impl Canvas<'_> {
                 &label,
                 r,
                 a.fonts[2],
-                if active { t.teal } else { t.muted },
+                if active {
+                    t.selection_ink(true, t.teal)
+                } else {
+                    t.muted
+                },
                 DT_CENTER,
             );
         }

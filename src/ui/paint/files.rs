@@ -182,13 +182,9 @@ impl Canvas<'_> {
                     );
                 }
                 if selected {
-                    self.fill(p(18), u, p(3), p(53), t.teal);
+                    self.fill(p(18), u, p(3), p(53), t.selection_ink(true, t.teal));
                 }
-                let fg = if selected && t.contrast {
-                    t.on_accent
-                } else {
-                    t.text
-                };
+                let fg = t.selection_ink(selected, t.text);
                 let row = a
                     .view
                     .snap
