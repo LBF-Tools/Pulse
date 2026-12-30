@@ -114,6 +114,15 @@ time estimates the cost of all other threads together. The two calls
 are sequential and Windows rounds CPU times. A zero can mean the
 interval is too short to register. Use the visible test for acceptance.
 
+Table repaint comparison with a second build
+  powershell.exe -NoProfile -File .\tools\paint.ps1 -Exe .\Pulse.exe -Baseline C:\previous\Pulse.exe -Frames 64 -Rounds 6
+
+Use builds with Manual refresh and the same table layout. Both windows
+hold a snapshot. Each pair redraws matching regions in alternating order.
+The first window also alternates across rounds. The three medians report
+millions of UI thread cycles for scattered cells, four numeric columns
+and the full table body. These figures exclude desktop presentation.
+
 Startup breakdown with the separate diagnostic executable
   powershell.exe -NoProfile -File .\tools\startup-trace.ps1 -Exe .\diagnostics\Pulse.Trace.exe -Runs 50 -Summary
 

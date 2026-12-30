@@ -1004,14 +1004,21 @@ public static partial class PulseSmoke {
             }
         }finally{SetThreadDpiAwarenessContext(previous);}
     }
-    public static double[] PaintCost(string exe,int frames){
+    public static double[][] PaintCost(string exe,int frames,string baseline){
         var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try{
-            using(var app=new Meter()){
+            CheckTestDesktop("table repaint start");
+            using(var app=new Meter())
+            using(var other=String.IsNullOrEmpty(baseline)?null:new Meter()){
                 app.Open(exe);
-                SetRate(app.Window,2);
-                Thread.Sleep(1000);
-                var list=GetDlgItem(app.Window,11);
+                if(other!=null)other.Open(baseline);
+                var apps=other==null?new[]{app}:new[]{app,other};
+                var lists=Array.ConvertAll(apps,a=>GetDlgItem(a.Window,11));
+                // Keep both snapshots stationary. A five-second refresh can
+                // otherwise fall inside one build's measurements under load.
+                Thread.Sleep(1200); // Allow both samplers to supply CPU deltas.
+                foreach(var a in apps)SetRate(a.Window,3);
+                var list=lists[0];
                 var header=Send(list,0x101f,0,0);
                 Rectangle table,head;
                 Check(GetClientRect(list,out table),"table bounds");
@@ -1021,28 +1028,46 @@ public static partial class PulseSmoke {
                 int rows=Math.Min(16,Send(list,0x1028,0,0).ToInt32()); // LVM_GETCOUNTPERPAGE
                 Check(rows>=6&&Count(list)>=rows,"need six populated rows");
                 int step=(table.Height-head.Height)/rows;
-                var result=new double[3];
+                if(other!=null){
+                    Rectangle b,h;
+                    Check(GetClientRect(lists[1],out b)&&b==table,"different table bounds");
+                    Check(GetClientRect(Send(lists[1],0x101f,0,0),out h)&&h==head,"different headers");
+                    Check(GetDpiForWindow(list)==GetDpiForWindow(lists[1])&&Count(lists[1])>=rows,"different scale or too few rows");
+                    Check(Send(list,0x1028,0,0)==Send(lists[1],0x1028,0,0),"different row heights");
+                    for(int i=0;i<6;i++)Check(Send(lists[1],0x101d,i,0).ToInt32()==x[i+1]-x[i],"different column widths");
+                }
+                var result=Array.ConvertAll(apps,a=>new double[3]);
                 for(int pattern=0;pattern<3;pattern++){
+                    CheckTestDesktop("table repaint");
                     var region=CreateRectRgn(0,0,0,0);
+                    Check(region!=IntPtr.Zero,"allocate repaint region");
                     try{
                         for(int i=0;i<rows;i++){
                             int left=pattern==2?0:pattern==1?2:2+i%4;
                             int right=pattern==0?left+1:6;
                             var cell=CreateRectRgn(x[left],head.Height+i*step,x[right],head.Height+(i+1)*step);
+                            Check(cell!=IntPtr.Zero,"allocate repaint cell");
                             try{Check(CombineRgn(region,region,cell,2)!=0,"repaint region");}
                             finally{DeleteObject(cell);}
                         }
-                        var samples=new double[frames];
+                        var samples=Array.ConvertAll(apps,a=>new double[frames]);
                         for(int i=-3;i<frames;i++){
-                            ulong t=app.UiCycles();
-                            Check(RedrawWindow(list,IntPtr.Zero,region,0x101),"redraw table");
-                            Send(list,0,0,0); // Wait for the UI thread to finish.
-                            if(i>=0)samples[i]=(app.UiCycles()-t)/1000000.0;
+                            for(int j=0;j<apps.Length;j++){
+                                int k=(i&1)==0?j:apps.Length-1-j;
+                                ulong t=apps[k].UiCycles();
+                                Check(RedrawWindow(lists[k],IntPtr.Zero,region,0x101),"redraw table");
+                                Send(lists[k],0,0,0); // Wait for the UI thread to finish.
+                                if(i>=0)samples[k][i]=(apps[k].UiCycles()-t)/1000000.0;
+                            }
                         }
-                        Array.Sort(samples);
-                        result[pattern]=samples[frames/2];
+                        for(int k=0;k<apps.Length;k++){
+                            Check(samples[k].Length>0&&Array.TrueForAll(samples[k],v=>v>0),"missing repaint cycles");
+                            Array.Sort(samples[k]);
+                            result[k][pattern]=(samples[k][(frames-1)/2]+samples[k][frames/2])/2;
+                        }
                     }finally{DeleteObject(region);}
                 }
+                CheckTestDesktop("table repaint end");
                 return result;
             }
         }finally{SetThreadDpiAwarenessContext(previous);}

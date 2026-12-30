@@ -1,10 +1,10 @@
-# Pulse 0.77
+# Pulse 0.78
 
 A portable, single-window task manager for Windows 11 x64. Pulse runs as the current user, keeps process history in memory unless you export a table and exits when its window closes. It does not register a shortcut, install a service or replace Windows Task Manager.
 
 ## Run
 
-Extract the [portable ZIP](dist/Pulse-0.77.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
+Extract the [portable ZIP](dist/Pulse-0.78.0-win-x64.zip) and run **Pulse.exe**, or open [dist/Pulse.exe](dist/Pulse.exe) from a packaged workspace. This local development build is unsigned. The ZIP includes the [quick-start guide](tools/QuickStart.txt) and third-party notices. The executable runs on its own.
 
 To open a filtered list directly, use a shortcut or run one of these commands from PowerShell in the extracted folder.
 
@@ -749,7 +749,7 @@ Run `powershell.exe -NoProfile -File .\tools\acceptance.ps1` from the project di
 | `-Baseline .\artifacts\v0.66.0\Pulse.exe` | Include an earlier version running Auto alongside the endurance fixtures |
 | `-Quick` | Reduce launch trials to five, interaction trials to ten and endurance to 30 seconds for a smoke check |
 
-For a PC without Rust, extract the [updated validation kit](dist/Pulse-0.77.0-checks-20261230-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`. To preserve the existing portable release and create a dated kit, add `-Supplement 20261230`.
+For a PC without Rust, extract the [updated validation kit](dist/Pulse-0.78.0-checks-win-x64.zip) to a writable folder and run `powershell.exe -NoProfile -File .\tools\acceptance.ps1 -Prebuilt` from that folder. It uses the packaged binaries and skips the source-level tests. The kit includes a separate diagnostic build that can delay the first or second scan. It also includes test fixture code and [instructions](tools/Checks.txt). Build it with `powershell.exe -NoProfile -File .\tools\package-checks.ps1`. To preserve the existing portable release and create a dated kit, add `-Supplement 20261230`.
 
 Timing and Loaded use aggregate Windows counters on systems with up to 64 logical processors in one group. Check the observed mean and fraction of half-second intervals within 75–85% before interpreting a loaded run. Loaded is opt-in. The default suite uses a synthetic clock for two hours of process churn. The separate `-Suite Churn` run uses real time. The simulated lock sends a Windows session notification to one fixture and leaves the desktop unlocked. Keep the log local if it contains machine paths or process IDs.
 
@@ -796,6 +796,58 @@ With `-Adaptive` alone, the profiler compares Auto against fixed one-second refr
 Run `./tools/filtered.ps1` to compare a company search with an unfiltered table. Both windows have Details open on the same executable. Add `-Baseline` with another build to run the same company search on both versions. The script requests foreground Auto, reverses launch order for the second round and checks the selected file path at both ends of each measurement. Add `-Fixed` for one-second process refresh. Use `-ComparePaused` on its own to compare Pause list with Auto while both windows show the same company search and Details. The two windows can have different process counts when Windows starts or stops processes during a run.
 
 See the [research report](research.html) for the design rationale, a separate enumeration benchmark and proposed performance targets. UI test timings measure when a control responds and exclude presentation latency. They do not certify the proposed targets under load.
+
+## Table repainting in 0.78
+
+[Portable Windows app](dist/Pulse-0.78.0-win-x64.zip) | [Validation kit](dist/Pulse-0.78.0-checks-win-x64.zip) | [Verification](artifacts/v0.78.0/verification.txt) | [Source](artifacts/v0.78.0/source.zip)
+
+The [row renderer](src/ui/paint.rs) now restores the font, text color, background color and background mode directly after drawing a row. The name column still saves the full Windows drawing context because it clips icons and tree markers. Pulse keeps the same sampling rate, sorting rules and selection behavior.
+
+The [repaint comparison](tools/paint.ps1) opens both builds, waits for CPU readings, then holds both tables on Manual. It checks display scale and table geometry before replaying matching regions. Each round alternates which build draws first for each frame. The next round reverses launch order. This limits the effect of changes in desktop activity. The two snapshots can contain different process data.
+
+```powershell
+powershell.exe -NoProfile -File .\tools\paint.ps1 -Exe .\dist\Pulse.exe -Baseline .\artifacts\v0.77.0\Pulse.exe -Frames 64 -Rounds 6
+```
+
+The [packaged builds](artifacts/v0.78.0/paint.txt) each drew 64 measured frames per pattern in each of six rounds. The two middle columns show the median of the six round medians in millions of UI thread cycles. The [paired reduction](artifacts/v0.78.0/paint-summary.txt) is the median percentage saved within a round. These timings end when the control finishes painting and exclude desktop presentation.
+
+| Region | 0.77 | 0.78 | Paired reduction | Rounds using fewer cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Scattered cells | 3.525 | 3.099 | 9.77% | 5 of 6 |
+| Four numeric columns | 3.983 | 3.545 | 7.99% | 6 of 6 |
+| Table body | 8.881 | 8.492 | 3.02% | 4 of 6 |
+
+An earlier [text width cache](artifacts/v0.78.0/width-cache.txt) reduced numeric repaint cycles in only two of six rounds. It was removed. The [drawing state experiment](artifacts/v0.78.0/row-state.txt) improved numeric repaint costs in all six rounds. The packaged comparison above includes a longer warm-up before switching to Manual.
+
+The [model suite](artifacts/v0.78.0/model.txt) passed 232 standard tests, the three two-hour simulations and 360 layouts. All 4,214 CPU and transfer comparisons were within bounds. One working-set outlier matched on recheck. The new [drawing state regression](artifacts/v0.78.0/row-test.txt) checks a full row, a numeric clip and an unavailable row on the same drawing surface.
+
+The [packaged desktop suite](artifacts/v0.78.0/desktop.txt) passed all 22 quick checks in one run, including 1,120 live resize comparisons, row reordering and deselection, launch filtering, MSAA names and selection, tray behavior and simulated suspend and resume. The [single-build repaint test](artifacts/v0.78.0/single.txt) also completed. A [clean rebuild](artifacts/v0.78.0/clean-code.txt) produced the same executable code section. The [diagnostic build](artifacts/v0.78.0/clean-tests.txt) passed 232 standard tests. The [portable ZIP](artifacts/v0.78.0/package.txt) is 510,808 bytes and unpacks to 1,021,739 bytes. The kit contains 52 files.
+
+### Fixed-rate profile on 0.78
+
+Two [45-second comparisons](artifacts/v0.78.0/profile.txt) ran the unfiltered table at one refresh per second. The builds ran together with launch order reversed for the second round. The table shows CPU milliseconds per second. The UI column combines the window thread's kernel and user time. The remaining thread time includes collection, icon work and any other background activity.
+
+| Round | Version | Rows at end | UI | Other threads | Whole process | Private MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.77 | 612 | 6.921 | 8.305 | 15.23 | 4.10 |
+| 1 | 0.78 | 611 | 5.194 | 9.349 | 14.54 | 4.06 |
+| 2 | 0.77 | 592 | 7.273 | 6.581 | 13.85 | 3.87 |
+| 2 | 0.78 | 592 | 5.890 | 8.315 | 14.20 | 3.89 |
+
+The UI thread used less CPU time in both rounds. The difference in whole-process CPU changed direction. Both builds exceeded the 5 ms/s budget. These short profiles allow overlapping windows. Use the separate ten-minute visibility test to evaluate the full target.
+
+### Ten-minute visibility trial on 0.78
+
+The [complete trial on display 2](artifacts/v0.78.0/visible-second.txt) passed all 600 one-second exposure checks in ordinary window mode. The unfiltered table refreshed once per second with 420 to 526 rows at the checkpoints. Mean desktop CPU was 32.83%.
+
+| Measurement | Observed | Target |
+| --- | ---: | ---: |
+| Whole-process CPU | 10.57 ms/s | At most 5 ms/s |
+| Highest private memory at a checkpoint | 3.80 MiB | At most 25 MiB |
+
+The UI thread accounted for 3.411 CPU ms/s and the other threads together accounted for 7.161 ms/s, including 6.901 in kernel mode. The background work alone exceeded the whole-app budget. The counters do not identify which Windows calls accounted for that time. The [12 cumulative readings](artifacts/v0.78.0/cost-check.txt) agree with the process totals within rounding precision. The final working set was 14.96 MiB. Handle count went from 155 to 153. GDI and USER counts stayed at 66 and 54 at both endpoints.
+
+On display 1, the [first attempt](artifacts/v0.78.0/visible.txt) recorded 4.95 CPU ms/s at the four-minute checkpoint before another window covered the table at second 297. The [Always on top attempt](artifacts/v0.78.0/visible-top.txt) failed the initial pixel check. Neither attempt counts toward the ten-minute target.
 
 ## Starting the sampler in 0.77
 

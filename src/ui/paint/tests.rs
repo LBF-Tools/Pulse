@@ -432,6 +432,97 @@ fn scaled_control_layout() {
 }
 
 #[test]
+fn row_paint_preserves_the_list_drawing_context() {
+    use crate::model::Row;
+    unsafe {
+        let init = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
+        };
+        assert_ne!(InitCommonControlsEx(&init), 0);
+        let h = CreateWindowExW(
+            0,
+            w!("STATIC"),
+            w!("Row drawing fixture"),
+            WS_POPUP | WS_CLIPCHILDREN,
+            0,
+            0,
+            980,
+            732,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!h.is_null());
+        let mut a = App::new(h, Workers::start(None));
+        a.theme.contrast = false;
+        a.rebuild(Update::Sample(
+            Snapshot {
+                rows: vec![Row {
+                    key: Key { pid: 1234, born: 0 },
+                    name: "fixture.exe".into(),
+                    cpu: Some(26.5),
+                    memory: Some(10 << 20),
+                    ..Default::default()
+                }],
+                cpu: None,
+                ram: Some((100 << 20, 500 << 20)),
+                at: Instant::now(),
+                fallback: true,
+            },
+            None,
+        ));
+        let screen = GetDC(h);
+        let surface = Surface::new(screen, 980, 80).unwrap();
+        ReleaseDC(h, screen);
+        let dc = surface.dc;
+        let mut d = NMLVCUSTOMDRAW::default();
+        d.nmcd.hdc = dc;
+        d.nmcd.dwDrawStage = CDDS_ITEMPREPAINT;
+        d.nmcd.rc = rect(0, 0, 960, 32);
+        for col in 0..6 {
+            a.columns[col] = rect(160 * col as i32, 0, 160 * (col as i32 + 1), 32);
+        }
+        SetBkMode(dc, OPAQUE as i32);
+        SetBkColor(dc, 0x112233);
+        SetTextColor(dc, 0x445566);
+        SetDCBrushColor(dc, 0x778899);
+        let state = || {
+            let mut r = RECT::default();
+            let clip = GetClipBox(dc, &mut r);
+            (
+                GetCurrentObject(dc, OBJ_FONT as u32),
+                GetCurrentObject(dc, OBJ_BRUSH as u32),
+                GetCurrentObject(dc, OBJ_PEN as u32),
+                GetBkMode(dc),
+                GetBkColor(dc),
+                GetTextColor(dc),
+                GetDCBrushColor(dc),
+                GetDCPenColor(dc),
+                GetTextAlign(dc),
+                (clip, r.left, r.top, r.right, r.bottom),
+            )
+        };
+        for (left, row) in [(0, 0), (320, 0), (320, 1)] {
+            IntersectClipRect(dc, left, 0, 960, 32);
+            d.nmcd.dwItemSpec = row;
+            let before = state();
+            assert_eq!(
+                a.draw_cell(&mut d),
+                if row == 0 {
+                    CDRF_SKIPDEFAULT as isize
+                } else {
+                    0
+                }
+            );
+            assert_eq!(state(), before);
+        }
+        DestroyWindow(h);
+    }
+}
+
+#[test]
 fn clipping_keeps_partial_cells_and_the_unoccupied_row_margin() {
     unsafe {
         let dc = CreateCompatibleDC(null_mut());

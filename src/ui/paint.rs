@@ -173,11 +173,13 @@ unsafe fn visible_cells(
     Some(visible)
 }
 // A solid rectangle needs no text or brush. Keep the table's background
-// fills in the same GDI batch as the text. The row restores its DC on exit.
+// fills in the same GDI batch as the text. Keep the fallback brush local.
 unsafe fn row_fill(dc: HDC, area: RECT, color: u32) {
     SetBkColor(dc, color);
     if ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &area, null(), 0, null()) == 0 {
+        let prior = GetDCBrushColor(dc);
         fill(dc, area, color);
+        SetDCBrushColor(dc, prior);
     }
 }
 unsafe fn stroke(dc: HDC, c: u32, width: i32, points: &[POINT]) {
@@ -1791,15 +1793,24 @@ impl App {
         } else {
             t.alt
         };
-        let saved = SaveDC(dc);
-        SetBkMode(dc, TRANSPARENT as i32);
+        // Numeric updates change only these attributes. Clipping and icon
+        // drawing in the name column still use their own saved context.
+        let old_mode = SetBkMode(dc, TRANSPARENT as i32);
+        let old_bg = GetBkColor(dc);
+        let old_text = GetTextColor(dc);
         row_fill(dc, rect(0, r.top, self.width, r.bottom), bg);
         if selected {
             row_fill(dc, rect(0, r.top, p(3), r.bottom), t.teal);
         }
         let mid = (r.top + r.bottom) / 2;
         let font = if group { self.fonts[2] } else { self.fonts[0] };
-        SelectObject(dc, font);
+        let old_font = SelectObject(dc, font);
+        let restore = || {
+            SelectObject(dc, old_font);
+            SetTextColor(dc, old_text);
+            SetBkColor(dc, old_bg);
+            SetBkMode(dc, old_mode);
+        };
         if self.review.is_some() {
             if let Some(exit) = self.exit_at(i) {
                 let now = Instant::now();
@@ -1821,11 +1832,11 @@ impl App {
                     }
                 }
             }
-            RestoreDC(dc, saved);
+            restore();
             return CDRF_SKIPDEFAULT as isize;
         }
         let Some(row) = self.view.display(i) else {
-            RestoreDC(dc, saved);
+            restore();
             return 0;
         };
         let alerts = self.alert_cells(row, group);
@@ -1837,6 +1848,11 @@ impl App {
             }
             if col == 0 {
                 let save = SaveDC(dc);
+                if save == 0 {
+                    // Never leave a column clip installed on a shared DC.
+                    restore();
+                    return 0;
+                }
                 IntersectClipRect(dc, left, r.top, right, r.bottom);
                 let mut x = left + p(10);
                 if self.view.mode != Mode::List {
@@ -1967,7 +1983,7 @@ impl App {
                 ink,
             );
         }
-        RestoreDC(dc, saved);
+        restore();
         CDRF_SKIPDEFAULT as isize
     }
     pub(super) fn update_control_style(&self) {
