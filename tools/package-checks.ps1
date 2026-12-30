@@ -14,45 +14,66 @@ try {
     $app = (Resolve-Path "dist\Pulse-$version-win-x64.zip").Path
     $suffix = if ($Supplement) { "-$Supplement" } else { '' }
     $kit = Join-Path $PWD "dist\Pulse-$version-checks$suffix-win-x64.zip"
-    $stage = Join-Path $PWD "artifacts\checks-$([guid]::NewGuid().ToString('N'))"
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::ExtractToDirectory($app,$stage)
-    if ((Get-FileHash "$stage\Pulse.exe").Hash -ne (Get-FileHash 'dist\Pulse.exe').Hash) {
-        throw 'Portable archive differs from the release executable.'
+    $files = [ordered]@{
+        'diagnostics/Pulse.Trace.exe' = $trace.FullName
+        'diagnostics/snapshot-probe.exe' = 'target/probe/release/snapshot-probe.exe'
+        'tools/SelectionProbe.cpp' = 'tools/SelectionProbe.cpp'
+        'Checks.txt' = 'tools/Checks.txt'
     }
-    $diagnostics = [IO.Directory]::CreateDirectory((Join-Path $stage 'diagnostics'))
-    Copy-Item -LiteralPath $trace.FullName -Destination (Join-Path $diagnostics.FullName 'Pulse.Trace.exe')
-    Copy-Item -LiteralPath 'target/probe/release/snapshot-probe.exe' -Destination $diagnostics.FullName
-    $scripts = [IO.Directory]::CreateDirectory((Join-Path $stage 'tools'))
     foreach ($name in 'acceptance','startup','launch-filter','interactions','startup-layout','smoke','resize',
              'menus','navigation','accessibility','watchlist','sampling','manual','identity','windows','responsiveness',
              'spikes','exits','tray','endurance','churn','session-check','recovery','recovery-report',
              'frame-timing','display-moves','startup-trace','visible-cost','first-launch','gpu-counters','field-check') {
-        Copy-Item -LiteralPath "tools\$name.ps1" -Destination $scripts.FullName
+        $files["tools/$name.ps1"] = "tools/$name.ps1"
     }
     foreach ($name in 'Smoke','HierarchyFixture','TreeFixture','HungFixture','WindowFixture','RecoveryFixture','TimingLoad','FrameTiming','ActivityFixture') {
-        Copy-Item -LiteralPath "tools\$name.cs" -Destination $scripts.FullName
+        $files["tools/$name.cs"] = "tools/$name.cs"
     }
-    Copy-Item -LiteralPath 'tools\SelectionProbe.cpp' -Destination $scripts.FullName
-    Copy-Item -LiteralPath 'tools\Checks.txt' -Destination $stage
-    $archive = "$stage.zip"
-    [IO.Compression.ZipFile]::CreateFromDirectory($stage,$archive)
-    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    # Extend a private copy of the portable archive. No extracted staging
+    # tree or second ZIP survives a successful or failed packaging attempt.
+    $buffer = [IO.MemoryStream]::new()
     try {
-        $files = @(Get-ChildItem -LiteralPath $stage -File -Recurse)
-        if ($zip.Entries.Count -ne $files.Count) { throw 'Check kit entry count mismatch' }
-        foreach ($entry in $zip.Entries) {
-            $inputStream = $entry.Open()
-            try {
-                $expected = Get-FileHash -LiteralPath (Join-Path $stage $entry.FullName)
-                if ((Get-FileHash -InputStream $inputStream).Hash -ne $expected.Hash) {
-                    throw "Mismatch in $($entry.FullName)"
-                }
-            } finally { $inputStream.Dispose() }
-        }
-        "Verified $($files.Count) check kit files"
-    } finally { $zip.Dispose() }
-    Copy-Item -LiteralPath $archive -Destination $kit
-    if ((Get-FileHash $kit).Hash -ne (Get-FileHash $archive).Hash) { throw 'Check kit mismatch' }
+        $inputFile = [IO.File]::OpenRead($app)
+        try { $inputFile.CopyTo($buffer) } finally { $inputFile.Dispose() }
+        $buffer.Position = 0
+        $expected = @{}
+        $zip = [IO.Compression.ZipArchive]::new($buffer,[IO.Compression.ZipArchiveMode]::Update,$true)
+        try {
+            foreach ($entry in $zip.Entries) {
+                $stream = $entry.Open()
+                try { $expected.Add($entry.FullName,(Get-FileHash -InputStream $stream).Hash) }
+                finally { $stream.Dispose() }
+            }
+            if ($expected['Pulse.exe'] -ne (Get-FileHash 'dist/Pulse.exe').Hash) {
+                throw 'Portable archive differs from the release executable.'
+            }
+            foreach ($file in $files.GetEnumerator()) {
+                $path = (Resolve-Path -LiteralPath $file.Value).Path
+                $expected.Add($file.Key,(Get-FileHash -LiteralPath $path).Hash)
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$path,$file.Key)
+            }
+        } finally { $zip.Dispose() }
+        $buffer.Position = 0
+        $zip = [IO.Compression.ZipArchive]::new($buffer,[IO.Compression.ZipArchiveMode]::Read,$true)
+        try {
+            if ($zip.Entries.Count -ne $expected.Count) { throw 'Check kit entry count mismatch' }
+            foreach ($entry in $zip.Entries) {
+                $stream = $entry.Open()
+                try {
+                    if ((Get-FileHash -InputStream $stream).Hash -ne $expected[$entry.FullName]) {
+                        throw "Mismatch in $($entry.FullName)"
+                    }
+                    $expected.Remove($entry.FullName)
+                } finally { $stream.Dispose() }
+            }
+            "Verified $($zip.Entries.Count) check kit files"
+        } finally { $zip.Dispose() }
+        $buffer.Position = 0
+        $digest = (Get-FileHash -InputStream $buffer).Hash
+        [IO.File]::WriteAllBytes($kit,$buffer.ToArray())
+        if ((Get-FileHash $kit).Hash -ne $digest) { throw 'Check kit mismatch' }
+    } finally { $buffer.Dispose() }
     Get-FileHash $kit | Format-List Path,Hash
 } finally { Pop-Location }
